@@ -1,0 +1,6 @@
+name: site
+license: AGPL-3.0-or-later
+entry: site.fr
+sources: site.fr
+deps: flask, postgres, json
+description: full-stack Frottle Notes web app with HTML UI and JSON API on flask + postgres

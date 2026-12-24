@@ -62,3 +62,5 @@ copied from them:
   encoding/base64 (BSD-3-Clause)
 - graph: inspired by Rust petgraph (MIT/Apache-2.0) and Python networkx
   (BSD-3-Clause)
+- site: original Frottle Notes full-stack example app built on the `flask`,
+  `postgres`, and `json` packages

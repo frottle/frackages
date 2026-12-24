@@ -2,4 +2,4 @@ name: flask
 license: AGPL-3.0-or-later
 entry: flask.fr
 sources: flask.fr
-description: micro web framework over Frottle TCP builtins
+description: micro web framework over Frottle TCP builtins with request/response routing

@@ -1,0 +1,1373 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// site - full-stack Frottle Notes web app using flask and postgres.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. site.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "flask".
+IMPORT "postgres".
+IMPORT "json".
+
+DEFINE TYPE ApiVal IS ONE OF
+    ApiStr OF String
+    OR ApiBool OF Bool
+    OR ApiStrs OF List<String>
+END TYPE.
+
+DEFINE RECORD Note WITH
+    id AS String,
+    title AS String,
+    body AS String,
+    tags AS List<String>,
+    done AS Bool,
+    created AS String,
+    updated AS String
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION siteIsSpace TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r".
+END FUNCTION.
+
+DEFINE FUNCTION siteTrimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE s.
+    OTHERWISE
+    IF siteIsSpace(strSlice(s, 0, 1)) THEN
+        GIVE siteTrimLeft(strSlice(s, 1, strLength(s))).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteTrimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE s.
+    OTHERWISE
+    IF siteIsSpace(strSlice(s, n MINUS 1, n)) THEN
+        GIVE siteTrimRight(strSlice(s, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteTrim TAKING s AS String GIVING String.
+    GIVE siteTrimRight(siteTrimLeft(s)).
+END FUNCTION.
+
+DEFINE FUNCTION siteFindCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE siteFindCharFrom(s, ch, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteFindChar TAKING s AS String AND ch AS String GIVING Int.
+    GIVE siteFindCharFrom(s, ch, 0).
+END FUNCTION.
+
+DEFINE FUNCTION siteFindSubFrom TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    LET n BE strLength(s).
+    LET m BE strLength(needle).
+    IF i PLUS m IS GREATER THAN n THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS m) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE siteFindSubFrom(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteSplitBy TAKING s AS String AND sep AS String GIVING List<String>.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        LET i BE siteFindSubFrom(s, sep, 0).
+        IF i IS LESS THAN 0 THEN
+            GIVE [s].
+        OTHERWISE
+            LET next BE i PLUS strLength(sep).
+            GIVE Cons(strSlice(s, 0, i), siteSplitBy(strSlice(s, next, strLength(s)), sep)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteJoin TAKING xs AS List<String> AND sep AS String GIVING String.
+    CONSIDER xs
+        WHEN []
+            GIVE "".
+        WHEN Cons(x, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE x.
+                WHEN ANY
+                    GIVE x JOINED WITH sep JOINED WITH siteJoin(rest, sep).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteHexVal TAKING c AS String GIVING Int.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+        GIVE n MINUS 48.
+    OTHERWISE
+    IF n IS AT LEAST 65 AND n IS AT MOST 70 THEN
+        GIVE n MINUS 55.
+    OTHERWISE
+    IF n IS AT LEAST 97 AND n IS AT MOST 102 THEN
+        GIVE n MINUS 87.
+    OTHERWISE
+        GIVE NEGATIVE 1.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteFormDecodeLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons("+", rest)
+            GIVE siteFormDecodeLoop(rest, acc JOINED WITH " ").
+        WHEN Cons("%", Cons(a, Cons(b, rest)))
+            LET hi BE siteHexVal(a).
+            LET lo BE siteHexVal(b).
+            IF hi IS AT LEAST 0 AND lo IS AT LEAST 0 THEN
+                GIVE siteFormDecodeLoop(rest, acc JOINED WITH charFromCode(hi TIMES 16 PLUS lo)).
+            OTHERWISE
+                GIVE siteFormDecodeLoop(Cons(a, Cons(b, rest)), acc JOINED WITH "%").
+            END IF.
+        WHEN Cons(c, rest)
+            GIVE siteFormDecodeLoop(rest, acc JOINED WITH c).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteFormDecode TAKING s AS String GIVING String.
+    GIVE siteFormDecodeLoop(strChars(s), "").
+END FUNCTION.
+
+DEFINE FUNCTION siteParseFormPair TAKING pair AS String GIVING (String, String).
+    LET eq BE siteFindChar(pair, "=").
+    IF eq IS LESS THAN 0 THEN
+        GIVE (siteFormDecode(pair), "").
+    OTHERWISE
+        GIVE (siteFormDecode(strSlice(pair, 0, eq)), siteFormDecode(strSlice(pair, eq PLUS 1,
+            strLength(pair)))).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteFormPairs TAKING body AS String GIVING List<(String, String)>.
+    IF strLength(body) IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE map(siteParseFormPair, siteSplitBy(body, "&")).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteFormValue TAKING pairs AS List<(String, String)> AND key AS String
+    GIVING Option<String>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE siteFormValue(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteFormValueOr TAKING pairs AS List<(String, String)> AND key AS String AND
+    fallback AS String GIVING String.
+    CONSIDER siteFormValue(pairs, key)
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteQueryValue TAKING req AS Request AND key AS String GIVING Option<String>.
+    GIVE siteFormValue(siteFormPairs(query OF req), key).
+END FUNCTION.
+
+DEFINE FUNCTION siteQueryOr TAKING req AS Request AND key AS String AND fallback AS String
+    GIVING String.
+    CONSIDER siteQueryValue(req, key)
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteParam TAKING req AS Request AND key AS String GIVING Option<String>.
+    GIVE siteFormValue(params OF req, key).
+END FUNCTION.
+
+DEFINE FUNCTION siteCharAt TAKING s AS String AND i AS Int GIVING String.
+    IF i IS LESS THAN 0 OR i IS AT LEAST strLength(s) THEN
+        GIVE "".
+    OTHERWISE
+        GIVE strSlice(s, i, i PLUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteSkipWs TAKING s AS String AND i AS Int GIVING Int.
+    LET c BE siteCharAt(s, i).
+    IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r" THEN
+        GIVE siteSkipWs(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteStartsWithAt TAKING s AS String AND i AS Int AND lit AS String GIVING Bool.
+    IF i IS LESS THAN 0 OR i PLUS strLength(lit) IS GREATER THAN strLength(s) THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, i, i PLUS strLength(lit)) IS EQUAL TO lit.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteHex4Loop TAKING s AS String AND start AS Int AND k AS Int AND acc AS Int
+    GIVING Option<Int>.
+    IF k IS EQUAL TO 4 THEN
+        GIVE Some(acc).
+    OTHERWISE
+        LET c BE siteCharAt(s, start PLUS k).
+        IF strLength(c) IS EQUAL TO 0 THEN
+            GIVE None.
+        OTHERWISE
+            LET v BE siteHexVal(c).
+            IF v IS LESS THAN 0 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE siteHex4Loop(s, start, k PLUS 1, acc TIMES 16 PLUS v).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteHex4 TAKING s AS String AND start AS Int GIVING Option<Int>.
+    GIVE siteHex4Loop(s, start, 0, 0).
+END FUNCTION.
+
+DEFINE FUNCTION siteJsonStringLoop TAKING s AS String AND i AS Int AND acc AS String
+    GIVING Option<(String, Int)>.
+    LET c BE siteCharAt(s, i).
+    IF strLength(c) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+    IF c IS EQUAL TO "\"" THEN
+        GIVE Some((acc, i PLUS 1)).
+    OTHERWISE
+    IF c IS EQUAL TO "\\" THEN
+        GIVE siteJsonEscapeStep(s, i, acc).
+    OTHERWISE
+        GIVE siteJsonStringLoop(s, i PLUS 1, acc JOINED WITH c).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteJsonEscapeStep TAKING s AS String AND i AS Int AND acc AS String
+    GIVING Option<(String, Int)>.
+    LET esc BE siteCharAt(s, i PLUS 1).
+    CONSIDER esc
+        WHEN "\""
+            GIVE siteJsonStringLoop(s, i PLUS 2, acc JOINED WITH "\"").
+        WHEN "\\"
+            GIVE siteJsonStringLoop(s, i PLUS 2, acc JOINED WITH "\\").
+        WHEN "/"
+            GIVE siteJsonStringLoop(s, i PLUS 2, acc JOINED WITH "/").
+        WHEN "n"
+            GIVE siteJsonStringLoop(s, i PLUS 2, acc JOINED WITH "\n").
+        WHEN "t"
+            GIVE siteJsonStringLoop(s, i PLUS 2, acc JOINED WITH "\t").
+        WHEN "r"
+            GIVE siteJsonStringLoop(s, i PLUS 2, acc JOINED WITH "\r").
+        WHEN "b"
+            GIVE siteJsonStringLoop(s, i PLUS 2, acc JOINED WITH charFromCode(8)).
+        WHEN "f"
+            GIVE siteJsonStringLoop(s, i PLUS 2, acc JOINED WITH charFromCode(12)).
+        WHEN "u"
+            GIVE siteJsonUnicodeStep(s, i, acc).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteJsonUnicodeStep TAKING s AS String AND i AS Int AND acc AS String
+    GIVING Option<(String, Int)>.
+    CONSIDER siteHex4(s, i PLUS 2)
+        WHEN None
+            GIVE None.
+        WHEN Some(code)
+            IF code IS AT LEAST 55296 AND code IS AT MOST 57343 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE siteJsonStringLoop(s, i PLUS 6, acc JOINED WITH charFromCode(code)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseJsonString TAKING s AS String AND i AS Int GIVING Option<(String, Int)>.
+    IF siteCharAt(s, i) IS NOT EQUAL TO "\"" THEN
+        GIVE None.
+    OTHERWISE
+        GIVE siteJsonStringLoop(s, i PLUS 1, "").
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteJsonStrsLoop TAKING s AS String AND i AS Int AND acc AS List<String>
+    GIVING Option<(List<String>, Int)>.
+    LET j BE siteSkipWs(s, i).
+    CONSIDER siteParseJsonString(s, j)
+        WHEN None
+            GIVE None.
+        WHEN Some((text, next))
+            LET k BE siteSkipWs(s, next).
+            LET c BE siteCharAt(s, k).
+            IF c IS EQUAL TO "," THEN
+                GIVE siteJsonStrsLoop(s, k PLUS 1, Cons(text, acc)).
+            OTHERWISE
+            IF c IS EQUAL TO "]" THEN
+                GIVE Some((reverse(Cons(text, acc)), k PLUS 1)).
+            OTHERWISE
+                GIVE None.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseJsonStrs TAKING s AS String AND i AS Int
+    GIVING Option<(List<String>, Int)>.
+    LET j BE siteSkipWs(s, i).
+    IF siteCharAt(s, j) IS NOT EQUAL TO "[" THEN
+        GIVE None.
+    OTHERWISE
+        LET k BE siteSkipWs(s, j PLUS 1).
+        IF siteCharAt(s, k) IS EQUAL TO "]" THEN
+            GIVE Some((Nil, k PLUS 1)).
+        OTHERWISE
+            GIVE siteJsonStrsLoop(s, k, Nil).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseApiValue TAKING s AS String AND i AS Int GIVING Option<(ApiVal, Int)>.
+    LET j BE siteSkipWs(s, i).
+    LET c BE siteCharAt(s, j).
+    IF c IS EQUAL TO "\"" THEN
+        CONSIDER siteParseJsonString(s, j)
+            WHEN None
+                GIVE None.
+            WHEN Some((text, next))
+                GIVE Some((ApiStr(text), next)).
+        END CONSIDER.
+    OTHERWISE
+    IF c IS EQUAL TO "t" AND siteStartsWithAt(s, j, "true") THEN
+        GIVE Some((ApiBool(TRUE), j PLUS 4)).
+    OTHERWISE
+    IF c IS EQUAL TO "f" AND siteStartsWithAt(s, j, "false") THEN
+        GIVE Some((ApiBool(FALSE), j PLUS 5)).
+    OTHERWISE
+    IF c IS EQUAL TO "[" THEN
+        CONSIDER siteParseJsonStrs(s, j)
+            WHEN None
+                GIVE None.
+            WHEN Some((xs, next))
+                GIVE Some((ApiStrs(xs), next)).
+        END CONSIDER.
+    OTHERWISE
+        GIVE None.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseApiObjectLoop TAKING s AS String AND i AS Int AND acc AS List<(String,
+    ApiVal)> GIVING Option<(List<(String, ApiVal)>, Int)>.
+    LET j BE siteSkipWs(s, i).
+    IF siteCharAt(s, j) IS NOT EQUAL TO "\"" THEN
+        GIVE None.
+    OTHERWISE
+        GIVE siteParseApiObjectField(s, j, acc).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseApiObjectField TAKING s AS String AND j AS Int AND acc AS List<(String,
+    ApiVal)> GIVING Option<(List<(String, ApiVal)>, Int)>.
+    CONSIDER siteParseJsonString(s, j)
+        WHEN None
+            GIVE None.
+        WHEN Some((key, afterKey))
+            LET k BE siteSkipWs(s, afterKey).
+            IF siteCharAt(s, k) IS NOT EQUAL TO ":" THEN
+                GIVE None.
+            OTHERWISE
+                GIVE siteParseApiObjectValue(s, k PLUS 1, key, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseApiObjectValue TAKING s AS String AND i AS Int AND key AS String AND acc
+    AS List<(String, ApiVal)> GIVING Option<(List<(String, ApiVal)>, Int)>.
+    CONSIDER siteParseApiValue(s, i)
+        WHEN None
+            GIVE None.
+        WHEN Some((val, afterVal))
+            LET m BE siteSkipWs(s, afterVal).
+            LET c BE siteCharAt(s, m).
+            IF c IS EQUAL TO "," THEN
+                GIVE siteParseApiObjectLoop(s, m PLUS 1, Cons((key, val), acc)).
+            OTHERWISE
+            IF c IS EQUAL TO "}" THEN
+                GIVE Some((reverse(Cons((key, val), acc)), m PLUS 1)).
+            OTHERWISE
+                GIVE None.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseApiObject TAKING s AS String GIVING Option<List<(String, ApiVal)>>.
+    LET j BE siteSkipWs(s, 0).
+    IF siteCharAt(s, j) IS NOT EQUAL TO "{" THEN
+        GIVE None.
+    OTHERWISE
+        LET k BE siteSkipWs(s, j PLUS 1).
+        IF siteCharAt(s, k) IS EQUAL TO "}" THEN
+            IF siteSkipWs(s, k PLUS 1) IS EQUAL TO strLength(s) THEN
+                GIVE Some(Nil).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        OTHERWISE
+            CONSIDER siteParseApiObjectLoop(s, k, Nil)
+                WHEN None
+                    GIVE None.
+                WHEN Some((fields, after))
+                    IF siteSkipWs(s, after) IS EQUAL TO strLength(s) THEN
+                        GIVE Some(fields).
+                    OTHERWISE
+                        GIVE None.
+                    END IF.
+            END CONSIDER.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteApiField TAKING fields AS List<(String, ApiVal)> AND key AS String
+    GIVING Option<ApiVal>.
+    CONSIDER fields
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE siteApiField(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteApiGetStr TAKING fields AS List<(String, ApiVal)> AND key AS String AND
+    fallback AS String GIVING String.
+    CONSIDER siteApiField(fields, key)
+        WHEN Some(ApiStr(s))
+            GIVE s.
+        WHEN ANY
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteApiGetBool TAKING fields AS List<(String, ApiVal)> AND key AS String AND
+    fallback AS Bool GIVING Bool.
+    CONSIDER siteApiField(fields, key)
+        WHEN Some(ApiBool(b))
+            GIVE b.
+        WHEN ANY
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteApiGetStrs TAKING fields AS List<(String, ApiVal)> AND key AS String AND
+    fallback AS List<String> GIVING List<String>.
+    CONSIDER siteApiField(fields, key)
+        WHEN Some(ApiStrs(xs))
+            GIVE xs.
+        WHEN ANY
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteHasField TAKING fields AS List<(String, ApiVal)> AND key AS String GIVING Bool.
+    CONSIDER siteApiField(fields, key)
+        WHEN Some(ANY)
+            GIVE TRUE.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteValidField TAKING k AS String AND v AS ApiVal GIVING Bool.
+    IF k IS EQUAL TO "title" OR k IS EQUAL TO "body" THEN
+        CONSIDER v
+            WHEN ApiStr(ANY)
+                GIVE TRUE.
+            WHEN ANY
+                GIVE FALSE.
+        END CONSIDER.
+    OTHERWISE
+    IF k IS EQUAL TO "tags" THEN
+        CONSIDER v
+            WHEN ApiStrs(ANY)
+                GIVE TRUE.
+            WHEN ANY
+                GIVE FALSE.
+        END CONSIDER.
+    OTHERWISE
+    IF k IS EQUAL TO "done" THEN
+        CONSIDER v
+            WHEN ApiBool(ANY)
+                GIVE TRUE.
+            WHEN ANY
+                GIVE FALSE.
+        END CONSIDER.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteValidFields TAKING fields AS List<(String, ApiVal)> GIVING Bool.
+    CONSIDER fields
+        WHEN []
+            GIVE TRUE.
+        WHEN Cons((k, v), rest)
+            IF siteValidField(k, v) THEN
+                GIVE siteValidFields(rest).
+            OTHERWISE
+                GIVE FALSE.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteTitleOk TAKING fields AS List<(String, ApiVal)> GIVING Bool.
+    CONSIDER siteApiField(fields, "title")
+        WHEN None
+            GIVE TRUE.
+        WHEN Some(ApiStr(s))
+            GIVE strLength(siteTrim(s)) IS GREATER THAN 0.
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteUniqueLoop TAKING xs AS List<String> AND seen AS List<String> AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER xs
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(x, rest)
+            IF elem(x, seen) THEN
+                GIVE siteUniqueLoop(rest, seen, acc).
+            OTHERWISE
+                GIVE siteUniqueLoop(rest, Cons(x, seen), Cons(x, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteNormalizeTags TAKING xs AS List<String> GIVING List<String>.
+    LET trimmed BE map(WITH t AS String GIVE siteTrim(t), xs).
+    LET nonempty BE filter(WITH t AS String GIVE strLength(t) IS GREATER THAN 0, trimmed).
+    GIVE siteUniqueLoop(nonempty, Nil, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION siteSplitTags TAKING s AS String GIVING List<String>.
+    IF strLength(siteTrim(s)) IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE siteNormalizeTags(siteSplitBy(s, ",")).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteTagsCsv TAKING tags AS List<String> GIVING String.
+    GIVE siteJoin(tags, ",").
+END FUNCTION.
+
+DEFINE FUNCTION siteLowerChar TAKING c AS String GIVING String.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE charFromCode(n PLUS 32).
+    OTHERWISE
+        GIVE c.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteLowerAscii TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH siteLowerChar(c), "",
+        arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION siteContainsCI TAKING hay AS String AND needle AS String GIVING Bool.
+    GIVE strContains(siteLowerAscii(hay), siteLowerAscii(needle)).
+END FUNCTION.
+
+DEFINE FUNCTION siteHtmlChar TAKING c AS String GIVING String.
+    IF c IS EQUAL TO "&" THEN
+        GIVE "&amp;".
+    OTHERWISE
+    IF c IS EQUAL TO "<" THEN
+        GIVE "&lt;".
+    OTHERWISE
+    IF c IS EQUAL TO ">" THEN
+        GIVE "&gt;".
+    OTHERWISE
+    IF c IS EQUAL TO "\"" THEN
+        GIVE "&quot;".
+    OTHERWISE
+    IF c IS EQUAL TO "'" THEN
+        GIVE "&#39;".
+    OTHERWISE
+        GIVE c.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteHtmlEscape TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH siteHtmlChar(c), "",
+        arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteNowSec GIVING String.
+    GIVE intToStr(nowNanos() DIVIDED BY 1000000000).
+END FUNCTION.
+
+DEFINE FUNCTION siteIsDigit TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseIdLoop TAKING s AS String AND i AS Int AND acc AS Int GIVING Option<Int>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE Some(acc).
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF siteIsDigit(c) THEN
+            LET d BE charCode(c) MINUS 48.
+            GIVE siteParseIdLoop(s, i PLUS 1, acc TIMES 10 PLUS d).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseId TAKING s AS String GIVING Option<Int>.
+    IF strLength(s) IS EQUAL TO 0 OR strLength(s) IS GREATER THAN 18 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE siteParseIdLoop(s, 0, 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteMaxInt TAKING a AS Int AND b AS Int GIVING Int.
+    IF a IS GREATER THAN b THEN
+        GIVE a.
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteMaxIdLoop TAKING rows AS List<List<String>> AND acc AS Int GIVING Int.
+    CONSIDER rows
+        WHEN []
+            GIVE acc.
+        WHEN Cons(row, rest)
+            CONSIDER listGet(row, 0)
+                WHEN None
+                    GIVE siteMaxIdLoop(rest, acc).
+                WHEN Some(id)
+                    CONSIDER siteParseId(id)
+                        WHEN None
+                            GIVE siteMaxIdLoop(rest, acc).
+                        WHEN Some(n)
+                            GIVE siteMaxIdLoop(rest, siteMaxInt(acc, n)).
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteNextId TAKING db AS Database GIVING String.
+    GIVE intToStr(siteMaxIdLoop(selectAll(db, "notes"), 0) PLUS 1).
+END FUNCTION.
+
+DEFINE FUNCTION siteNoteFromRow TAKING row AS List<String> GIVING Note.
+    CONSIDER row
+        WHEN [id, title, body, tags, done, created, updated]
+            GIVE Note WITH id AS id, title AS title, body AS body, tags AS siteSplitTags(tags),
+                done AS done IS EQUAL TO "1", created AS created, updated AS updated END WITH.
+        WHEN ANY
+            GIVE Note WITH id AS "", title AS "", body AS "", tags AS Nil, done AS FALSE,
+                created AS "", updated AS "" END WITH.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteRowsToNotes TAKING rows AS List<List<String>> GIVING List<Note>.
+    GIVE map(siteNoteFromRow, rows).
+END FUNCTION.
+
+DEFINE FUNCTION siteNoteJson TAKING n AS Note GIVING JValue.
+    GIVE JObj([("id", JStr(id OF n)), ("title", JStr(title OF n)), ("body", JStr(body OF n)),
+        ("tags", JArr(map(WITH t AS String GIVE JStr(t), tags OF n))), ("done", JBool(done OF n)),
+        ("created", JStr(created OF n)), ("updated", JStr(updated OF n))]).
+END FUNCTION.
+
+DEFINE FUNCTION siteNotesJson TAKING notes AS List<Note> GIVING JValue.
+    GIVE JArr(map(siteNoteJson, notes)).
+END FUNCTION.
+
+DEFINE FUNCTION siteFindNote TAKING notes AS List<Note> AND id AS String GIVING Option<Note>.
+    CONSIDER notes
+        WHEN []
+            GIVE None.
+        WHEN Cons(n, rest)
+            IF id OF n IS EQUAL TO id THEN
+                GIVE Some(n).
+            OTHERWISE
+                GIVE siteFindNote(rest, id).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteNoteById TAKING db AS Database AND id AS String GIVING Option<Note>.
+    CONSIDER selectWhere(db, "notes", ["id", "title", "body", "tags", "done", "created",
+        "updated"], "id", id)
+        WHEN []
+            GIVE None.
+        WHEN Cons(row, rest)
+            GIVE Some(siteNoteFromRow(row)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteMakeNoteUpdate TAKING n AS Note AND title AS String AND body AS String AND
+    tags AS List<String> AND done AS Bool AND now AS String GIVING Note.
+    GIVE Note WITH id AS id OF n, title AS title, body AS body, tags AS tags, done AS done,
+        created AS created OF n, updated AS now END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION siteApplyOne TAKING n AS Note AND k AS String AND v AS ApiVal AND now AS String
+    GIVING Note.
+    CONSIDER (k, v)
+        WHEN ("title", ApiStr(s))
+            GIVE siteMakeNoteUpdate(n, siteTrim(s), body OF n, tags OF n, done OF n, now).
+        WHEN ("body", ApiStr(s))
+            GIVE siteMakeNoteUpdate(n, title OF n, s, tags OF n, done OF n, now).
+        WHEN ("tags", ApiStrs(xs))
+            GIVE siteMakeNoteUpdate(n, title OF n, body OF n, siteNormalizeTags(xs), done OF n,
+                now).
+        WHEN ("done", ApiBool(b))
+            GIVE siteMakeNoteUpdate(n, title OF n, body OF n, tags OF n, b, now).
+        WHEN ANY
+            GIVE n.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteApplyFields TAKING n AS Note AND fields AS List<(String, ApiVal)> AND now AS
+    String GIVING Note.
+    CONSIDER fields
+        WHEN []
+            GIVE siteMakeNoteUpdate(n, title OF n, body OF n, tags OF n, done OF n, now).
+        WHEN Cons((k, v), rest)
+            LET next BE siteApplyOne(n, k, v, now).
+            GIVE siteApplyFields(next, rest, now).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteBoolStr TAKING b AS Bool GIVING String.
+    IF b THEN
+        GIVE "1".
+    OTHERWISE
+        GIVE "0".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sitePersistNote TAKING db AS Database AND n AS Note GIVING Database.
+    LET d1 BE updateWhere(db, "notes", "title", title OF n, "id", id OF n).
+    LET d2 BE updateWhere(d1, "notes", "body", body OF n, "id", id OF n).
+    LET d3 BE updateWhere(d2, "notes", "tags", siteTagsCsv(tags OF n), "id", id OF n).
+    LET d4 BE updateWhere(d3, "notes", "done", siteBoolStr(done OF n), "id", id OF n).
+    GIVE updateWhere(d4, "notes", "updated", updated OF n, "id", id OF n).
+END FUNCTION.
+
+DEFINE FUNCTION siteNoteMatches TAKING n AS Note AND q AS String AND tag AS String AND status AS
+    String GIVING Bool.
+    LET qOk BE IF strLength(q) IS EQUAL TO 0 THEN DO GIVE TRUE. END DO OTHERWISE DO GIVE
+        siteContainsCI(title OF n, q) OR siteContainsCI(body OF n, q) OR siteContainsCI(
+        siteTagsCsv(tags OF n), q). END DO END IF.
+    LET tagOk BE IF strLength(tag) IS EQUAL TO 0 THEN DO GIVE TRUE. END DO OTHERWISE DO GIVE
+        elem(tag, tags OF n). END DO END IF.
+    LET statusOk BE IF status IS EQUAL TO "open" THEN DO GIVE NOT done OF n. END DO OTHERWISE DO
+        GIVE IF status IS EQUAL TO "done" THEN DO GIVE done OF n. END DO OTHERWISE DO GIVE TRUE.
+        END DO END IF. END DO END IF.
+    GIVE qOk AND tagOk AND statusOk.
+END FUNCTION.
+
+DEFINE FUNCTION siteFilterNotes TAKING notes AS List<Note> AND q AS String AND tag AS String AND
+    status AS String GIVING List<Note>.
+    GIVE filter(WITH n AS Note GIVE siteNoteMatches(n, q, tag, status), notes).
+END FUNCTION.
+
+DEFINE FUNCTION siteCountDone TAKING notes AS List<Note> GIVING Int.
+    GIVE length(filter(WITH n AS Note GIVE done OF n, notes)).
+END FUNCTION.
+
+DEFINE FUNCTION siteCountOpen TAKING notes AS List<Note> GIVING Int.
+    GIVE length(filter(WITH n AS Note GIVE NOT done OF n, notes)).
+END FUNCTION.
+
+DEFINE FUNCTION siteCss GIVING String.
+    GIVE "<style>" JOINED WITH
+        "*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,"
+        JOINED WITH "Roboto,sans-serif;background:#f4f6fb;color:#1b2333;line-height:1.5}"
+        JOINED WITH "header{background:#16213e;color:#fff;padding:14px 24px}nav{max-width:920px;"
+        JOINED WITH "margin:0 auto;display:flex;gap:18px;align-items:center}nav a{color:#fff;"
+        JOINED WITH "text-decoration:none;font-weight:600}nav a.brand{font-size:20px;"
+        JOINED WITH "margin-right:auto}main{max-width:920px;margin:24px auto;padding:0 16px}"
+        JOINED WITH "section{background:#fff;border-radius:12px;padding:18px;margin-bottom:18px;"
+        JOINED WITH "box-shadow:0 2px 8px rgba(20,30,60,.08)}h1,h2{margin:0 0 12px}"
+        JOINED WITH "label{display:block;margin:8px 0 4px;font-weight:600}"
+        JOINED WITH "input,textarea,select{width:100%;padding:9px;border:1px solid #c8d0e0;"
+        JOINED WITH "border-radius:8px;font:inherit}textarea{min-height:90px}button,.btn{"
+        JOINED WITH "background:#2563eb;color:#fff;border:0;border-radius:8px;padding:9px 14px;"
+        JOINED WITH "font:inherit;cursor:pointer;text-decoration:none;display:inline-block}"
+        JOINED WITH ".btn.secondary{background:#64748b}.btn.danger{background:#dc2626}"
+        JOINED WITH ".row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}"
+        JOINED WITH ".note{border-top:1px solid #e4e9f2;padding:14px 0}.note:first-child{"
+        JOINED WITH "border-top:0}.note.done h3{text-decoration:line-through;opacity:.6}"
+        JOINED WITH ".note h3{margin:0 0 6px}.note p{margin:6px 0;white-space:pre-wrap}"
+        JOINED WITH ".tag{display:inline-block;background:#e0e7ff;color:#3730a3;"
+        JOINED WITH "border-radius:999px;padding:2px 9px;font-size:12px;margin-right:5px}"
+        JOINED WITH ".muted{color:#64748b;font-size:13px}.pill{background:#dcfce7;color:#166534;"
+        JOINED WITH "border-radius:999px;padding:2px 9px;font-size:12px}form.inline{display:inline}"
+        JOINED WITH "footer{max-width:920px;margin:18px auto;padding:0 16px;color:#64748b;"
+        JOINED WITH "font-size:13px}@media(max-width:600px){nav{flex-wrap:wrap}}</style>".
+END FUNCTION.
+
+DEFINE FUNCTION siteNav GIVING String.
+    GIVE "<header><nav><a class='brand' href='/'>Frottle Notes</a>" JOINED WITH
+        "<a href='/'>Home</a><a href='/api/notes'>JSON API</a><a href='/api/health'>Health</a>"
+        JOINED WITH "</nav></header>".
+END FUNCTION.
+
+DEFINE FUNCTION siteFooter GIVING String.
+    GIVE "<footer>Built from scratch with Frottle, flask, and postgres.</footer>".
+END FUNCTION.
+
+DEFINE FUNCTION sitePage TAKING title AS String AND body AS String GIVING String.
+    GIVE "<!doctype html><html lang='en'><head><meta charset='utf-8'>" JOINED WITH
+        "<meta name='viewport' content='width=device-width, initial-scale=1'><title>" JOINED WITH
+        siteHtmlEscape(title) JOINED WITH " - Frottle Notes</title>" JOINED WITH siteCss() JOINED
+        WITH "</head><body>" JOINED WITH siteNav() JOINED WITH "<main>" JOINED WITH body JOINED WITH
+        "</main>" JOINED WITH siteFooter() JOINED WITH "</body></html>".
+END FUNCTION.
+
+DEFINE FUNCTION siteTagSpan TAKING t AS String GIVING String.
+    GIVE "<span class='tag'>#" JOINED WITH siteHtmlEscape(t) JOINED WITH "</span>".
+END FUNCTION.
+
+DEFINE FUNCTION siteTagsHtml TAKING tags AS List<String> GIVING String.
+    GIVE foldl(WITH acc AS String AND t AS String GIVE acc JOINED WITH siteTagSpan(t), "", tags).
+END FUNCTION.
+
+DEFINE FUNCTION siteNoteClass TAKING n AS Note GIVING String.
+    IF done OF n THEN
+        GIVE "note done".
+    OTHERWISE
+        GIVE "note".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteNoteCard TAKING n AS Note GIVING String.
+    LET eid BE siteHtmlEscape(id OF n).
+    LET etitle BE siteHtmlEscape(title OF n).
+    LET ebody BE siteHtmlEscape(body OF n).
+    LET tagsHtml BE siteTagsHtml(tags OF n).
+    LET status BE IF done OF n THEN DO GIVE "Done". END DO OTHERWISE DO GIVE "Open". END DO END IF.
+    GIVE "<article class='" JOINED WITH siteNoteClass(n) JOINED WITH "'><div class='row'>" JOINED
+        WITH "<h3><a href='/notes/" JOINED WITH eid JOINED WITH "'>" JOINED WITH etitle JOINED WITH
+        "</a></h3><span class='pill'>" JOINED WITH status JOINED WITH "</span></div><p>" JOINED
+        WITH ebody JOINED WITH "</p><div>" JOINED WITH tagsHtml JOINED WITH
+        "</div><div class='row'>" JOINED WITH
+        "<a class='btn secondary' href='/notes/" JOINED WITH eid JOINED WITH "'>Edit</a>" JOINED
+        WITH "<form class='inline' method='post' action='/notes/" JOINED WITH eid JOINED WITH
+        "/toggle'><button class='btn secondary' type='submit'>Toggle</button></form>" JOINED WITH
+        "<form class='inline' method='post' action='/notes/" JOINED WITH eid JOINED WITH "/delete'>"
+        JOINED WITH "<button class='btn danger' type='submit'>Delete</button></form>" JOINED WITH
+        "<span class='muted'>#" JOINED WITH eid JOINED WITH "</span></div></article>".
+END FUNCTION.
+
+DEFINE FUNCTION siteNotesListHtml TAKING notes AS List<Note> GIVING String.
+    CONSIDER notes
+        WHEN []
+            GIVE "<p class='muted'>No notes match. Create one above.</p>".
+        WHEN Cons(n, rest)
+            GIVE siteNoteCard(n) JOINED WITH siteNotesListHtml(rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteFilterOption TAKING value AS String AND label AS String AND current AS String
+    GIVING String.
+    LET sel BE IF value IS EQUAL TO current THEN DO GIVE " selected". END DO OTHERWISE DO GIVE "".
+        END DO END IF.
+    GIVE "<option value='" JOINED WITH value JOINED WITH "'" JOINED WITH sel JOINED WITH ">"
+        JOINED WITH label JOINED WITH "</option>".
+END FUNCTION.
+
+DEFINE FUNCTION siteSearchForm TAKING q AS String AND tag AS String AND status AS String
+    GIVING String.
+    GIVE "<section><h2>Search</h2><form method='get' action='/' class='row'>" JOINED WITH
+        "<input style='flex:2;min-width:160px' name='q' placeholder='Search notes' value='" JOINED
+        WITH siteHtmlEscape(q) JOINED WITH
+        "'><input style='flex:1;min-width:120px' name='tag' " JOINED WITH
+        "placeholder='Tag' value='" JOINED WITH siteHtmlEscape(tag) JOINED WITH
+        "'><select style='flex:1;min-width:120px' name='filter'>" JOINED WITH
+        siteFilterOption("all", "All", status) JOINED WITH siteFilterOption("open", "Open", status)
+        JOINED WITH siteFilterOption("done", "Done", status) JOINED WITH
+        "</select><button type='submit'>Filter</button></form></section>".
+END FUNCTION.
+
+DEFINE FUNCTION siteCreateForm GIVING String.
+    GIVE "<section><h2>New note</h2><form method='post' action='/notes'>" JOINED WITH
+        "<label>Title</label><input name='title' required maxlength='200'>" JOINED WITH
+        "<label>Body</label><textarea name='body'></textarea>" JOINED WITH
+        "<label>Tags (comma separated)</label>" JOINED WITH
+        "<input name='tags' placeholder='work, ideas'>" JOINED WITH
+        "<div class='row' style='margin-top:10px'><button type='submit'>Create note</button></div>"
+        JOINED WITH "</form></section>".
+END FUNCTION.
+
+DEFINE FUNCTION siteCheckedAttr TAKING b AS Bool GIVING String.
+    IF b THEN
+        GIVE " checked".
+    OTHERWISE
+        GIVE "".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteNotePageHtml TAKING n AS Note GIVING String.
+    LET eid BE siteHtmlEscape(id OF n).
+    LET etitle BE siteHtmlEscape(title OF n).
+    LET ebody BE siteHtmlEscape(body OF n).
+    LET etags BE siteHtmlEscape(siteTagsCsv(tags OF n)).
+    LET doneAttr BE siteCheckedAttr(done OF n).
+    GIVE "<p><a href='/'>&larr; Back to notes</a></p><section><h1>" JOINED WITH etitle JOINED WITH
+        "</h1><p class='muted'>#" JOINED WITH eid JOINED WITH " - created " JOINED WITH
+        siteHtmlEscape(created OF n) JOINED WITH " - updated " JOINED WITH
+        siteHtmlEscape(updated OF n) JOINED WITH
+        "</p><form method='post' action='/notes/" JOINED WITH eid JOINED WITH "'>" JOINED WITH
+        "<label>Title</label><input name='title' required maxlength='200' value='" JOINED WITH
+        etitle JOINED WITH "'><label>Body</label><textarea name='body'>" JOINED WITH ebody JOINED
+        WITH "</textarea><label>Tags (comma separated)</label>" JOINED WITH
+        "<input name='tags' value='" JOINED WITH etags JOINED WITH "'><label>" JOINED WITH
+        "<input type='checkbox' name='done' value='1' "
+        JOINED WITH "style='width:auto'" JOINED WITH doneAttr JOINED WITH
+        "> Done</label><div class='row' style='margin-top:10px'>" JOINED WITH
+        "<button type='submit'>Save changes</button>" JOINED WITH
+        "<a class='btn secondary' href='/'>Cancel</a></div></form></section>".
+END FUNCTION.
+
+DEFINE FUNCTION siteNotFoundHtml TAKING msg AS String GIVING Response.
+    LET body BE "<section><h1>404 Not Found</h1><p>" JOINED WITH siteHtmlEscape(msg) JOINED WITH
+        "</p><p><a href='/'>Back to notes</a></p></section>".
+    GIVE html(404, sitePage("Not found", body)).
+END FUNCTION.
+
+DEFINE FUNCTION siteBadRequestHtml TAKING msg AS String GIVING Response.
+    LET body BE "<section><h1>400 Bad Request</h1><p>" JOINED WITH siteHtmlEscape(msg) JOINED WITH
+        "</p><p><a href='/'>Back to notes</a></p></section>".
+    GIVE html(400, sitePage("Bad request", body)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteHandleHome TAKING req AS Request AND state AS Space<Database> AND
+    dbPath AS String GIVING Response.
+    LET db BE dbStateGet(state).
+    LET allNotes BE siteRowsToNotes(selectAll(db, "notes")).
+    LET q BE siteQueryOr(req, "q", "").
+    LET tag BE siteQueryOr(req, "tag", "").
+    LET status BE siteQueryOr(req, "filter", "all").
+    LET shown BE siteFilterNotes(allNotes, q, tag, status).
+    LET total BE length(allNotes).
+    LET openCount BE siteCountOpen(allNotes).
+    LET doneCount BE siteCountDone(allNotes).
+    LET stats BE "<p class='muted'>" JOINED WITH intToStr(total) JOINED WITH " notes - " JOINED WITH
+        intToStr(openCount) JOINED WITH " open - " JOINED WITH intToStr(doneCount) JOINED WITH
+        " done</p>".
+    LET body BE "<h1>Frottle Notes</h1>" JOINED WITH stats JOINED WITH
+        siteSearchForm(q, tag, status) JOINED WITH siteCreateForm() JOINED WITH
+        "<section><h2>Notes</h2>" JOINED WITH siteNotesListHtml(shown) JOINED WITH "</section>".
+    GIVE html(200, sitePage("Home", body)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteHandleNotePage TAKING req AS Request AND state AS Space<Database>
+    GIVING Response.
+    CONSIDER siteParam(req, "id")
+        WHEN None
+            GIVE siteNotFoundHtml("Note not found").
+        WHEN Some(id)
+            LET db BE dbStateGet(state).
+            CONSIDER siteNoteById(db, id)
+                WHEN None
+                    GIVE siteNotFoundHtml("Note not found").
+                WHEN Some(n)
+                    GIVE html(200, sitePage(title OF n, siteNotePageHtml(n))).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteHandleCreateForm TAKING req AS Request AND state AS Space<Database>
+    AND dbPath AS String GIVING Response.
+    LET pairs BE siteFormPairs(body OF req).
+    LET title BE siteTrim(siteFormValueOr(pairs, "title", "")).
+    IF strLength(title) IS EQUAL TO 0 THEN
+        GIVE siteBadRequestHtml("Title is required").
+    OTHERWISE
+        LET bodyText BE siteFormValueOr(pairs, "body", "").
+        LET tags BE siteSplitTags(siteFormValueOr(pairs, "tags", "")).
+        LET db BE dbStateGet(state).
+        LET id BE siteNextId(db).
+        LET now BE siteNowSec().
+        LET row BE [id, title, bodyText, siteTagsCsv(tags), "0", now, now].
+        LET db2 BE insertRow(db, "notes", row).
+        PERFORM dbStateSet(state, db2).
+        PERFORM saveDb(db2, dbPath).
+        GIVE redirect("/notes/" JOINED WITH id).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteHandleUpdateForm TAKING req AS Request AND state AS Space<Database>
+    AND dbPath AS String GIVING Response.
+    CONSIDER siteParam(req, "id")
+        WHEN None
+            GIVE siteNotFoundHtml("Note not found").
+        WHEN Some(id)
+            LET pairs BE siteFormPairs(body OF req).
+            LET title BE siteTrim(siteFormValueOr(pairs, "title", "")).
+            IF strLength(title) IS EQUAL TO 0 THEN
+                GIVE siteBadRequestHtml("Title is required").
+            OTHERWISE
+                LET db BE dbStateGet(state).
+                CONSIDER siteNoteById(db, id)
+                    WHEN None
+                        GIVE siteNotFoundHtml("Note not found").
+                    WHEN Some(n)
+                        LET bodyText BE siteFormValueOr(pairs, "body", "").
+                        LET tags BE siteSplitTags(siteFormValueOr(pairs, "tags", "")).
+                        LET doneRaw BE siteFormValueOr(pairs, "done", "").
+                        LET doneVal BE strLength(doneRaw) IS GREATER THAN 0.
+                        LET now BE siteNowSec().
+                        LET updated BE siteMakeNoteUpdate(n, title, bodyText, tags, doneVal, now).
+                        LET db2 BE sitePersistNote(db, updated).
+                        PERFORM dbStateSet(state, db2).
+                        PERFORM saveDb(db2, dbPath).
+                        GIVE redirect("/notes/" JOINED WITH id).
+                    END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteHandleToggleForm TAKING req AS Request AND state AS Space<Database>
+    AND dbPath AS String GIVING Response.
+    CONSIDER siteParam(req, "id")
+        WHEN None
+            GIVE siteNotFoundHtml("Note not found").
+        WHEN Some(id)
+            LET db BE dbStateGet(state).
+            CONSIDER siteNoteById(db, id)
+                WHEN None
+                    GIVE siteNotFoundHtml("Note not found").
+                WHEN Some(n)
+                    LET now BE siteNowSec().
+                    LET updated BE siteMakeNoteUpdate(n, title OF n, body OF n, tags OF n,
+                        NOT done OF n, now).
+                    LET db2 BE sitePersistNote(db, updated).
+                    PERFORM dbStateSet(state, db2).
+                    PERFORM saveDb(db2, dbPath).
+                    GIVE redirect("/").
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteHandleDeleteForm TAKING req AS Request AND state AS Space<Database>
+    AND dbPath AS String GIVING Response.
+    CONSIDER siteParam(req, "id")
+        WHEN None
+            GIVE siteNotFoundHtml("Note not found").
+        WHEN Some(id)
+            LET db BE dbStateGet(state).
+            CONSIDER siteNoteById(db, id)
+                WHEN None
+                    GIVE siteNotFoundHtml("Note not found").
+                WHEN Some(ANY)
+                    LET db2 BE deleteWhere(db, "notes", "id", id).
+                    PERFORM dbStateSet(state, db2).
+                    PERFORM saveDb(db2, dbPath).
+                    GIVE redirect("/").
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteApiError TAKING status AS Int AND msg AS String GIVING Response.
+    GIVE json(status, renderJson(JObj([("error", JStr(msg))]))).
+END FUNCTION.
+
+DEFINE FUNCTION siteApiNoteResponse TAKING status AS Int AND n AS Note GIVING Response.
+    GIVE json(status, renderJson(siteNoteJson(n))).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiHealth TAKING state AS Space<Database> GIVING Response.
+    LET db BE dbStateGet(state).
+    LET notes BE siteRowsToNotes(selectAll(db, "notes")).
+    LET total BE length(notes).
+    LET openCount BE siteCountOpen(notes).
+    LET doneCount BE siteCountDone(notes).
+    LET payload BE JObj([("status", JStr("ok")), ("service", JStr("frottle-notes")), ("notes",
+        JNum(intToFloat(total))), ("open", JNum(intToFloat(openCount))), ("done", JNum(
+        intToFloat(doneCount)))]).
+    GIVE json(200, renderJson(payload)).
+END FUNCTION.
+
+DEFINE FUNCTION siteAllTagsLoop TAKING notes AS List<Note> AND seen AS List<String> AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER notes
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(n, rest)
+            LET newTags BE filter(WITH t AS String GIVE NOT elem(t, seen), tags OF n).
+            GIVE siteAllTagsLoop(rest, append(seen, newTags), append(acc, newTags)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiStats TAKING state AS Space<Database> GIVING Response.
+    LET db BE dbStateGet(state).
+    LET notes BE siteRowsToNotes(selectAll(db, "notes")).
+    LET allTags BE siteAllTagsLoop(notes, Nil, Nil).
+    LET payload BE JObj([("total", JNum(intToFloat(length(notes)))), ("open", JNum(intToFloat(
+        siteCountOpen(notes)))), ("done", JNum(intToFloat(siteCountDone(notes)))), ("tags", JNum(
+        intToFloat(length(allTags))))]).
+    GIVE json(200, renderJson(payload)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiListNotes TAKING req AS Request AND state AS Space<Database>
+    GIVING Response.
+    LET db BE dbStateGet(state).
+    LET notes BE siteRowsToNotes(selectAll(db, "notes")).
+    LET q BE siteQueryOr(req, "q", "").
+    LET tag BE siteQueryOr(req, "tag", "").
+    LET status BE siteQueryOr(req, "filter", "all").
+    LET filtered BE siteFilterNotes(notes, q, tag, status).
+    GIVE json(200, renderJson(siteNotesJson(filtered))).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiGetNote TAKING req AS Request AND state AS Space<Database>
+    GIVING Response.
+    CONSIDER siteParam(req, "id")
+        WHEN None
+            GIVE siteApiError(404, "not found").
+        WHEN Some(id)
+            LET db BE dbStateGet(state).
+            CONSIDER siteNoteById(db, id)
+                WHEN None
+                    GIVE siteApiError(404, "not found").
+                WHEN Some(n)
+                    GIVE siteApiNoteResponse(200, n).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiCreate TAKING req AS Request AND state AS Space<Database> AND
+    dbPath AS String GIVING Response.
+    CONSIDER siteParseApiObject(body OF req)
+        WHEN None
+            GIVE siteApiError(400, "invalid JSON body").
+        WHEN Some(fields)
+            GIVE siteApiCreateParsed(fields, state, dbPath).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiCreateParsed TAKING fields AS List<(String, ApiVal)> AND state AS
+    Space<Database> AND dbPath AS String GIVING Response.
+    IF NOT siteValidFields(fields) THEN
+        GIVE siteApiError(400, "invalid field type or unknown field").
+    OTHERWISE
+    IF NOT siteHasField(fields, "title") THEN
+        GIVE siteApiError(400, "title is required").
+    OTHERWISE
+        LET title BE siteTrim(siteApiGetStr(fields, "title", "")).
+        IF strLength(title) IS EQUAL TO 0 THEN
+            GIVE siteApiError(400, "title is required").
+        OTHERWISE
+            LET bodyText BE siteApiGetStr(fields, "body", "").
+            LET tags BE siteNormalizeTags(siteApiGetStrs(fields, "tags", Nil)).
+            LET doneVal BE siteApiGetBool(fields, "done", FALSE).
+            LET db BE dbStateGet(state).
+            LET id BE siteNextId(db).
+            LET now BE siteNowSec().
+            LET row BE [id, title, bodyText, siteTagsCsv(tags), siteBoolStr(doneVal), now, now].
+            LET db2 BE insertRow(db, "notes", row).
+            PERFORM dbStateSet(state, db2).
+            PERFORM saveDb(db2, dbPath).
+            LET createdNote BE Note WITH id AS id, title AS title, body AS bodyText, tags AS tags,
+                done AS doneVal, created AS now, updated AS now END WITH.
+            GIVE siteApiNoteResponse(201, createdNote).
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiUpdate TAKING req AS Request AND state AS Space<Database> AND
+    dbPath AS String GIVING Response.
+    CONSIDER siteParam(req, "id")
+        WHEN None
+            GIVE siteApiError(404, "not found").
+        WHEN Some(id)
+            CONSIDER siteParseApiObject(body OF req)
+                WHEN None
+                    GIVE siteApiError(400, "invalid JSON body").
+                WHEN Some(fields)
+                    GIVE siteApiUpdateParsed(id, fields, state, dbPath).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiUpdateParsed TAKING id AS String AND fields AS List<(String,
+    ApiVal)> AND state AS Space<Database> AND dbPath AS String GIVING Response.
+    IF NOT siteValidFields(fields) THEN
+        GIVE siteApiError(400, "invalid field type or unknown field").
+    OTHERWISE
+    IF NOT siteTitleOk(fields) THEN
+        GIVE siteApiError(400, "title must not be empty").
+    OTHERWISE
+        LET db BE dbStateGet(state).
+        CONSIDER siteNoteById(db, id)
+            WHEN None
+                GIVE siteApiError(404, "not found").
+            WHEN Some(n)
+                LET now BE siteNowSec().
+                LET updated BE siteApplyFields(n, fields, now).
+                LET db2 BE sitePersistNote(db, updated).
+                PERFORM dbStateSet(state, db2).
+                PERFORM saveDb(db2, dbPath).
+                GIVE siteApiNoteResponse(200, updated).
+        END CONSIDER.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiDelete TAKING req AS Request AND state AS Space<Database> AND
+    dbPath AS String GIVING Response.
+    CONSIDER siteParam(req, "id")
+        WHEN None
+            GIVE siteApiError(404, "not found").
+        WHEN Some(id)
+            LET db BE dbStateGet(state).
+            CONSIDER siteNoteById(db, id)
+                WHEN None
+                    GIVE siteApiError(404, "not found").
+                WHEN Some(ANY)
+                    LET db2 BE deleteWhere(db, "notes", "id", id).
+                    PERFORM dbStateSet(state, db2).
+                    PERFORM saveDb(db2, dbPath).
+                    GIVE json(200, renderJson(JObj([("deleted", JBool(TRUE)), ("id", JStr(id))]))).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteEnvPort GIVING Int.
+    LET raw BE envVar("FROTTLE_PORT").
+    IF strLength(raw) IS EQUAL TO 0 THEN
+        GIVE 8080.
+    OTHERWISE
+        GIVE strToInt(raw).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteDbPath GIVING String.
+    LET p BE envVar("SITE_DB").
+    IF strLength(p) IS EQUAL TO 0 THEN
+        GIVE "frottle-notes.db.json".
+    OTHERWISE
+        GIVE p.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteInitDb TAKING path AS String GIVING Database.
+    IF pathExists(path) THEN
+        GIVE loadDb(path).
+    OTHERWISE
+        LET db BE createTable(dbNew(), "notes", ["id", "title", "body", "tags", "done", "created",
+            "updated"]).
+        PERFORM saveDb(db, path).
+        GIVE db.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET port BE siteEnvPort().
+    LET dbPath BE siteDbPath().
+    LET state BE dbStateNew(siteInitDb(dbPath)).
+    LET app BE appNew().
+    LET app BE route(app, "GET", "/", WITH req AS Request GIVE siteHandleHome(req, state, dbPath)).
+    LET app BE route(app, "GET", "/notes/:id", WITH req AS Request GIVE siteHandleNotePage(req,
+        state)).
+    LET app BE route(app, "POST", "/notes", WITH req AS Request GIVE siteHandleCreateForm(req,
+        state, dbPath)).
+    LET app BE route(app, "POST", "/notes/:id", WITH req AS Request GIVE siteHandleUpdateForm(req,
+        state, dbPath)).
+    LET app BE route(app, "POST", "/notes/:id/toggle", WITH req AS Request GIVE
+        siteHandleToggleForm(req, state, dbPath)).
+    LET app BE route(app, "POST", "/notes/:id/delete", WITH req AS Request GIVE
+        siteHandleDeleteForm(req, state, dbPath)).
+    LET app BE route(app, "GET", "/api/health", WITH req AS Request GIVE siteApiHealth(state)).
+    LET app BE route(app, "GET", "/api/stats", WITH req AS Request GIVE siteApiStats(state)).
+    LET app BE route(app, "GET", "/api/notes", WITH req AS Request GIVE siteApiListNotes(req,
+        state)).
+    LET app BE route(app, "POST", "/api/notes", WITH req AS Request GIVE siteApiCreate(req, state,
+        dbPath)).
+    LET app BE route(app, "GET", "/api/notes/:id", WITH req AS Request GIVE siteApiGetNote(req,
+        state)).
+    LET app BE route(app, "PUT", "/api/notes/:id", WITH req AS Request GIVE siteApiUpdate(req,
+        state, dbPath)).
+    LET app BE route(app, "PATCH", "/api/notes/:id", WITH req AS Request GIVE siteApiUpdate(req,
+        state, dbPath)).
+    LET app BE route(app, "DELETE", "/api/notes/:id", WITH req AS Request GIVE siteApiDelete(req,
+        state, dbPath)).
+    LET app BE route(app, "GET", "/favicon.ico", WITH req AS Request GIVE response(204,
+        "image/x-icon", "")).
+    PERFORM println("Frottle Notes listening on http://127.0.0.1:" JOINED WITH intToStr(port)).
+    PERFORM println("database: " JOINED WITH dbPath).
+    GIVE serve(app, port).
+END FUNCTION.

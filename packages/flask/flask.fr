@@ -8,9 +8,25 @@ PROGRAM-ID. flask.
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 
-DEFINE RECORD Route WITH
+DEFINE RECORD Request WITH
+    method AS String,
     path AS String,
-    handler AS FUNCTION TAKING String GIVING String
+    query AS String,
+    body AS String,
+    params AS List<(String, String)>
+END RECORD.
+
+DEFINE RECORD Response WITH
+    status AS Int,
+    contentType AS String,
+    body AS String,
+    headers AS List<(String, String)>
+END RECORD.
+
+DEFINE RECORD Route WITH
+    method AS String,
+    pattern AS String,
+    handler AS FUNCTION TAKING Request GIVING Response
 END RECORD.
 
 DEFINE RECORD App WITH
@@ -23,73 +39,431 @@ DEFINE FUNCTION appNew GIVING App.
     GIVE App WITH routes AS Nil END WITH.
 END FUNCTION.
 
-DEFINE FUNCTION route TAKING app AS App AND path AS String AND handler AS FUNCTION TAKING String
-    GIVING String GIVING App.
-    GIVE App WITH routes AS Cons(Route WITH path AS path, handler AS handler END WITH, routes OF
-        app) END WITH.
+DEFINE FUNCTION route TAKING app AS App AND method AS String AND pattern AS String AND handler AS
+    FUNCTION TAKING Request GIVING Response GIVING App.
+    GIVE App WITH routes AS Cons(Route WITH method AS method, pattern AS pattern, handler AS handler
+        END WITH, routes OF app) END WITH.
 END FUNCTION.
 
-DEFINE FUNCTION findSpaceFrom TAKING s AS String AND i AS Int GIVING Int.
+DEFINE FUNCTION response TAKING status AS Int AND contentType AS String AND body AS String
+    GIVING Response.
+    GIVE Response WITH status AS status, contentType AS contentType, body AS body, headers AS Nil
+        END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION html TAKING status AS Int AND body AS String GIVING Response.
+    GIVE response(status, "text/html; charset=utf-8", body).
+END FUNCTION.
+
+DEFINE FUNCTION text TAKING status AS Int AND body AS String GIVING Response.
+    GIVE response(status, "text/plain; charset=utf-8", body).
+END FUNCTION.
+
+DEFINE FUNCTION json TAKING status AS Int AND body AS String GIVING Response.
+    GIVE response(status, "application/json; charset=utf-8", body).
+END FUNCTION.
+
+DEFINE FUNCTION redirect TAKING location AS String GIVING Response.
+    GIVE Response WITH status AS 303, contentType AS "text/plain; charset=utf-8", body AS "",
+        headers AS [("Location", location)] END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION withHeader TAKING resp AS Response AND name AS String AND value AS String
+    GIVING Response.
+    GIVE Response WITH status AS status OF resp, contentType AS contentType OF resp, body AS body OF
+        resp, headers AS append(headers OF resp, [(name, value)]) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION findCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE findCharFrom(s, ch, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION findChar TAKING s AS String AND ch AS String GIVING Int.
+    GIVE findCharFrom(s, ch, 0).
+END FUNCTION.
+
+DEFINE FUNCTION findSubFrom TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
     LET n BE strLength(s).
-    IF i IS AT LEAST n THEN
+    LET m BE strLength(needle).
+    IF i PLUS m IS GREATER THAN n THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS m) IS EQUAL TO needle THEN
         GIVE i.
     OTHERWISE
-    IF strSlice(s, i, i PLUS 1) IS EQUAL TO " " THEN
+        GIVE findSubFrom(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION upperChar TAKING c AS String GIVING String.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 97 AND n IS AT MOST 122 THEN
+        GIVE charFromCode(n MINUS 32).
+    OTHERWISE
+        GIVE c.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION upperAscii TAKING s AS String GIVING String.
+    GIVE foldl(WITH acc AS String AND c AS String GIVE acc JOINED WITH upperChar(c), "",
+        strChars(s)).
+END FUNCTION.
+
+DEFINE FUNCTION lineEndFrom TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
         GIVE i.
     OTHERWISE
-        GIVE findSpaceFrom(s, i PLUS 1).
-    END IF.
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO "\r" OR c IS EQUAL TO "\n" THEN
+            GIVE i.
+        OTHERWISE
+            GIVE lineEndFrom(s, i PLUS 1).
+        END IF.
     END IF.
 END FUNCTION.
 
-DEFINE FUNCTION requestPath TAKING req AS String GIVING String.
-    LET first BE findSpaceFrom(req, 0).
-    IF first IS AT LEAST strLength(req) THEN
-        GIVE "/".
+DEFINE FUNCTION requestParts TAKING raw AS String GIVING (String, String).
+    LET i BE findSubFrom(raw, "\r\n\r\n", 0).
+    IF i IS AT LEAST 0 THEN
+        GIVE (strSlice(raw, 0, i), strSlice(raw, i PLUS 4, strLength(raw))).
     OTHERWISE
-        LET second BE findSpaceFrom(req, first PLUS 1).
-        GIVE strSlice(req, first PLUS 1, second).
+        LET j BE findSubFrom(raw, "\n\n", 0).
+        IF j IS AT LEAST 0 THEN
+            GIVE (strSlice(raw, 0, j), strSlice(raw, j PLUS 2, strLength(raw))).
+        OTHERWISE
+            GIVE (raw, "").
+        END IF.
     END IF.
 END FUNCTION.
 
-DEFINE FUNCTION httpResponse TAKING status AS String AND body AS String GIVING String.
-    GIVE "HTTP/1.1 " JOINED WITH status JOINED WITH
-        "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " JOINED WITH intToStr(
-        strLength(body)) JOINED WITH "\r\nConnection: close\r\n\r\n" JOINED WITH body.
+DEFINE FUNCTION targetPath TAKING target AS String GIVING String.
+    LET q BE findChar(target, "?").
+    IF q IS LESS THAN 0 THEN
+        GIVE target.
+    OTHERWISE
+        GIVE strSlice(target, 0, q).
+    END IF.
 END FUNCTION.
 
-DEFINE FUNCTION findRoute TAKING routes AS List<Route> AND path AS String GIVING Option<Route>.
+DEFINE FUNCTION targetQuery TAKING target AS String GIVING String.
+    LET q BE findChar(target, "?").
+    IF q IS LESS THAN 0 THEN
+        GIVE "".
+    OTHERWISE
+        GIVE strSlice(target, q PLUS 1, strLength(target)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION splitRequestLine TAKING line AS String GIVING (String, String).
+    LET sp1 BE findChar(line, " ").
+    IF sp1 IS LESS THAN 0 THEN
+        GIVE ("GET", "/").
+    OTHERWISE
+        LET method BE upperAscii(strSlice(line, 0, sp1)).
+        LET restStart BE sp1 PLUS 1.
+        LET sp2 BE findCharFrom(line, " ", restStart).
+        LET target BE IF sp2 IS LESS THAN 0 THEN DO GIVE strSlice(line, restStart, strLength(line)).
+            END DO OTHERWISE DO GIVE strSlice(line, restStart, sp2). END DO END IF.
+        GIVE (method, target).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION parseRequest TAKING raw AS String GIVING Request.
+    LET (head, body) BE requestParts(raw).
+    LET line BE strSlice(head, 0, lineEndFrom(head, 0)).
+    LET (method, target) BE splitRequestLine(line).
+    GIVE Request WITH method AS method, path AS targetPath(target), query AS targetQuery(target),
+        body AS body, params AS Nil END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION splitSegsLoop TAKING s AS String AND start AS Int AND acc AS List<String>
+    GIVING List<String>.
+    LET n BE strLength(s).
+    IF start IS GREATER THAN n THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET slash BE findCharFrom(s, "/", start).
+        IF slash IS LESS THAN 0 THEN
+            GIVE reverse(Cons(strSlice(s, start, n), acc)).
+        OTHERWISE
+            GIVE splitSegsLoop(s, slash PLUS 1, Cons(strSlice(s, start, slash), acc)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pathSegments TAKING path AS String GIVING List<String>.
+    IF path IS EQUAL TO "/" OR strLength(path) IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        LET start BE IF strStartsWith(path, "/") THEN DO GIVE 1. END DO OTHERWISE DO GIVE 0. END DO
+            END IF.
+        GIVE splitSegsLoop(path, start, Nil).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matchPatternLoop TAKING pats AS List<String> AND segs AS List<String> AND acc AS
+    List<(String, String)> GIVING Option<List<(String, String)>>.
+    CONSIDER pats
+        WHEN []
+            CONSIDER segs
+                WHEN []
+                    GIVE Some(reverse(acc)).
+                WHEN ANY
+                    GIVE None.
+            END CONSIDER.
+        WHEN Cons(p, prest)
+            CONSIDER segs
+                WHEN []
+                    GIVE None.
+                WHEN Cons(seg, srest)
+                    IF strStartsWith(p, ":") THEN
+                        LET name BE strSlice(p, 1, strLength(p)).
+                        GIVE matchPatternLoop(prest, srest, Cons((name, seg), acc)).
+                    OTHERWISE
+                    IF p IS EQUAL TO seg THEN
+                        GIVE matchPatternLoop(prest, srest, acc).
+                    OTHERWISE
+                        GIVE None.
+                    END IF.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matchPattern TAKING pattern AS String AND path AS String
+    GIVING Option<List<(String, String)>>.
+    GIVE matchPatternLoop(pathSegments(pattern), pathSegments(path), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION dispatchRoutes TAKING routes AS List<Route> AND req AS Request
+    GIVING Option<Response>.
     CONSIDER routes
         WHEN []
             GIVE None.
         WHEN Cons(r, rest)
-            IF path OF r IS EQUAL TO path THEN
-                GIVE Some(r).
+            IF method OF r IS EQUAL TO method OF req THEN
+                CONSIDER matchPattern(pattern OF r, path OF req)
+                    WHEN Some(ps)
+                        LET fullReq BE Request WITH method AS method OF req, path AS path OF req,
+                            query AS query OF req, body AS body OF req, params AS ps END WITH.
+                        GIVE Some((handler OF r)(fullReq)).
+                    WHEN None
+                        GIVE dispatchRoutes(rest, req).
+                END CONSIDER.
             OTHERWISE
-                GIVE findRoute(rest, path).
+                GIVE dispatchRoutes(rest, req).
             END IF.
     END CONSIDER.
 END FUNCTION.
 
-DEFINE FUNCTION dispatch TAKING app AS App AND path AS String GIVING (String, String).
-    CONSIDER findRoute(routes OF app, path)
-        WHEN Some(r)
-            GIVE ("200 OK", (handler OF r)(path)).
+DEFINE FUNCTION isApiPath TAKING path AS String GIVING Bool.
+    GIVE strStartsWith(path, "/api/") OR path IS EQUAL TO "/api".
+END FUNCTION.
+
+DEFINE FUNCTION dispatch TAKING app AS App AND req AS Request GIVING Response.
+    CONSIDER dispatchRoutes(routes OF app, req)
+        WHEN Some(resp)
+            GIVE resp.
         WHEN None
-            GIVE ("404 Not Found", "not found: " JOINED WITH path JOINED WITH "\n").
+            IF isApiPath(path OF req) THEN
+                GIVE json(404, "{\"error\":\"not found\"}").
+            OTHERWISE
+                GIVE html(404, "<h1>404 Not Found</h1><p>No route for this path.</p>").
+            END IF.
     END CONSIDER.
 END FUNCTION.
 
-DEFINE FUNCTION handleRequest TAKING app AS App AND req AS String GIVING String.
-    LET path BE requestPath(req).
-    LET (status, body) BE dispatch(app, path).
-    GIVE httpResponse(status, body).
+DEFINE FUNCTION statusText TAKING status AS Int GIVING String.
+    IF status IS EQUAL TO 200 THEN
+        GIVE "OK".
+    OTHERWISE
+    IF status IS EQUAL TO 201 THEN
+        GIVE "Created".
+    OTHERWISE
+    IF status IS EQUAL TO 204 THEN
+        GIVE "No Content".
+    OTHERWISE
+    IF status IS EQUAL TO 302 THEN
+        GIVE "Found".
+    OTHERWISE
+    IF status IS EQUAL TO 303 THEN
+        GIVE "See Other".
+    OTHERWISE
+    IF status IS EQUAL TO 400 THEN
+        GIVE "Bad Request".
+    OTHERWISE
+    IF status IS EQUAL TO 404 THEN
+        GIVE "Not Found".
+    OTHERWISE
+    IF status IS EQUAL TO 405 THEN
+        GIVE "Method Not Allowed".
+    OTHERWISE
+    IF status IS EQUAL TO 500 THEN
+        GIVE "Internal Server Error".
+    OTHERWISE
+        GIVE "OK".
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION charByteLen TAKING c AS String GIVING Int.
+    LET n BE charCode(c).
+    IF n IS LESS THAN 128 THEN
+        GIVE 1.
+    OTHERWISE
+    IF n IS LESS THAN 2048 THEN
+        GIVE 2.
+    OTHERWISE
+    IF n IS LESS THAN 65536 THEN
+        GIVE 3.
+    OTHERWISE
+        GIVE 4.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION utf8ByteLength TAKING s AS String GIVING Int.
+    GIVE arrayFold(WITH acc AS Int AND c AS String GIVE acc PLUS charByteLen(c), 0,
+        arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION headerLines TAKING hs AS List<(String, String)> GIVING String.
+    CONSIDER hs
+        WHEN []
+            GIVE "".
+        WHEN Cons((k, v), rest)
+            GIVE k JOINED WITH ": " JOINED WITH v JOINED WITH "\r\n" JOINED WITH headerLines(rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION renderResponse TAKING resp AS Response GIVING String.
+    LET body BE body OF resp.
+    GIVE "HTTP/1.1 " JOINED WITH intToStr(status OF resp) JOINED WITH " " JOINED WITH
+        statusText(status OF resp) JOINED WITH "\r\nContent-Type: " JOINED WITH contentType OF resp
+        JOINED WITH "\r\nContent-Length: " JOINED WITH intToStr(utf8ByteLength(body)) JOINED WITH
+        "\r\nConnection: close\r\n" JOINED WITH headerLines(headers OF resp) JOINED WITH "\r\n"
+        JOINED WITH body.
+END FUNCTION.
+
+DEFINE FUNCTION handleRequest TAKING app AS App AND raw AS String GIVING String.
+    LET req BE parseRequest(raw).
+    GIVE renderResponse(dispatch(app, req)).
+END FUNCTION.
+
+DEFINE FUNCTION isDigitChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+END FUNCTION.
+
+DEFINE FUNCTION skipSpacesFrom TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" THEN
+            GIVE skipSpacesFrom(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION parseHeaderIntLoop TAKING s AS String AND i AS Int AND acc AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF isDigitChar(c) THEN
+            GIVE parseHeaderIntLoop(s, i PLUS 1, acc TIMES 10 PLUS charCode(c) MINUS 48).
+        OTHERWISE
+            GIVE acc.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION headerValueFrom TAKING lines AS List<String> AND nameUpper AS String GIVING String.
+    CONSIDER lines
+        WHEN []
+            GIVE "".
+        WHEN Cons(line, rest)
+            LET u BE upperAscii(line).
+            IF strStartsWith(u, nameUpper) THEN
+                LET colon BE findChar(line, ":").
+                LET start BE skipSpacesFrom(line, colon PLUS 1).
+                GIVE strSlice(line, start, strLength(line)).
+            OTHERWISE
+                GIVE headerValueFrom(rest, nameUpper).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION contentLengthOf TAKING head AS String GIVING Int.
+    LET value BE headerValueFrom(splitLines(head), "CONTENT-LENGTH:").
+    GIVE parseHeaderIntLoop(value, 0, 0).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION readBody TAKING client AS Int AND raw AS String AND bodyStart AS Int AND
+    cl AS Int GIVING String.
+    LET body BE IF bodyStart IS AT LEAST strLength(raw) THEN DO GIVE "". END DO OTHERWISE DO GIVE
+        strSlice(raw, bodyStart, strLength(raw)). END DO END IF.
+    IF utf8ByteLength(body) IS AT LEAST cl THEN
+        GIVE raw.
+    OTHERWISE
+        LET chunk BE tcpRead(client, 65536).
+        IF strLength(chunk) IS EQUAL TO 0 THEN
+            GIVE raw.
+        OTHERWISE
+            GIVE readBody(client, raw JOINED WITH chunk, bodyStart, cl).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION completeRequest TAKING client AS Int AND raw AS String GIVING String.
+    LET i BE findSubFrom(raw, "\r\n\r\n", 0).
+    IF i IS AT LEAST 0 THEN
+        LET head BE strSlice(raw, 0, i).
+        GIVE readBody(client, raw, i PLUS 4, contentLengthOf(head)).
+    OTHERWISE
+        LET j BE findSubFrom(raw, "\n\n", 0).
+        IF j IS AT LEAST 0 THEN
+            LET head BE strSlice(raw, 0, j).
+            GIVE readBody(client, raw, j PLUS 2, contentLengthOf(head)).
+        OTHERWISE
+            LET chunk BE tcpRead(client, 65536).
+            IF strLength(chunk) IS EQUAL TO 0 THEN
+                GIVE raw.
+            OTHERWISE
+                GIVE completeRequest(client, raw JOINED WITH chunk).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION readRequest TAKING client AS Int GIVING String.
+    GIVE completeRequest(client, tcpRead(client, 65536)).
 END FUNCTION.
 
 DEFINE UNCONFINED FUNCTION serve TAKING app AS App AND port AS Int GIVING Unit.
     LET listener BE tcpListen(port).
     PERFORM println("flask: listening on http://127.0.0.1:" JOINED WITH intToStr(port)).
-    GIVE forever(WITH NOTHING DO LET client BE tcpAccept(listener). LET req BE tcpRead(client,
-        4096). PERFORM tcpWrite(client, handleRequest(app, req)). PERFORM tcpClose(client). GIVE().
+    GIVE forever(WITH NOTHING DO LET client BE tcpAccept(listener). LET req BE readRequest(client).
+        PERFORM tcpWrite(client, handleRequest(app, req)). PERFORM tcpClose(client). GIVE().
         END WITH).
 END FUNCTION.

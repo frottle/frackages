@@ -68,6 +68,7 @@ Container tooling:
 - `url` - URL decomposition, query parsing/building, percent-encoding/decoding
 - `base64` - RFC 4648 base64 encoding and decoding with whitespace-tolerant decode
 - `graph` - persistent directed graph with BFS, DFS, shortest path, and reachability
+- `site` - full-stack Frottle Notes app: HTML UI and JSON CRUD API on `flask` + `postgres`
 
 ## Install
 
