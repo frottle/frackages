@@ -1,0 +1,5 @@
+name: hash
+license: AGPL-3.0-or-later
+entry: hash.fr
+sources: hash.fr
+description: string hashing (FNV-1a and djb2) written in Frottle

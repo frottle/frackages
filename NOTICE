@@ -53,3 +53,5 @@ copied from them:
 - yaml: inspired by Python PyYAML (MIT) and Rust serde_yaml (MIT/Apache-2.0)
 - bits: inspired by Rust std bitops (MIT/Apache-2.0) and Go math/bits
   (BSD-3-Clause)
+- path: inspired by Python os.path (PSF-2.0) and Go path/filepath (BSD-3-Clause)
+- hash: inspired by FNV-1a and djb2 public-domain algorithms

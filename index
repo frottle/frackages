@@ -33,3 +33,5 @@ toml
 frfmt
 yaml
 bits
+path
+hash

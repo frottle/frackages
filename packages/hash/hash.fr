@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// hash - string hashing (FNV-1a and djb2) written in Frottle.
+
+#[unconfined]
+fn fnv1a32(s: String) -> Int {
+    foldl(
+        |acc: Int, c: String| {
+            let mixed = bitXor32(acc, charCode(c));
+            (mixed * 16777619) % 4294967296
+        },
+        2166136261,
+        strChars(s)
+    )
+}
+
+#[unconfined]
+fn bitXor32(a: Int, b: Int) -> Int {
+    let mult = spaceNew(1);
+    let acc = spaceNew(0);
+    let x = spaceNew(a);
+    let y = spaceNew(b);
+    whileLoop(
+        || spaceRead(x) > 0 || spaceRead(y) > 0,
+        || {
+            let xb = spaceRead(x) % 2;
+            let yb = spaceRead(y) % 2;
+            if xb != yb {
+                spaceUpdate(acc, spaceRead(acc) + spaceRead(mult))
+            } else {
+                ()
+            };
+            spaceUpdate(mult, spaceRead(mult) * 2);
+            spaceUpdate(x, spaceRead(x) / 2);
+            spaceUpdate(y, spaceRead(y) / 2)
+        }
+    );
+    spaceRead(acc)
+}
+
+fn djb2(s: String) -> Int {
+    foldl(
+        |acc: Int, c: String| (acc * 33 + charCode(c)) % 4294967296,
+        5381,
+        strChars(s)
+    )
+}
+
+#[unconfined]
+fn hashString(s: String) -> Int {
+    fnv1a32(s)
+}
+
+#[unconfined]
+fn hashToHex(n: Int) -> String {
+    let digits = "0123456789abcdef";
+    let v = n % 4294967296;
+    let out = spaceNew("");
+    let i = spaceNew(7);
+    whileLoop(
+        || spaceRead(i) >= 0,
+        || {
+            let shift = pow2(spaceRead(i) * 4);
+            let nibble = (v / shift) % 16;
+            spaceUpdate(out, spaceRead(out)
+                ++ strSlice(digits, nibble, nibble + 1));
+            spaceUpdate(i, spaceRead(i) - 1)
+        }
+    );
+    spaceRead(out)
+}
+
+fn pow2(n: Int) -> Int {
+    if n <= 0 { 1 } else { 2 * pow2(n - 1) }
+}

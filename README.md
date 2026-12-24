@@ -62,6 +62,8 @@ Container tooling:
 - `frfmt` - Frottle source formatter (tabs, trailing whitespace, blank lines)
 - `yaml` - flat YAML subset parser/renderer (strings, ints, bools, lists)
 - `bits` - bitwise AND/OR/XOR/NOT, shifts, popcount, power-of-two
+- `path` - basename, dirname, extension, stem, join/split paths
+- `hash` - FNV-1a/djb2 string hashing and hex rendering
 
 ## Install
 

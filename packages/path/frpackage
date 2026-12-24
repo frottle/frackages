@@ -1,0 +1,5 @@
+name: path
+license: AGPL-3.0-or-later
+entry: path.fr
+sources: path.fr
+description: path manipulation helpers written in Frottle

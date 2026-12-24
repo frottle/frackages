@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// path - path manipulation helpers written in Frottle.
+
+fn lastSlashFrom(s: String, i: Int) -> Int {
+    if i < 0 {
+        -1
+    } else if strSlice(s, i, i + 1) == "/" {
+        i
+    } else {
+        lastSlashFrom(s, i - 1)
+    }
+}
+
+fn lastSlash(s: String) -> Int {
+    lastSlashFrom(s, strLength(s) - 1)
+}
+
+fn baseName(p: String) -> String {
+    let idx = lastSlash(p);
+    if idx < 0 {
+        p
+    } else {
+        strSlice(p, idx + 1, strLength(p))
+    }
+}
+
+fn dirName(p: String) -> String {
+    let idx = lastSlash(p);
+    if idx < 0 {
+        "."
+    } else if idx == 0 {
+        "/"
+    } else {
+        strSlice(p, 0, idx)
+    }
+}
+
+fn lastDotFrom(s: String, i: Int) -> Int {
+    if i <= 0 {
+        -1
+    } else if strSlice(s, i, i + 1) == "." {
+        i
+    } else {
+        lastDotFrom(s, i - 1)
+    }
+}
+
+fn extension(p: String) -> String {
+    let base = baseName(p);
+    let n = strLength(base);
+    let found = lastDotFrom(base, n - 1);
+    if found < 0 {
+        ""
+    } else {
+        strSlice(base, found + 1, n)
+    }
+}
+
+fn stem(p: String) -> String {
+    let base = baseName(p);
+    let ext = extension(p);
+    if strLength(ext) == 0 {
+        base
+    } else {
+        strSlice(base, 0, strLength(base) - strLength(ext) - 1)
+    }
+}
+
+fn isAbsolute(p: String) -> Bool {
+    strStartsWith(p, "/")
+}
+
+fn joinPath(a: String, b: String) -> String {
+    if strLength(a) == 0 {
+        b
+    } else if strLength(b) == 0 {
+        a
+    } else if strSlice(a, strLength(a) - 1, strLength(a)) == "/" {
+        a ++ b
+    } else {
+        a ++ "/" ++ b
+    }
+}
+
+fn joinPaths(base: String, parts: List<String>) -> String {
+    foldl(|acc: String, part: String| joinPath(acc, part), base, parts)
+}
+
+fn splitPath(p: String) -> List<String> {
+    splitOnSlash(strChars(p), "", Nil)
+}
+
+fn splitOnSlash(cs: List<String>, cur: String, out: List<String>) -> List<String> {
+    match cs {
+        Nil => reverse(Cons(cur, out)),
+        Cons(c, rest) => if c == "/" {
+            splitOnSlash(rest, "", Cons(cur, out))
+        } else {
+            splitOnSlash(rest, cur ++ c, out)
+        },
+    }
+}
