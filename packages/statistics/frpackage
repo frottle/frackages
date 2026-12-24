@@ -1,5 +1,4 @@
 name: statistics
-version: 0.1.0
 license: AGPL-3.0-or-later
 entry: statistics.fr
 sources: statistics.fr

@@ -1,5 +1,4 @@
 name: diffbank
-version: 0.1.0
 license: AGPL-3.0-or-later
 entry: diffbank.fr
 sources: diffbank.fr
