@@ -68,6 +68,7 @@ fn handleRequest(app: App, req: String) -> String {
     httpResponse(status, body)
 }
 
+#[unconfined]
 fn serve(app: App, port: Int) -> Unit {
     let listener = tcpListen(port);
     println("flask: listening on http://127.0.0.1:" ++ intToStr(port));

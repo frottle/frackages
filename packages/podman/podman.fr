@@ -2,6 +2,7 @@
 //
 // podman - Frottle container CLI accepting Docker/OCI images via Podman.
 
+#[unconfined]
 fn collectArgs(i: Int, n: Int) -> List<String> {
     if i >= n {
         Nil
@@ -10,6 +11,7 @@ fn collectArgs(i: Int, n: Int) -> List<String> {
     }
 }
 
+#[unconfined]
 fn printUsage() -> Unit {
     println("podman (Frottle) - container CLI for Docker/OCI images");
     println("usage: frottle run podman.fr <command> [args...]");
@@ -22,27 +24,33 @@ fn printUsage() -> Unit {
     println("  fresh-test [image]        test Frottle one-line install in a fresh image");
 }
 
+#[unconfined]
 fn pull(image: String) -> Unit {
     println(runCommand("podman", ["pull", image]))
 }
 
+#[unconfined]
 fn images() -> Unit {
     println(runCommand("podman", ["images"]))
 }
 
+#[unconfined]
 fn ps() -> Unit {
     println(runCommand("podman", ["ps"]))
 }
 
+#[unconfined]
 fn remove(container: String) -> Unit {
     println(runCommand("podman", ["rm", container]))
 }
 
+#[unconfined]
 fn runImage(image: String, extra: List<String>) -> Unit {
     let args = append(["run", "--rm", image], extra);
     println(runCommand("podman", args))
 }
 
+#[unconfined]
 fn runRaw(extra: List<String>) -> Unit {
     println(runCommand("podman", extra))
 }
@@ -58,12 +66,14 @@ fn freshInstallScript() -> String {
         ++ "/opt/frottle/bin/frmanager list"
 }
 
+#[unconfined]
 fn freshTest(image: String) -> Unit {
     let script = freshInstallScript();
     let args = ["run", "--rm", image, "sh", "-c", script];
     println(runCommand("podman", args))
 }
 
+#[unconfined]
 fn main() -> Unit {
     let n = argCount(());
     if n == 0 {

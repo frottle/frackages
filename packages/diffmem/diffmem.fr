@@ -8,14 +8,17 @@ struct State {
     last: String,
 }
 
+#[unconfined]
 fn stateNew() -> Space<State> {
     spaceNew(State { count: 0, total: 0, last: "" })
 }
 
+#[unconfined]
 fn stateRead(s: Space<State>) -> State {
     spaceRead(s)
 }
 
+#[unconfined]
 fn stateBump(s: Space<State>, key: String, amount: Int) -> Unit {
     let cur = spaceRead(s);
     spaceUpdate(s, State {
@@ -25,6 +28,7 @@ fn stateBump(s: Space<State>, key: String, amount: Int) -> Unit {
     })
 }
 
+#[unconfined]
 fn stateTouch(s: Space<State>, key: String) -> Unit {
     let cur = spaceRead(s);
     spaceUpdate(s, State {
@@ -34,30 +38,37 @@ fn stateTouch(s: Space<State>, key: String) -> Unit {
     })
 }
 
+#[unconfined]
 fn stateReset(s: Space<State>) -> Unit {
     spaceUpdate(s, State { count: 0, total: 0, last: "" })
 }
 
+#[unconfined]
 fn patchDepth(s: Space<State>) -> Int {
     spaceDiffDepth(s)
 }
 
+#[unconfined]
 fn isDiff(s: Space<State>) -> Bool {
     spaceIsDiff(s)
 }
 
+#[unconfined]
 fn compact(s: Space<State>) -> Unit {
     spaceCompact(s)
 }
 
+#[unconfined]
 fn statsReport() -> String {
     memoryStats(())
 }
 
+#[unconfined]
 fn resetStats() -> Unit {
     memoryResetStats(())
 }
 
+#[unconfined]
 fn stateShow(s: Space<State>) -> String {
     show(spaceRead(s))
 }

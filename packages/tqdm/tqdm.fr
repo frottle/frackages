@@ -20,6 +20,7 @@ fn clampInt(x: Int, lo: Int, hi: Int) -> Int {
     if x < lo { lo } else if x > hi { hi } else { x }
 }
 
+#[unconfined]
 fn progressNew(total: Int, width: Int) -> Space<Progress> {
     spaceNew(Progress { total: total, current: 0, width: width })
 }
@@ -32,6 +33,7 @@ fn barText(current: Int, total: Int, width: Int) -> String {
         ++ intToStr(pct) ++ "% (" ++ intToStr(current) ++ "/" ++ intToStr(total) ++ ")"
 }
 
+#[unconfined]
 fn progressStep(p: Space<Progress>, label: String) -> Unit {
     let cur = spaceRead(p);
     let next = Progress {
@@ -48,16 +50,19 @@ fn progressStep(p: Space<Progress>, label: String) -> Unit {
     }
 }
 
+#[unconfined]
 fn progressFinish(p: Space<Progress>, label: String) -> Unit {
     let cur = spaceRead(p);
     println("\r" ++ label ++ " " ++ barText(cur.current, cur.total, cur.width));
 }
 
+#[unconfined]
 fn progressRender(p: Space<Progress>) -> String {
     let cur = spaceRead(p);
     barText(cur.current, cur.total, cur.width)
 }
 
+#[unconfined]
 fn elapsedMs(startNanos: Int) -> Int {
     (nowNanos(()) - startNanos) / 1000000
 }

@@ -85,6 +85,7 @@ fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
     }
 }
 
+#[unconfined]
 fn columnWidths(headers: List<String>, rows: List<List<String>>) -> List<Int> {
     let n = length(headers);
     let widths = spaceNew(Nil);
@@ -114,6 +115,7 @@ fn renderCells(cells: List<String>, widths: List<Int>) -> String {
     }
 }
 
+#[unconfined]
 fn table(headers: List<String>, rows: List<List<String>>) -> String {
     let widths = columnWidths(headers, rows);
     let headerLine = renderCells(headers, widths);

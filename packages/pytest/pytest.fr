@@ -32,6 +32,7 @@ fn expectFalse(cond: Bool) -> Bool {
     !cond
 }
 
+#[unconfined]
 fn runCases(cases: List<TestCase>, state: Space<TestState>) -> Unit {
     match cases {
         Nil => (),
@@ -56,6 +57,7 @@ fn runCases(cases: List<TestCase>, state: Space<TestState>) -> Unit {
     }
 }
 
+#[unconfined]
 fn runTests(cases: List<TestCase>) -> Bool {
     let state = spaceNew(TestState { passed: 0, failed: 0 });
     runCases(cases, state);
@@ -65,6 +67,7 @@ fn runTests(cases: List<TestCase>) -> Bool {
     res.failed == 0
 }
 
+#[unconfined]
 fn suiteState(cases: List<TestCase>) -> Space<TestState> {
     let state = spaceNew(TestState { passed: 0, failed: 0 });
     runCases(cases, state);

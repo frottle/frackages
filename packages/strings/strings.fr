@@ -49,6 +49,7 @@ fn endsWith(s: String, suffix: String) -> Bool {
     }
 }
 
+#[unconfined]
 fn indexOfFrom(s: String, needle: String, start: Int) -> Int {
     let n = strLength(s);
     let m = strLength(needle);
@@ -71,10 +72,12 @@ fn indexOfFrom(s: String, needle: String, start: Int) -> Int {
     }
 }
 
+#[unconfined]
 fn indexOf(s: String, needle: String) -> Int {
     indexOfFrom(s, needle, 0)
 }
 
+#[unconfined]
 fn splitFrom(s: String, sep: String, start: Int, n: Int, m: Int) -> List<String> {
     let idx = indexOfFrom(s, sep, start);
     if idx < 0 {
@@ -84,6 +87,7 @@ fn splitFrom(s: String, sep: String, start: Int, n: Int, m: Int) -> List<String>
     }
 }
 
+#[unconfined]
 fn splitBy(s: String, sep: String) -> List<String> {
     let m = strLength(sep);
     if m == 0 {
@@ -103,6 +107,7 @@ fn join(xs: List<String>, sep: String) -> String {
     }
 }
 
+#[unconfined]
 fn replaceAll(s: String, old: String, new: String) -> String {
     join(splitBy(s, old), new)
 }

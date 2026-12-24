@@ -8,6 +8,7 @@ struct Tag {
     text: String,
 }
 
+#[unconfined]
 fn findCharFrom(s: String, ch: String, start: Int) -> Int {
     let n = strLength(s);
     let i = spaceNew(start);
@@ -25,6 +26,7 @@ fn findCharFrom(s: String, ch: String, start: Int) -> Int {
     spaceRead(found)
 }
 
+#[unconfined]
 fn indexOfFrom(s: String, needle: String, start: Int) -> Int {
     let n = strLength(s);
     let m = strLength(needle);
@@ -43,6 +45,7 @@ fn indexOfFrom(s: String, needle: String, start: Int) -> Int {
     spaceRead(found)
 }
 
+#[unconfined]
 fn parseAttrs(attrText: String) -> List<(String, String)> {
     let n = strLength(attrText);
     let i = spaceNew(0);
@@ -97,6 +100,7 @@ fn trimText(s: String) -> String {
     }
 }
 
+#[unconfined]
 fn findSpaceFrom(s: String, start: Int) -> Int {
     let n = strLength(s);
     let i = spaceNew(start);
@@ -107,6 +111,7 @@ fn findSpaceFrom(s: String, start: Int) -> Int {
     spaceRead(i)
 }
 
+#[unconfined]
 fn findTagFrom(html: String, name: String, start: Int) -> Option<Tag> {
     let openNeedle = "<" ++ name;
     let open = indexOfFrom(html, openNeedle, start);
@@ -128,6 +133,7 @@ fn findTagFrom(html: String, name: String, start: Int) -> Option<Tag> {
     }
 }
 
+#[unconfined]
 fn findTag(html: String, name: String) -> Option<Tag> {
     findTagFrom(html, name, 0)
 }
@@ -143,6 +149,7 @@ fn hasAttr(tag: Tag, key: String) -> Bool {
     }
 }
 
+#[unconfined]
 fn stripTags(html: String) -> String {
     let n = strLength(html);
     let i = spaceNew(0);

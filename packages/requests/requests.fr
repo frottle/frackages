@@ -2,6 +2,7 @@
 //
 // requests - HTTP client over Frottle TCP builtins.
 
+#[unconfined]
 fn findCharFrom(s: String, ch: String, start: Int) -> Int {
     let n = strLength(s);
     let i = spaceNew(start);
@@ -19,6 +20,7 @@ fn findCharFrom(s: String, ch: String, start: Int) -> Int {
     spaceRead(found)
 }
 
+#[unconfined]
 fn indexOfSubFrom(s: String, needle: String, start: Int) -> Int {
     let n = strLength(s);
     let m = strLength(needle);
@@ -37,6 +39,7 @@ fn indexOfSubFrom(s: String, needle: String, start: Int) -> Int {
     spaceRead(found)
 }
 
+#[unconfined]
 fn parseUrl(url: String) -> (String, Int, String) {
     let rest = if strStartsWith(url, "http://") {
         strSlice(url, 7, strLength(url))
@@ -56,6 +59,7 @@ fn parseUrl(url: String) -> (String, Int, String) {
     }
 }
 
+#[unconfined]
 fn readAll(fd: Int, acc: Space<String>) -> String {
     let chunk = tcpRead(fd, 4096);
     if strLength(chunk) == 0 {
@@ -66,6 +70,7 @@ fn readAll(fd: Int, acc: Space<String>) -> String {
     }
 }
 
+#[unconfined]
 fn httpRequest(method: String, host: String, port: Int, path: String, body: String) -> String {
     let fd = tcpConnect(host, port);
     let request = method ++ " " ++ path ++ " HTTP/1.1\r\nHost: " ++ host
@@ -78,16 +83,19 @@ fn httpRequest(method: String, host: String, port: Int, path: String, body: Stri
     response
 }
 
+#[unconfined]
 fn get(url: String) -> String {
     let (host, port, path) = parseUrl(url);
     httpRequest("GET", host, port, path, "")
 }
 
+#[unconfined]
 fn post(url: String, body: String) -> String {
     let (host, port, path) = parseUrl(url);
     httpRequest("POST", host, port, path, body)
 }
 
+#[unconfined]
 fn responseBody(resp: String) -> String {
     let idx = indexOfSubFrom(resp, "\r\n\r\n", 0);
     if idx < 0 {
@@ -97,6 +105,7 @@ fn responseBody(resp: String) -> String {
     }
 }
 
+#[unconfined]
 fn statusCode(resp: String) -> Int {
     let first = findCharFrom(resp, " ", 0);
     if first < 0 {

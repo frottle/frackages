@@ -46,6 +46,7 @@ fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
     }
 }
 
+#[unconfined]
 fn collectArgs(i: Int, n: Int) -> List<String> {
     if i >= n {
         Nil
@@ -54,6 +55,7 @@ fn collectArgs(i: Int, n: Int) -> List<String> {
     }
 }
 
+#[unconfined]
 fn addIssue(state: Space<LintState>, path: String, line: Int, code: String, msg: String) -> Unit {
     println(path ++ ":" ++ intToStr(line) ++ ": " ++ code ++ " " ++ msg);
     let cur = spaceRead(state);
@@ -79,6 +81,7 @@ fn isFnLine(line: String) -> Bool {
     strStartsWith(t, "fn ") || strStartsWith(t, "pub fn ")
 }
 
+#[unconfined]
 fn checkLine(
     path: String,
     line: String,
@@ -144,6 +147,7 @@ fn checkLine(
     line == ""
 }
 
+#[unconfined]
 fn lintLines(
     path: String,
     lines: List<String>,
@@ -180,6 +184,7 @@ fn lintLines(
     )
 }
 
+#[unconfined]
 fn lintFile(path: String, state: Space<LintState>) -> Unit {
     let src = readFile(path);
     let lines = splitLines(src);
@@ -218,11 +223,13 @@ fn lintFile(path: String, state: Space<LintState>) -> Unit {
     lintLines(path, lines, 1, allowNormal, allowBanned, state)
 }
 
+#[unconfined]
 fn printUsage() -> Unit {
     println("frinter 0.1.0 - radical Frottle linter");
     println("usage: frottle run linter.fr [--rules] [--version] <file.fr>...");
 }
 
+#[unconfined]
 fn printRules() -> Unit {
     println("FR0001 SPDX AGPL header");
     println("FR0002 CRLF line endings");
@@ -239,6 +246,7 @@ fn printRules() -> Unit {
     println("FR0013 missing final newline");
 }
 
+#[unconfined]
 fn main() -> Unit {
     let state = spaceNew(LintState { files: 0, issues: 0, bytes: 0 });
     let n = argCount(());
