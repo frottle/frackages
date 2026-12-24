@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// graph - persistent directed graph algorithms in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. graph.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION graphNew GIVING List<(Int, List<Int>)>.
+    GIVE Nil.
+END FUNCTION.
+
+DEFINE FUNCTION graphHasNode TAKING adj AS List<(Int, List<Int>)> AND node AS Int GIVING Bool.
+    CONSIDER adj
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons((n, ANY), rest)
+            IF n IS EQUAL TO node THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE graphHasNode(rest, node).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION graphNeighbors TAKING adj AS List<(Int, List<Int>)> AND node AS Int
+    GIVING List<Int>.
+    CONSIDER adj
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((n, ns), rest)
+            IF n IS EQUAL TO node THEN
+                GIVE ns.
+            OTHERWISE
+                GIVE graphNeighbors(rest, node).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION graphAddNode TAKING adj AS List<(Int, List<Int>)> AND node AS Int
+    GIVING List<(Int, List<Int>)>.
+    IF graphHasNode(adj, node) THEN
+        GIVE adj.
+    OTHERWISE
+        GIVE Cons((node, Nil), adj).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION graphSetNeighbors TAKING adj AS List<(Int, List<Int>)> AND node AS Int AND ns AS
+    List<Int> GIVING List<(Int, List<Int>)>.
+    CONSIDER adj
+        WHEN []
+            GIVE [(node, ns)].
+        WHEN Cons((n, old), rest)
+            IF n IS EQUAL TO node THEN
+                GIVE Cons((n, ns), rest).
+            OTHERWISE
+                GIVE Cons((n, old), graphSetNeighbors(rest, node, ns)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION graphAddEdge TAKING adj AS List<(Int, List<Int>)> AND from AS Int AND to AS Int
+    GIVING List<(Int, List<Int>)>.
+    LET withNodes BE graphAddNode(graphAddNode(adj, from), to).
+    LET ns BE graphNeighbors(withNodes, from).
+    IF elem(to, ns) THEN
+        GIVE withNodes.
+    OTHERWISE
+        GIVE graphSetNeighbors(withNodes, from, append(ns, [to])).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION graphNodes TAKING adj AS List<(Int, List<Int>)> GIVING List<Int>.
+    GIVE map(WITH p AS (Int, List<Int>) GIVE ITEM 0 OF p, adj).
+END FUNCTION.
+
+DEFINE FUNCTION graphBfsLoop TAKING adj AS List<(Int, List<Int>)> AND queue AS List<Int> AND visited
+    AS List<Int> AND acc AS List<Int> GIVING List<Int>.
+    CONSIDER queue
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(n, rest)
+            IF elem(n, visited) THEN
+                GIVE graphBfsLoop(adj, rest, visited, acc).
+            OTHERWISE
+                GIVE graphBfsLoop(adj, append(rest, graphNeighbors(adj, n)), Cons(n, visited),
+                    Cons(n, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION graphBfs TAKING adj AS List<(Int, List<Int>)> AND start AS Int GIVING List<Int>.
+    GIVE graphBfsLoop(adj, [start], Nil, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION graphDfsLoop TAKING adj AS List<(Int, List<Int>)> AND stack AS List<Int> AND visited
+    AS List<Int> AND acc AS List<Int> GIVING List<Int>.
+    CONSIDER stack
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(n, rest)
+            IF elem(n, visited) THEN
+                GIVE graphDfsLoop(adj, rest, visited, acc).
+            OTHERWISE
+                GIVE graphDfsLoop(adj, append(graphNeighbors(adj, n), rest), Cons(n, visited),
+                    Cons(n, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION graphDfs TAKING adj AS List<(Int, List<Int>)> AND start AS Int GIVING List<Int>.
+    GIVE graphDfsLoop(adj, [start], Nil, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION graphPathLoop TAKING adj AS List<(Int, List<Int>)> AND queue AS List<(Int,
+    List<Int>)> AND visited AS List<Int> AND goal AS Int GIVING Option<List<Int>>.
+    CONSIDER queue
+        WHEN []
+            GIVE None.
+        WHEN Cons((n, path), rest)
+            IF n IS EQUAL TO goal THEN
+                GIVE Some(path).
+            OTHERWISE
+            IF elem(n, visited) THEN
+                GIVE graphPathLoop(adj, rest, visited, goal).
+            OTHERWISE
+                LET next BE map(WITH nb AS Int GIVE (nb, append(path, [nb])),
+                    graphNeighbors(adj, n)).
+                GIVE graphPathLoop(adj, append(rest, next), Cons(n, visited), goal).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION graphShortestPath TAKING adj AS List<(Int, List<Int>)> AND start AS Int AND goal AS
+    Int GIVING Option<List<Int>>.
+    GIVE graphPathLoop(adj, [(start, [start])], Nil, goal).
+END FUNCTION.
+
+DEFINE FUNCTION graphHasPath TAKING adj AS List<(Int, List<Int>)> AND start AS Int AND goal AS Int
+    GIVING Bool.
+    CONSIDER graphShortestPath(adj, start, goal)
+        WHEN None
+            GIVE FALSE.
+        WHEN Some(ANY)
+            GIVE TRUE.
+    END CONSIDER.
+END FUNCTION.

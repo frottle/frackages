@@ -67,6 +67,7 @@ Container tooling:
 - `semver` - semantic version parsing, comparison, constraints, bumping
 - `url` - URL decomposition, query parsing/building, percent-encoding/decoding
 - `base64` - RFC 4648 base64 encoding and decoding with whitespace-tolerant decode
+- `graph` - persistent directed graph with BFS, DFS, shortest path, and reachability
 
 ## Install
 

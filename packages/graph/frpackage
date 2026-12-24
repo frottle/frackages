@@ -1,0 +1,5 @@
+name: graph
+license: AGPL-3.0-or-later
+entry: graph.fr
+sources: graph.fr
+description: persistent directed graph BFS, DFS, and shortest-path helpers in Frottle

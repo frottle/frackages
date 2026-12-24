@@ -60,3 +60,5 @@ copied from them:
 - url: inspired by Python urllib.parse (PSF-2.0) and Rust url (MIT/Apache-2.0)
 - base64: RFC 4648; inspired by Rust base64 (MIT/Apache-2.0) and Go
   encoding/base64 (BSD-3-Clause)
+- graph: inspired by Rust petgraph (MIT/Apache-2.0) and Python networkx
+  (BSD-3-Clause)
