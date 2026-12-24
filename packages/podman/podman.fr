@@ -3,152 +3,162 @@
 // podman - Frottle container CLI accepting Docker/OCI images via Podman.
 // frinter-allow: banned-tokens
 
-#[unconfined]
-fn collectArgs(i: Int, n: Int) -> List<String> {
-    if i >= n {
-        Nil
-    } else {
-        Cons(argAt(i), collectArgs(i + 1, n))
-    }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. podman.
 
-#[unconfined]
-fn printUsage() -> Unit {
-    println("podman (Frottle) - container CLI for Docker/OCI images");
-    println("usage: frottle run podman.fr <command> [args...]");
-    println("  pull <image>              pull a Docker/OCI image");
-    println("  images                    list images");
-    println("  ps                        list containers");
-    println("  rm <container>            remove a container");
-    println("  run <image> [args...]     run an image with --rm");
-    println("  run-raw [podman args...]  pass args straight to podman");
-    println("  fresh-test [image]        test Frottle one-line install in a fresh image");
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-#[unconfined]
-fn pull(image: String) -> Unit {
-    println(runCommand("podman", ["pull", image]))
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn images() -> Unit {
-    println(runCommand("podman", ["images"]))
-}
+DEFINE UNCONFINED FUNCTION collectArgs TAKING i AS Int AND n AS Int GIVING List<String>.
+    IF i IS AT LEAST n THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(argAt(i), collectArgs(i PLUS 1, n)).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn ps() -> Unit {
-    println(runCommand("podman", ["ps"]))
-}
+DEFINE UNCONFINED FUNCTION printUsage GIVING Unit.
+    PERFORM println("podman (Frottle) - container CLI for Docker/OCI images").
+    PERFORM println("usage: frottle run podman.fr <command> [args...]").
+    PERFORM println("  pull <image>              pull a Docker/OCI image").
+    PERFORM println("  images                    list images").
+    PERFORM println("  ps                        list containers").
+    PERFORM println("  rm <container>            remove a container").
+    PERFORM println("  run <image> [args...]     run an image with --rm").
+    PERFORM println("  run-raw [podman args...]  pass args straight to podman").
+    PERFORM println("  fresh-test [image]        test Frottle one-line install in a fresh image").
+END FUNCTION.
 
-#[unconfined]
-fn remove(container: String) -> Unit {
-    println(runCommand("podman", ["rm", container]))
-}
+DEFINE UNCONFINED FUNCTION pull TAKING image AS String GIVING Unit.
+    GIVE println(runCommand("podman", ["pull", image])).
+END FUNCTION.
 
-#[unconfined]
-fn runImage(image: String, extra: List<String>) -> Unit {
-    let args = append(["run", "--rm", image], extra);
-    println(runCommand("podman", args))
-}
+DEFINE UNCONFINED FUNCTION images GIVING Unit.
+    GIVE println(runCommand("podman", ["images"])).
+END FUNCTION.
 
-#[unconfined]
-fn runRaw(extra: List<String>) -> Unit {
-    println(runCommand("podman", extra))
-}
+DEFINE UNCONFINED FUNCTION ps GIVING Unit.
+    GIVE println(runCommand("podman", ["ps"])).
+END FUNCTION.
 
-fn freshInstallScript() -> String {
-    "set -eu; export DEBIAN_FRONTEND=noninteractive; "
-        ++ "apt-get update -qq >/dev/null 2>&1; "
-        ++ "apt-get install -y -qq curl ca-certificates libssl3 >/dev/null 2>&1; "
-        ++ "SHA=$(curl -fsSL https://api.github.com/repos/frottle/frmanager/commits/main "
-        ++ "| sed -n 's/^  \"sha\": \"\\([0-9a-f]*\\)\".*/\\1/p' | head -n 1); "
-        ++ "curl -fsSL \"https://raw.githubusercontent.com/frottle/frmanager/$SHA/install\" "
-        ++ "| FRMANAGER_PREFIX=/opt/frottle sh; "
-        ++ "/opt/frottle/bin/frmanager list"
-}
+DEFINE UNCONFINED FUNCTION remove TAKING container AS String GIVING Unit.
+    GIVE println(runCommand("podman", ["rm", container])).
+END FUNCTION.
 
-#[unconfined]
-fn freshTest(image: String) -> Unit {
-    let script = freshInstallScript();
-    let args = ["run", "--rm", image, "sh", "-c", script];
-    println(runCommand("podman", args))
-}
+DEFINE UNCONFINED FUNCTION runImage TAKING image AS String AND extra AS List<String> GIVING Unit.
+    LET args BE append(["run", "--rm", image], extra).
+    GIVE println(runCommand("podman", args)).
+END FUNCTION.
 
-#[unconfined]
-fn dispatchPodmanA(cmd: String, rest: List<String>) -> Bool {
-    if cmd == "pull" {
-        match rest {
-            Cons(image, _) => {
-                pull(image);
-                true
-            },
-            Nil => error("podman: pull requires an image"),
-        }
-    } else if cmd == "images" {
-        images();
-        true
-    } else if cmd == "ps" {
-        ps();
-        true
-    } else if cmd == "rm" {
-        match rest {
-            Cons(container, _) => {
-                remove(container);
-                true
-            },
-            Nil => error("podman: rm requires a container"),
-        }
-    } else {
-        false
-    }
-}
+DEFINE UNCONFINED FUNCTION runRaw TAKING extra AS List<String> GIVING Unit.
+    GIVE println(runCommand("podman", extra)).
+END FUNCTION.
 
-#[unconfined]
-fn dispatchPodmanB(cmd: String, rest: List<String>) -> Bool {
-    if cmd == "run" {
-        match rest {
-            Cons(image, extra) => {
-                runImage(image, extra);
-                true
-            },
-            Nil => error("podman: run requires an image"),
-        }
-    } else if cmd == "run-raw" {
-        runRaw(rest);
-        true
-    } else if cmd == "fresh-test" {
-        match rest {
-            Cons(image, _) => {
-                freshTest(image);
-                true
-            },
-            Nil => {
-                freshTest("docker.io/library/debian:stable-slim");
-                true
-            },
-        }
-    } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
-        printUsage();
-        true
-    } else {
-        false
-    }
-}
+DEFINE FUNCTION freshInstallScript GIVING String.
+    GIVE "set -eu; export DEBIAN_FRONTEND=noninteractive; " JOINED WITH
+        "apt-get update -qq >/dev/null 2>&1; " JOINED WITH
+        "apt-get install -y -qq curl ca-certificates libssl3 >/dev/null 2>&1; " JOINED WITH
+        "SHA=$(curl -fsSL https://api.github.com/repos/frottle/frmanager/commits/main " JOINED WITH
+        "| sed -n 's/^  \"sha\": \"\\([0-9a-f]*\\)\".*/\\1/p' | head -n 1); " JOINED WITH
+        "curl -fsSL \"https://raw.githubusercontent.com/frottle/frmanager/$SHA/install\" "
+        JOINED WITH "| FRMANAGER_PREFIX=/opt/frottle sh; " JOINED WITH
+        "/opt/frottle/bin/frmanager list".
+END FUNCTION.
 
-#[unconfined]
-fn main() -> Unit {
-    let n = argCount(());
-    if n == 0 {
-        printUsage()
-    } else {
-        let cmd = argAt(0);
-        let rest = collectArgs(1, n);
-        if dispatchPodmanA(cmd, rest) {
-            ()
-        } else if dispatchPodmanB(cmd, rest) {
-            ()
-        } else {
-            error("podman: unknown command `" ++ cmd ++ "`")
-        }
-    }
-}
+DEFINE UNCONFINED FUNCTION freshTest TAKING image AS String GIVING Unit.
+    LET script BE freshInstallScript().
+    LET args BE ["run", "--rm", image, "sh", "-c", script].
+    GIVE println(runCommand("podman", args)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION dispatchPodmanA TAKING cmd AS String AND rest AS List<String> GIVING
+    Bool.
+    IF cmd IS EQUAL TO "pull" THEN
+        CONSIDER rest
+            WHEN Cons(image, ANY)
+                PERFORM pull(image).
+                GIVE TRUE.
+            WHEN []
+                GIVE error("podman: pull requires an image").
+        END CONSIDER.
+    OTHERWISE
+    IF cmd IS EQUAL TO "images" THEN
+        PERFORM images().
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "ps" THEN
+        PERFORM ps().
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "rm" THEN
+        CONSIDER rest
+            WHEN Cons(container, ANY)
+                PERFORM remove(container).
+                GIVE TRUE.
+            WHEN []
+                GIVE error("podman: rm requires a container").
+        END CONSIDER.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION dispatchPodmanB TAKING cmd AS String AND rest AS List<String> GIVING
+    Bool.
+    IF cmd IS EQUAL TO "run" THEN
+        CONSIDER rest
+            WHEN Cons(image, extra)
+                PERFORM runImage(image, extra).
+                GIVE TRUE.
+            WHEN []
+                GIVE error("podman: run requires an image").
+        END CONSIDER.
+    OTHERWISE
+    IF cmd IS EQUAL TO "run-raw" THEN
+        PERFORM runRaw(rest).
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "fresh-test" THEN
+        CONSIDER rest
+            WHEN Cons(image, ANY)
+                PERFORM freshTest(image).
+                GIVE TRUE.
+            WHEN []
+                PERFORM freshTest("docker.io/library/debian:stable-slim").
+                GIVE TRUE.
+        END CONSIDER.
+    OTHERWISE
+    IF cmd IS EQUAL TO "help" OR cmd IS EQUAL TO "--help" OR cmd IS EQUAL TO "-h" THEN
+        PERFORM printUsage().
+        GIVE TRUE.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET n BE argCount().
+    IF n IS EQUAL TO 0 THEN
+        GIVE printUsage().
+    OTHERWISE
+        LET cmd BE argAt(0).
+        LET rest BE collectArgs(1, n).
+        IF dispatchPodmanA(cmd, rest) THEN
+            GIVE().
+        OTHERWISE
+        IF dispatchPodmanB(cmd, rest) THEN
+            GIVE().
+        OTHERWISE
+            GIVE error("podman: unknown command `" JOINED WITH cmd JOINED WITH "`").
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.

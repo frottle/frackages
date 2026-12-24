@@ -2,73 +2,65 @@
 //
 // diffmem - diff-memory state helpers built on Frottle spaces.
 
-struct State {
-    count: Int,
-    total: Int,
-    last: String,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. diffmem.
 
-#[unconfined]
-fn stateNew() -> Space<State> {
-    spaceNew(State { count: 0, total: 0, last: "" })
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-#[unconfined]
-fn stateRead(s: Space<State>) -> State {
-    spaceRead(s)
-}
+DEFINE RECORD State WITH
+    count AS Int,
+    total AS Int,
+    last AS String
+END RECORD.
 
-#[unconfined]
-fn stateBump(s: Space<State>, key: String, amount: Int) -> Unit {
-    let cur = spaceRead(s);
-    spaceUpdate(s, State {
-        count: cur.count + 1,
-        total: cur.total + amount,
-        last: key,
-    })
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn stateTouch(s: Space<State>, key: String) -> Unit {
-    let cur = spaceRead(s);
-    spaceUpdate(s, State {
-        count: cur.count,
-        total: cur.total,
-        last: key,
-    })
-}
+DEFINE UNCONFINED FUNCTION stateNew GIVING Space<State>.
+    GIVE spaceNew(State WITH count AS 0, total AS 0, last AS "" END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn stateReset(s: Space<State>) -> Unit {
-    spaceUpdate(s, State { count: 0, total: 0, last: "" })
-}
+DEFINE UNCONFINED FUNCTION stateRead TAKING s AS Space<State> GIVING State.
+    GIVE spaceRead(s).
+END FUNCTION.
 
-#[unconfined]
-fn patchDepth(s: Space<State>) -> Int {
-    spaceDiffDepth(s)
-}
+DEFINE UNCONFINED FUNCTION stateBump TAKING s AS Space<State> AND key AS String AND amount AS Int
+    GIVING Unit.
+    LET cur BE spaceRead(s).
+    GIVE spaceUpdate(s, State WITH count AS count OF cur PLUS 1, total AS total OF cur PLUS amount,
+        last AS key END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn isDiff(s: Space<State>) -> Bool {
-    spaceIsDiff(s)
-}
+DEFINE UNCONFINED FUNCTION stateTouch TAKING s AS Space<State> AND key AS String GIVING Unit.
+    LET cur BE spaceRead(s).
+    GIVE spaceUpdate(s, State WITH count AS count OF cur, total AS total OF cur, last AS key END
+        WITH).
+END FUNCTION.
 
-#[unconfined]
-fn compact(s: Space<State>) -> Unit {
-    spaceCompact(s)
-}
+DEFINE UNCONFINED FUNCTION stateReset TAKING s AS Space<State> GIVING Unit.
+    GIVE spaceUpdate(s, State WITH count AS 0, total AS 0, last AS "" END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn statsReport() -> String {
-    memoryStats(())
-}
+DEFINE UNCONFINED FUNCTION patchDepth TAKING s AS Space<State> GIVING Int.
+    GIVE spaceDiffDepth(s).
+END FUNCTION.
 
-#[unconfined]
-fn resetStats() -> Unit {
-    memoryResetStats(())
-}
+DEFINE UNCONFINED FUNCTION isDiff TAKING s AS Space<State> GIVING Bool.
+    GIVE spaceIsDiff(s).
+END FUNCTION.
 
-#[unconfined]
-fn stateShow(s: Space<State>) -> String {
-    show(spaceRead(s))
-}
+DEFINE UNCONFINED FUNCTION compact TAKING s AS Space<State> GIVING Unit.
+    GIVE spaceCompact(s).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION statsReport GIVING String.
+    GIVE memoryStats().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION resetStats GIVING Unit.
+    GIVE memoryResetStats().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION stateShow TAKING s AS Space<State> GIVING String.
+    GIVE show(spaceRead(s)).
+END FUNCTION.

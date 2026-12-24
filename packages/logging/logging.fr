@@ -2,94 +2,105 @@
 //
 // logging - structured logging written in Frottle.
 
-enum LogLevel {
-    LDebug,
-    LInfo,
-    LWarn,
-    LError,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. logging.
 
-struct Logger {
-    name: String,
-    level: LogLevel,
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn levelRank(level: LogLevel) -> Int {
-    match level {
-        LDebug => 0,
-        LInfo => 1,
-        LWarn => 2,
-        LError => 3,
-    }
-}
+DEFINE TYPE LogLevel IS ONE OF
+    LDebug
+    OR LInfo
+    OR LWarn
+    OR LError
+END TYPE.
 
-fn levelName(level: LogLevel) -> String {
-    match level {
-        LDebug => "DEBUG",
-        LInfo => "INFO",
-        LWarn => "WARN",
-        LError => "ERROR",
-    }
-}
+DEFINE RECORD Logger WITH
+    name AS String,
+    level AS LogLevel
+END RECORD.
 
-fn loggerNew(name: String, level: LogLevel) -> Logger {
-    Logger { name: name, level: level }
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn logMessage(logger: Logger, level: LogLevel, message: String) -> Unit {
-    if levelRank(level) >= levelRank(logger.level) {
-        println("[" ++ levelName(level) ++ "] " ++ logger.name ++ ": " ++ message)
-    } else {
-        ()
-    }
-}
+DEFINE FUNCTION levelRank TAKING level AS LogLevel GIVING Int.
+    CONSIDER level
+        WHEN LDebug
+            GIVE 0.
+        WHEN LInfo
+            GIVE 1.
+        WHEN LWarn
+            GIVE 2.
+        WHEN LError
+            GIVE 3.
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn logDebug(logger: Logger, message: String) -> Unit {
-    logMessage(logger, LDebug, message)
-}
+DEFINE FUNCTION levelName TAKING level AS LogLevel GIVING String.
+    CONSIDER level
+        WHEN LDebug
+            GIVE "DEBUG".
+        WHEN LInfo
+            GIVE "INFO".
+        WHEN LWarn
+            GIVE "WARN".
+        WHEN LError
+            GIVE "ERROR".
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn logInfo(logger: Logger, message: String) -> Unit {
-    logMessage(logger, LInfo, message)
-}
+DEFINE FUNCTION loggerNew TAKING name AS String AND level AS LogLevel GIVING Logger.
+    GIVE Logger WITH name AS name, level AS level END WITH.
+END FUNCTION.
 
-#[unconfined]
-fn logWarn(logger: Logger, message: String) -> Unit {
-    logMessage(logger, LWarn, message)
-}
+DEFINE UNCONFINED FUNCTION logMessage TAKING logger AS Logger AND level AS LogLevel AND message AS
+    String GIVING Unit.
+    IF levelRank(level) IS AT LEAST levelRank(level OF logger) THEN
+        GIVE println("[" JOINED WITH levelName(level) JOINED WITH "] " JOINED WITH name OF logger
+            JOINED WITH ": " JOINED WITH message).
+    OTHERWISE
+        GIVE().
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn logError(logger: Logger, message: String) -> Unit {
-    logMessage(logger, LError, message)
-}
+DEFINE UNCONFINED FUNCTION logDebug TAKING logger AS Logger AND message AS String GIVING Unit.
+    GIVE logMessage(logger, LDebug, message).
+END FUNCTION.
 
-#[unconfined]
-fn logWithFields(
-    logger: Logger,
-    level: LogLevel,
-    message: String,
-    fields: List<(String, String)>,
-) -> Unit {
-    if levelRank(level) >= levelRank(logger.level) {
-        let suffix = match fields {
-            Nil => "",
-            _ => " " ++ renderFields(fields),
-        };
-        println("[" ++ levelName(level) ++ "] " ++ logger.name ++ ": "
-            ++ message ++ suffix)
-    } else {
-        ()
-    }
-}
+DEFINE UNCONFINED FUNCTION logInfo TAKING logger AS Logger AND message AS String GIVING Unit.
+    GIVE logMessage(logger, LInfo, message).
+END FUNCTION.
 
-fn renderFields(fields: List<(String, String)>) -> String {
-    match fields {
-        Nil => "",
-        Cons((k, v), rest) => match rest {
-            Nil => k ++ "=" ++ v,
-            _ => k ++ "=" ++ v ++ " " ++ renderFields(rest),
-        },
-    }
-}
+DEFINE UNCONFINED FUNCTION logWarn TAKING logger AS Logger AND message AS String GIVING Unit.
+    GIVE logMessage(logger, LWarn, message).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION logError TAKING logger AS Logger AND message AS String GIVING Unit.
+    GIVE logMessage(logger, LError, message).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION logWithFields TAKING logger AS Logger AND level AS LogLevel AND message
+    AS String AND fields AS List<(String, String)> GIVING Unit.
+    IF levelRank(level) IS AT LEAST levelRank(level OF logger) THEN
+        LET suffix BE CONSIDER fields WHEN [] GIVE "" WHEN ANY GIVE " " JOINED WITH renderFields(
+            fields) END CONSIDER.
+        GIVE println("[" JOINED WITH levelName(level) JOINED WITH "] " JOINED WITH name OF logger
+            JOINED WITH ": " JOINED WITH message JOINED WITH suffix).
+    OTHERWISE
+        GIVE().
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION renderFields TAKING fields AS List<(String, String)> GIVING String.
+    CONSIDER fields
+        WHEN []
+            GIVE "".
+        WHEN Cons((k, v), rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE k JOINED WITH "=" JOINED WITH v.
+                WHEN ANY
+                    GIVE k JOINED WITH "=" JOINED WITH v JOINED WITH " " JOINED WITH renderFields(
+                        rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.

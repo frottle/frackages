@@ -2,74 +2,77 @@
 //
 // pytest - tiny test runner with diff-memory results, written in Frottle.
 
-struct TestCase {
-    name: String,
-    test: fn(Unit) -> Bool,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. pytest.
 
-struct TestState {
-    passed: Int,
-    failed: Int,
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn testCase(name: String, f: fn(Unit) -> Bool) -> TestCase {
-    TestCase { name: name, test: f }
-}
+DEFINE RECORD TestCase WITH
+    name AS String,
+    test AS FUNCTION TAKING Unit GIVING Bool
+END RECORD.
 
-fn expectEqInt(expected: Int, actual: Int) -> Bool {
-    expected == actual
-}
+DEFINE RECORD TestState WITH
+    passed AS Int,
+    failed AS Int
+END RECORD.
 
-fn expectEqStr(expected: String, actual: String) -> Bool {
-    expected == actual
-}
+PROCEDURE DIVISION.
 
-fn expectTrue(cond: Bool) -> Bool {
-    cond
-}
+DEFINE FUNCTION testCase TAKING name AS String AND f AS FUNCTION TAKING Unit GIVING Bool GIVING
+    TestCase.
+    GIVE TestCase WITH name AS name, test AS f END WITH.
+END FUNCTION.
 
-fn expectFalse(cond: Bool) -> Bool {
-    !cond
-}
+DEFINE FUNCTION expectEqInt TAKING expected AS Int AND actual AS Int GIVING Bool.
+    GIVE expected IS EQUAL TO actual.
+END FUNCTION.
 
-#[unconfined]
-fn runCases(cases: List<TestCase>, state: Space<TestState>) -> Unit {
-    match cases {
-        Nil => (),
-        Cons(tc, rest) => {
-            let ok = tc.test(());
-            let cur = spaceRead(state);
-            if ok {
-                println("PASS " ++ tc.name);
-                spaceUpdate(state, TestState {
-                    passed: cur.passed + 1,
-                    failed: cur.failed,
-                })
-            } else {
-                println("FAIL " ++ tc.name);
-                spaceUpdate(state, TestState {
-                    passed: cur.passed,
-                    failed: cur.failed + 1,
-                })
-            };
-            runCases(rest, state)
-        },
-    }
-}
+DEFINE FUNCTION expectEqStr TAKING expected AS String AND actual AS String GIVING Bool.
+    GIVE expected IS EQUAL TO actual.
+END FUNCTION.
 
-#[unconfined]
-fn runTests(cases: List<TestCase>) -> Bool {
-    let state = spaceNew(TestState { passed: 0, failed: 0 });
-    runCases(cases, state);
-    let res = spaceRead(state);
-    println("pytest: " ++ intToStr(res.passed) ++ " passed, "
-        ++ intToStr(res.failed) ++ " failed");
-    res.failed == 0
-}
+DEFINE FUNCTION expectTrue TAKING cond AS Bool GIVING Bool.
+    GIVE cond.
+END FUNCTION.
 
-#[unconfined]
-fn suiteState(cases: List<TestCase>) -> Space<TestState> {
-    let state = spaceNew(TestState { passed: 0, failed: 0 });
-    runCases(cases, state);
-    state
-}
+DEFINE FUNCTION expectFalse TAKING cond AS Bool GIVING Bool.
+    GIVE NOT cond.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION runCases TAKING cases AS List<TestCase> AND state AS Space<TestState>
+    GIVING Unit.
+    CONSIDER cases
+        WHEN []
+            GIVE().
+        WHEN Cons(tc, rest)
+            LET ok BE (test OF tc)().
+            LET cur BE spaceRead(state).
+            IF ok THEN
+                PERFORM println("PASS " JOINED WITH name OF tc).
+                GIVE spaceUpdate(state, TestState WITH passed AS passed OF cur PLUS 1, failed AS
+                    failed OF cur END WITH).
+            OTHERWISE
+                PERFORM println("FAIL " JOINED WITH name OF tc).
+                GIVE spaceUpdate(state, TestState WITH passed AS passed OF cur, failed AS failed OF
+                    cur PLUS 1 END WITH).
+            END IF.
+            GIVE runCases(rest, state).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION runTests TAKING cases AS List<TestCase> GIVING Bool.
+    LET state BE spaceNew(TestState WITH passed AS 0, failed AS 0 END WITH).
+    PERFORM runCases(cases, state).
+    LET res BE spaceRead(state).
+    PERFORM println("pytest: " JOINED WITH intToStr(passed OF res) JOINED WITH " passed, "
+        JOINED WITH intToStr(failed OF res) JOINED WITH " failed").
+    GIVE failed OF res IS EQUAL TO 0.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION suiteState TAKING cases AS List<TestCase> GIVING Space<TestState>.
+    LET state BE spaceNew(TestState WITH passed AS 0, failed AS 0 END WITH).
+    PERFORM runCases(cases, state).
+    GIVE state.
+END FUNCTION.

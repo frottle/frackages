@@ -2,220 +2,258 @@
 //
 // numpy - numeric vectors and matrices written in Frottle.
 
-fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
-    if i < 0 {
-        None
-    } else {
-        match xs {
-            Nil => None,
-            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
-        }
-    }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. numpy.
 
-fn zeros(n: Int) -> List<Float> {
-    repeat(0.0, n)
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn ones(n: Int) -> List<Float> {
-    repeat(1.0, n)
-}
+PROCEDURE DIVISION.
 
-fn finiteFloat(x: Float) -> Bool {
-    x - x == 0.0
-}
+DEFINE FUNCTION listGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+    IF i IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE None.
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE Some(x).
+                OTHERWISE
+                    GIVE listGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn arangeFrom(x: Float, stop: Float, step: Float) -> List<Float> {
-    if step > 0.0 && x >= stop {
-        Nil
-    } else if step < 0.0 && x <= stop {
-        Nil
-    } else {
-        let next = x + step;
-        if next == x {
-            error("numpy: arange step makes no progress")
-        } else {
-            Cons(x, arangeFrom(next, stop, step))
-        }
-    }
-}
+DEFINE FUNCTION zeros TAKING n AS Int GIVING List<Float>.
+    GIVE repeat(0.0, n).
+END FUNCTION.
 
-fn arange(start: Float, stop: Float, step: Float) -> List<Float> {
-    if step == 0.0 || !finiteFloat(start) || !finiteFloat(stop) || !finiteFloat(step) {
-        error("numpy: arange requires finite nonzero step")
-    } else {
-        arangeFrom(start, stop, step)
-    }
-}
+DEFINE FUNCTION ones TAKING n AS Int GIVING List<Float>.
+    GIVE repeat(1.0, n).
+END FUNCTION.
 
-fn addLoop(a: List<Float>, b: List<Float>) -> List<Float> {
-    match a {
-        Nil => Nil,
-        Cons(x, xr) => match b {
-            Nil => Nil,
-            Cons(y, yr) => Cons(x + y, addLoop(xr, yr)),
-        },
-    }
-}
+DEFINE FUNCTION finiteFloat TAKING x AS Float GIVING Bool.
+    GIVE x MINUS x IS EQUAL TO 0.0.
+END FUNCTION.
 
-fn add(a: List<Float>, b: List<Float>) -> List<Float> {
-    if length(a) != length(b) {
-        error("numpy: add shape mismatch")
-    } else {
-        addLoop(a, b)
-    }
-}
+DEFINE FUNCTION arangeFrom TAKING x AS Float AND stop AS Float AND step AS Float GIVING List<Float>.
+    IF step IS GREATER THAN 0.0 AND x IS AT LEAST stop THEN
+        GIVE Nil.
+    OTHERWISE
+    IF step IS LESS THAN 0.0 AND x IS AT MOST stop THEN
+        GIVE Nil.
+    OTHERWISE
+        LET next BE x PLUS step.
+        IF next IS EQUAL TO x THEN
+            GIVE error("numpy: arange step makes no progress").
+        OTHERWISE
+            GIVE Cons(x, arangeFrom(next, stop, step)).
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn subLoop(a: List<Float>, b: List<Float>) -> List<Float> {
-    match a {
-        Nil => Nil,
-        Cons(x, xr) => match b {
-            Nil => Nil,
-            Cons(y, yr) => Cons(x - y, subLoop(xr, yr)),
-        },
-    }
-}
+DEFINE FUNCTION arange TAKING start AS Float AND stop AS Float AND step AS Float GIVING List<Float>.
+    IF step IS EQUAL TO 0.0 OR NOT finiteFloat(start) OR NOT finiteFloat(stop) OR NOT finiteFloat(
+        step) THEN
+        GIVE error("numpy: arange requires finite nonzero step").
+    OTHERWISE
+        GIVE arangeFrom(start, stop, step).
+    END IF.
+END FUNCTION.
 
-fn sub(a: List<Float>, b: List<Float>) -> List<Float> {
-    if length(a) != length(b) {
-        error("numpy: sub shape mismatch")
-    } else {
-        subLoop(a, b)
-    }
-}
+DEFINE FUNCTION addLoop TAKING a AS List<Float> AND b AS List<Float> GIVING List<Float>.
+    CONSIDER a
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, xr)
+            CONSIDER b
+                WHEN []
+                    GIVE Nil.
+                WHEN Cons(y, yr)
+                    GIVE Cons(x PLUS y, addLoop(xr, yr)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-fn mulLoop(a: List<Float>, b: List<Float>) -> List<Float> {
-    match a {
-        Nil => Nil,
-        Cons(x, xr) => match b {
-            Nil => Nil,
-            Cons(y, yr) => Cons(x * y, mulLoop(xr, yr)),
-        },
-    }
-}
+DEFINE FUNCTION add TAKING a AS List<Float> AND b AS List<Float> GIVING List<Float>.
+    IF length(a) IS NOT EQUAL TO length(b) THEN
+        GIVE error("numpy: add shape mismatch").
+    OTHERWISE
+        GIVE addLoop(a, b).
+    END IF.
+END FUNCTION.
 
-fn mul(a: List<Float>, b: List<Float>) -> List<Float> {
-    if length(a) != length(b) {
-        error("numpy: mul shape mismatch")
-    } else {
-        mulLoop(a, b)
-    }
-}
+DEFINE FUNCTION subLoop TAKING a AS List<Float> AND b AS List<Float> GIVING List<Float>.
+    CONSIDER a
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, xr)
+            CONSIDER b
+                WHEN []
+                    GIVE Nil.
+                WHEN Cons(y, yr)
+                    GIVE Cons(x MINUS y, subLoop(xr, yr)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-fn scale(a: List<Float>, s: Float) -> List<Float> {
-    map(|x: Float| x * s, a)
-}
+DEFINE FUNCTION sub TAKING a AS List<Float> AND b AS List<Float> GIVING List<Float>.
+    IF length(a) IS NOT EQUAL TO length(b) THEN
+        GIVE error("numpy: sub shape mismatch").
+    OTHERWISE
+        GIVE subLoop(a, b).
+    END IF.
+END FUNCTION.
 
-fn sumF(a: List<Float>) -> Float {
-    foldl(|acc: Float, x: Float| acc + x, 0.0, a)
-}
+DEFINE FUNCTION mulLoop TAKING a AS List<Float> AND b AS List<Float> GIVING List<Float>.
+    CONSIDER a
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, xr)
+            CONSIDER b
+                WHEN []
+                    GIVE Nil.
+                WHEN Cons(y, yr)
+                    GIVE Cons(x TIMES y, mulLoop(xr, yr)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-fn mean(a: List<Float>) -> Float {
-    let n = length(a);
-    if n == 0 { 0.0 } else { sumF(a) / intToFloat(n) }
-}
+DEFINE FUNCTION mul TAKING a AS List<Float> AND b AS List<Float> GIVING List<Float>.
+    IF length(a) IS NOT EQUAL TO length(b) THEN
+        GIVE error("numpy: mul shape mismatch").
+    OTHERWISE
+        GIVE mulLoop(a, b).
+    END IF.
+END FUNCTION.
 
-fn dotLoop(a: List<Float>, b: List<Float>, acc: Float) -> Float {
-    match a {
-        Nil => acc,
-        Cons(x, xr) => match b {
-            Nil => acc,
-            Cons(y, yr) => dotLoop(xr, yr, acc + x * y),
-        },
-    }
-}
+DEFINE FUNCTION scale TAKING a AS List<Float> AND s AS Float GIVING List<Float>.
+    GIVE map(WITH x AS Float GIVE x TIMES s, a).
+END FUNCTION.
 
-fn dot(a: List<Float>, b: List<Float>) -> Float {
-    if length(a) != length(b) {
-        error("numpy: dot shape mismatch")
-    } else {
-        dotLoop(a, b, 0.0)
-    }
-}
+DEFINE FUNCTION sumF TAKING a AS List<Float> GIVING Float.
+    GIVE foldl(WITH acc AS Float AND x AS Float GIVE acc PLUS x, 0.0, a).
+END FUNCTION.
 
-fn norm(a: List<Float>) -> Float {
-    floatSqrt(dot(a, a))
-}
+DEFINE FUNCTION mean TAKING a AS List<Float> GIVING Float.
+    LET n BE length(a).
+    IF n IS EQUAL TO 0 THEN
+        GIVE 0.0.
+    OTHERWISE
+        GIVE sumF(a) DIVIDED BY intToFloat(n).
+    END IF.
+END FUNCTION.
 
-fn matVec(m: List<List<Float>>, v: List<Float>) -> List<Float> {
-    map(|row: List<Float>| dot(row, v), m)
-}
+DEFINE FUNCTION dotLoop TAKING a AS List<Float> AND b AS List<Float> AND acc AS Float GIVING Float.
+    CONSIDER a
+        WHEN []
+            GIVE acc.
+        WHEN Cons(x, xr)
+            CONSIDER b
+                WHEN []
+                    GIVE acc.
+                WHEN Cons(y, yr)
+                    GIVE dotLoop(xr, yr, acc PLUS x TIMES y).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-fn colOf(m: List<List<Float>>, c: Int) -> List<Float> {
-    match m {
-        Nil => Nil,
-        Cons(row, rest) => match listGet(row, c) {
-            Some(x) => Cons(x, colOf(rest, c)),
-            None => colOf(rest, c),
-        },
-    }
-}
+DEFINE FUNCTION dot TAKING a AS List<Float> AND b AS List<Float> GIVING Float.
+    IF length(a) IS NOT EQUAL TO length(b) THEN
+        GIVE error("numpy: dot shape mismatch").
+    OTHERWISE
+        GIVE dotLoop(a, b, 0.0).
+    END IF.
+END FUNCTION.
 
-fn transposeCols(m: List<List<Float>>, c: Int, w: Int) -> List<List<Float>> {
-    if c >= w {
-        Nil
-    } else {
-        Cons(colOf(m, c), transposeCols(m, c + 1, w))
-    }
-}
+DEFINE FUNCTION norm TAKING a AS List<Float> GIVING Float.
+    GIVE floatSqrt(dot(a, a)).
+END FUNCTION.
 
-fn transpose(m: List<List<Float>>) -> List<List<Float>> {
-    let w = match m {
-        Nil => 0,
-        Cons(row, _) => length(row),
-    };
-    transposeCols(m, 0, w)
-}
+DEFINE FUNCTION matVec TAKING m AS List<List<Float>> AND v AS List<Float> GIVING List<Float>.
+    GIVE map(WITH row AS List<Float> GIVE dot(row, v), m).
+END FUNCTION.
 
-fn matmul(a: List<List<Float>>, b: List<List<Float>>) -> List<List<Float>> {
-    let bt = transpose(b);
-    map(|row: List<Float>| map(|col: List<Float>| dot(row, col), bt), a)
-}
+DEFINE FUNCTION colOf TAKING m AS List<List<Float>> AND c AS Int GIVING List<Float>.
+    CONSIDER m
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(row, rest)
+            CONSIDER listGet(row, c)
+                WHEN Some(x)
+                    GIVE Cons(x, colOf(rest, c)).
+                WHEN None
+                    GIVE colOf(rest, c).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-fn toArray(xs: List<Float>) -> Array<Float> {
-    arrayNew(xs)
-}
+DEFINE FUNCTION transposeCols TAKING m AS List<List<Float>> AND c AS Int AND w AS Int GIVING List<
+    List<Float>>.
+    IF c IS AT LEAST w THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(colOf(m, c), transposeCols(m, c PLUS 1, w)).
+    END IF.
+END FUNCTION.
 
-fn fromArray(a: Array<Float>) -> List<Float> {
-    arrayToList(a)
-}
+DEFINE FUNCTION transpose TAKING m AS List<List<Float>> GIVING List<List<Float>>.
+    LET w BE CONSIDER m WHEN [] GIVE 0 WHEN Cons(row, ANY) GIVE length(row) END CONSIDER.
+    GIVE transposeCols(m, 0, w).
+END FUNCTION.
 
-fn arrayScale(a: Array<Float>, s: Float) -> Array<Float> {
-    arrayMap(|x: Float| x * s, a)
-}
+DEFINE FUNCTION matmul TAKING a AS List<List<Float>> AND b AS List<List<Float>> GIVING List<List<
+    Float>>.
+    LET bt BE transpose(b).
+    GIVE map(WITH row AS List<Float> GIVE map(WITH col AS List<Float> GIVE dot(row, col), bt), a).
+END FUNCTION.
 
-fn arraySum(a: Array<Float>) -> Float {
-    arrayFold(|acc: Float, x: Float| acc + x, 0.0, a)
-}
+DEFINE FUNCTION toArray TAKING xs AS List<Float> GIVING Array<Float>.
+    GIVE arrayNew(xs).
+END FUNCTION.
 
-fn arrayDotLoop(a: Array<Float>, b: Array<Float>, i: Int, acc: Float) -> Float {
-    if i >= arrayLength(a) {
-        acc
-    } else {
-        let x = arrayGet(a, i);
-        let y = arrayGet(b, i);
-        arrayDotLoop(a, b, i + 1, acc + x * y)
-    }
-}
+DEFINE FUNCTION fromArray TAKING a AS Array<Float> GIVING List<Float>.
+    GIVE arrayToList(a).
+END FUNCTION.
 
-fn arrayDot(a: Array<Float>, b: Array<Float>) -> Float {
-    if arrayLength(a) != arrayLength(b) {
-        error("numpy: arrayDot shape mismatch")
-    } else {
-        arrayDotLoop(a, b, 0, 0.0)
-    }
-}
+DEFINE FUNCTION arrayScale TAKING a AS Array<Float> AND s AS Float GIVING Array<Float>.
+    GIVE arrayMap(WITH x AS Float GIVE x TIMES s, a).
+END FUNCTION.
 
-fn variance(a: List<Float>) -> Float {
-    let n = length(a);
-    if n == 0 {
-        0.0
-    } else {
-        let m = mean(a);
-        let sq = map(|x: Float| {
-            let d = x - m;
-            d * d
-        }, a);
-        sumF(sq) / intToFloat(n)
-    }
-}
+DEFINE FUNCTION arraySum TAKING a AS Array<Float> GIVING Float.
+    GIVE arrayFold(WITH acc AS Float AND x AS Float GIVE acc PLUS x, 0.0, a).
+END FUNCTION.
+
+DEFINE FUNCTION arrayDotLoop TAKING a AS Array<Float> AND b AS Array<Float> AND i AS Int AND acc AS
+    Float GIVING Float.
+    IF i IS AT LEAST arrayLength(a) THEN
+        GIVE acc.
+    OTHERWISE
+        LET x BE arrayGet(a, i).
+        LET y BE arrayGet(b, i).
+        GIVE arrayDotLoop(a, b, i PLUS 1, acc PLUS x TIMES y).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION arrayDot TAKING a AS Array<Float> AND b AS Array<Float> GIVING Float.
+    IF arrayLength(a) IS NOT EQUAL TO arrayLength(b) THEN
+        GIVE error("numpy: arrayDot shape mismatch").
+    OTHERWISE
+        GIVE arrayDotLoop(a, b, 0, 0.0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION variance TAKING a AS List<Float> GIVING Float.
+    LET n BE length(a).
+    IF n IS EQUAL TO 0 THEN
+        GIVE 0.0.
+    OTHERWISE
+        LET m BE mean(a).
+        LET sq BE map(WITH x AS Float DO LET d BE x MINUS m. GIVE d TIMES d. END WITH, a).
+        GIVE sumF(sq) DIVIDED BY intToFloat(n).
+    END IF.
+END FUNCTION.

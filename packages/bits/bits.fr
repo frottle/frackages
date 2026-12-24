@@ -2,92 +2,123 @@
 //
 // bits - bitwise operations on non-negative Ints written in Frottle.
 
-fn checkNonNeg(n: Int) -> Unit {
-    if n < 0 { error("bits: negative integers are not supported") } else { () }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. bits.
 
-fn bitAndLoop(a: Int, b: Int, mult: Int, acc: Int) -> Int {
-    if a == 0 || b == 0 {
-        acc
-    } else {
-        let bit = if a % 2 == 1 && b % 2 == 1 { mult } else { 0 };
-        bitAndLoop(a / 2, b / 2, mult * 2, acc + bit)
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn bitAnd(a: Int, b: Int) -> Int {
-    checkNonNeg(a);
-    checkNonNeg(b);
-    bitAndLoop(a, b, 1, 0)
-}
+PROCEDURE DIVISION.
 
-fn bitOrLoop(a: Int, b: Int, mult: Int, acc: Int) -> Int {
-    if a == 0 && b == 0 {
-        acc
-    } else {
-        let bit = if a % 2 == 1 || b % 2 == 1 { mult } else { 0 };
-        bitOrLoop(a / 2, b / 2, mult * 2, acc + bit)
-    }
-}
+DEFINE FUNCTION checkNonNeg TAKING n AS Int GIVING Unit.
+    IF n IS LESS THAN 0 THEN
+        GIVE error("bits: negative integers are not supported").
+    OTHERWISE
+        GIVE().
+    END IF.
+END FUNCTION.
 
-fn bitOr(a: Int, b: Int) -> Int {
-    checkNonNeg(a);
-    checkNonNeg(b);
-    bitOrLoop(a, b, 1, 0)
-}
+DEFINE FUNCTION bitAndLoop TAKING a AS Int AND b AS Int AND mult AS Int AND acc AS Int GIVING Int.
+    IF a IS EQUAL TO 0 OR b IS EQUAL TO 0 THEN
+        GIVE acc.
+    OTHERWISE
+        LET bit BE IF a MODULO 2 IS EQUAL TO 1 AND b MODULO 2 IS EQUAL TO 1 THEN DO GIVE mult. END
+            DO OTHERWISE DO GIVE 0. END DO END IF.
+        GIVE bitAndLoop(a DIVIDED BY 2, b DIVIDED BY 2, mult TIMES 2, acc PLUS bit).
+    END IF.
+END FUNCTION.
 
-fn bitXorLoop(a: Int, b: Int, mult: Int, acc: Int) -> Int {
-    if a == 0 && b == 0 {
-        acc
-    } else {
-        let bit = if (a % 2) != (b % 2) { mult } else { 0 };
-        bitXorLoop(a / 2, b / 2, mult * 2, acc + bit)
-    }
-}
+DEFINE FUNCTION bitAnd TAKING a AS Int AND b AS Int GIVING Int.
+    PERFORM checkNonNeg(a).
+    PERFORM checkNonNeg(b).
+    GIVE bitAndLoop(a, b, 1, 0).
+END FUNCTION.
 
-fn bitXor(a: Int, b: Int) -> Int {
-    checkNonNeg(a);
-    checkNonNeg(b);
-    bitXorLoop(a, b, 1, 0)
-}
+DEFINE FUNCTION bitOrLoop TAKING a AS Int AND b AS Int AND mult AS Int AND acc AS Int GIVING Int.
+    IF a IS EQUAL TO 0 AND b IS EQUAL TO 0 THEN
+        GIVE acc.
+    OTHERWISE
+        LET bit BE IF a MODULO 2 IS EQUAL TO 1 OR b MODULO 2 IS EQUAL TO 1 THEN DO GIVE mult. END DO
+            OTHERWISE DO GIVE 0. END DO END IF.
+        GIVE bitOrLoop(a DIVIDED BY 2, b DIVIDED BY 2, mult TIMES 2, acc PLUS bit).
+    END IF.
+END FUNCTION.
 
-fn pow2(n: Int) -> Int {
-    if n <= 0 { 1 } else { 2 * pow2(n - 1) }
-}
+DEFINE FUNCTION bitOr TAKING a AS Int AND b AS Int GIVING Int.
+    PERFORM checkNonNeg(a).
+    PERFORM checkNonNeg(b).
+    GIVE bitOrLoop(a, b, 1, 0).
+END FUNCTION.
 
-fn bitNot(a: Int, width: Int) -> Int {
-    checkNonNeg(a);
-    if width <= 0 { error("bits: width must be positive") } else { () };
-    let mask = pow2(width) - 1;
-    bitXor(a, mask)
-}
+DEFINE FUNCTION bitXorLoop TAKING a AS Int AND b AS Int AND mult AS Int AND acc AS Int GIVING Int.
+    IF a IS EQUAL TO 0 AND b IS EQUAL TO 0 THEN
+        GIVE acc.
+    OTHERWISE
+        LET bit BE IF a MODULO 2 IS NOT EQUAL TO b MODULO 2 THEN DO GIVE mult. END DO OTHERWISE DO
+            GIVE 0. END DO END IF.
+        GIVE bitXorLoop(a DIVIDED BY 2, b DIVIDED BY 2, mult TIMES 2, acc PLUS bit).
+    END IF.
+END FUNCTION.
 
-fn shiftLeft(a: Int, n: Int) -> Int {
-    checkNonNeg(a);
-    if n < 0 { error("bits: shift count must be non-negative") } else { () };
-    a * pow2(n)
-}
+DEFINE FUNCTION bitXor TAKING a AS Int AND b AS Int GIVING Int.
+    PERFORM checkNonNeg(a).
+    PERFORM checkNonNeg(b).
+    GIVE bitXorLoop(a, b, 1, 0).
+END FUNCTION.
 
-fn shiftRight(a: Int, n: Int) -> Int {
-    checkNonNeg(a);
-    if n < 0 { error("bits: shift count must be non-negative") } else { () };
-    a / pow2(n)
-}
+DEFINE FUNCTION pow2 TAKING n AS Int GIVING Int.
+    IF n IS AT MOST 0 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE 2 TIMES pow2(n MINUS 1).
+    END IF.
+END FUNCTION.
 
-fn bitCountLoop(a: Int, acc: Int) -> Int {
-    if a == 0 {
-        acc
-    } else {
-        bitCountLoop(a / 2, acc + (a % 2))
-    }
-}
+DEFINE FUNCTION bitNot TAKING a AS Int AND width AS Int GIVING Int.
+    PERFORM checkNonNeg(a).
+    IF width IS AT MOST 0 THEN
+        GIVE error("bits: width must be positive").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET mask BE pow2(width) MINUS 1.
+    GIVE bitXor(a, mask).
+END FUNCTION.
 
-fn bitCount(a: Int) -> Int {
-    checkNonNeg(a);
-    bitCountLoop(a, 0)
-}
+DEFINE FUNCTION shiftLeft TAKING a AS Int AND n AS Int GIVING Int.
+    PERFORM checkNonNeg(a).
+    IF n IS LESS THAN 0 THEN
+        GIVE error("bits: shift count must be non-negative").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE a TIMES pow2(n).
+END FUNCTION.
 
-fn isPowerOfTwo(a: Int) -> Bool {
-    checkNonNeg(a);
-    a > 0 && bitCount(a) == 1
-}
+DEFINE FUNCTION shiftRight TAKING a AS Int AND n AS Int GIVING Int.
+    PERFORM checkNonNeg(a).
+    IF n IS LESS THAN 0 THEN
+        GIVE error("bits: shift count must be non-negative").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE a DIVIDED BY pow2(n).
+END FUNCTION.
+
+DEFINE FUNCTION bitCountLoop TAKING a AS Int AND acc AS Int GIVING Int.
+    IF a IS EQUAL TO 0 THEN
+        GIVE acc.
+    OTHERWISE
+        GIVE bitCountLoop(a DIVIDED BY 2, acc PLUS a MODULO 2).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION bitCount TAKING a AS Int GIVING Int.
+    PERFORM checkNonNeg(a).
+    GIVE bitCountLoop(a, 0).
+END FUNCTION.
+
+DEFINE FUNCTION isPowerOfTwo TAKING a AS Int GIVING Bool.
+    PERFORM checkNonNeg(a).
+    GIVE a IS GREATER THAN 0 AND bitCount(a) IS EQUAL TO 1.
+END FUNCTION.

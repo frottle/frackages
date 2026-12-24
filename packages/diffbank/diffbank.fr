@@ -2,133 +2,110 @@
 //
 // diffbank - ledger showcasing Frottle diff-based memory.
 
-struct Ledger {
-    checking: Int,
-    savings: Int,
-    credit: Int,
-    transfers: Int,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. diffbank.
 
-#[unconfined]
-fn bankNew(checking: Int, savings: Int, credit: Int) -> Space<Ledger> {
-    spaceNew(Ledger {
-        checking: checking,
-        savings: savings,
-        credit: credit,
-        transfers: 0,
-    })
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-#[unconfined]
-fn bankRead(s: Space<Ledger>) -> Ledger {
-    spaceRead(s)
-}
+DEFINE RECORD Ledger WITH
+    checking AS Int,
+    savings AS Int,
+    credit AS Int,
+    transfers AS Int
+END RECORD.
 
-#[unconfined]
-fn bankDeposit(s: Space<Ledger>, amount: Int) -> Unit {
-    if amount <= 0 {
-        error("diffbank: deposit must be positive")
-    } else {
-        ()
-    };
-    let cur = spaceRead(s);
-    spaceUpdate(s, Ledger {
-        checking: cur.checking + amount,
-        savings: cur.savings,
-        credit: cur.credit,
-        transfers: cur.transfers,
-    })
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn bankTransfer(s: Space<Ledger>, amount: Int) -> Unit {
-    let cur = spaceRead(s);
-    if amount <= 0 || amount > cur.checking {
-        error("diffbank: invalid transfer")
-    } else {
-        ()
-    };
-    spaceUpdate(s, Ledger {
-        checking: cur.checking - amount,
-        savings: cur.savings + amount,
-        credit: cur.credit,
-        transfers: cur.transfers + 1,
-    })
-}
+DEFINE UNCONFINED FUNCTION bankNew TAKING checking AS Int AND savings AS Int AND credit AS Int
+    GIVING Space<Ledger>.
+    GIVE spaceNew(Ledger WITH checking AS checking, savings AS savings, credit AS credit, transfers
+        AS 0 END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn bankCharge(s: Space<Ledger>, amount: Int) -> Unit {
-    if amount <= 0 {
-        error("diffbank: charge must be positive")
-    } else {
-        ()
-    };
-    let cur = spaceRead(s);
-    spaceUpdate(s, Ledger {
-        checking: cur.checking,
-        savings: cur.savings,
-        credit: cur.credit + amount,
-        transfers: cur.transfers,
-    })
-}
+DEFINE UNCONFINED FUNCTION bankRead TAKING s AS Space<Ledger> GIVING Ledger.
+    GIVE spaceRead(s).
+END FUNCTION.
 
-#[unconfined]
-fn bankSettleCredit(s: Space<Ledger>, amount: Int) -> Unit {
-    let cur = spaceRead(s);
-    if amount <= 0 || amount > cur.checking || amount > cur.credit {
-        error("diffbank: invalid settlement")
-    } else {
-        ()
-    };
-    spaceUpdate(s, Ledger {
-        checking: cur.checking - amount,
-        savings: cur.savings,
-        credit: cur.credit - amount,
-        transfers: cur.transfers,
-    })
-}
+DEFINE UNCONFINED FUNCTION bankDeposit TAKING s AS Space<Ledger> AND amount AS Int GIVING Unit.
+    IF amount IS AT MOST 0 THEN
+        GIVE error("diffbank: deposit must be positive").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET cur BE spaceRead(s).
+    GIVE spaceUpdate(s, Ledger WITH checking AS checking OF cur PLUS amount, savings AS savings OF
+        cur, credit AS credit OF cur, transfers AS transfers OF cur END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn bankDiffDepth(s: Space<Ledger>) -> Int {
-    spaceDiffDepth(s)
-}
+DEFINE UNCONFINED FUNCTION bankTransfer TAKING s AS Space<Ledger> AND amount AS Int GIVING Unit.
+    LET cur BE spaceRead(s).
+    IF amount IS AT MOST 0 OR amount IS GREATER THAN checking OF cur THEN
+        GIVE error("diffbank: invalid transfer").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE spaceUpdate(s, Ledger WITH checking AS checking OF cur MINUS amount, savings AS savings OF
+        cur PLUS amount, credit AS credit OF cur, transfers AS transfers OF cur PLUS 1 END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn bankIsDiff(s: Space<Ledger>) -> Bool {
-    spaceIsDiff(s)
-}
+DEFINE UNCONFINED FUNCTION bankCharge TAKING s AS Space<Ledger> AND amount AS Int GIVING Unit.
+    IF amount IS AT MOST 0 THEN
+        GIVE error("diffbank: charge must be positive").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET cur BE spaceRead(s).
+    GIVE spaceUpdate(s, Ledger WITH checking AS checking OF cur, savings AS savings OF cur, credit
+        AS credit OF cur PLUS amount, transfers AS transfers OF cur END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn bankCompact(s: Space<Ledger>) -> Unit {
-    spaceCompact(s)
-}
+DEFINE UNCONFINED FUNCTION bankSettleCredit TAKING s AS Space<Ledger> AND amount AS Int GIVING Unit.
+    LET cur BE spaceRead(s).
+    IF amount IS AT MOST 0 OR amount IS GREATER THAN checking OF cur OR amount IS GREATER THAN
+        credit OF cur THEN
+        GIVE error("diffbank: invalid settlement").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE spaceUpdate(s, Ledger WITH checking AS checking OF cur MINUS amount, savings AS savings OF
+        cur, credit AS credit OF cur MINUS amount, transfers AS transfers OF cur END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn bankMemoryReport() -> String {
-    memoryStats(())
-}
+DEFINE UNCONFINED FUNCTION bankDiffDepth TAKING s AS Space<Ledger> GIVING Int.
+    GIVE spaceDiffDepth(s).
+END FUNCTION.
 
-#[unconfined]
-fn bankResetStats() -> Unit {
-    memoryResetStats(());
-    ()
-}
+DEFINE UNCONFINED FUNCTION bankIsDiff TAKING s AS Space<Ledger> GIVING Bool.
+    GIVE spaceIsDiff(s).
+END FUNCTION.
 
-#[unconfined]
-fn bankShow(s: Space<Ledger>) -> String {
-    show(spaceRead(s))
-}
+DEFINE UNCONFINED FUNCTION bankCompact TAKING s AS Space<Ledger> GIVING Unit.
+    GIVE spaceCompact(s).
+END FUNCTION.
 
-#[unconfined]
-fn bankDemo() -> Unit {
-    bankResetStats(());
-    let s = bankNew(100, 50, 0);
-    bankDeposit(s, 25);
-    bankTransfer(s, 40);
-    bankCharge(s, 10);
-    bankSettleCredit(s, 10);
-    println("diffbank=" ++ bankShow(s));
-    println("diffbank depth=" ++ intToStr(bankDiffDepth(s))
-        ++ " isDiff=" ++ show(bankIsDiff(s)));
-    println(bankMemoryReport())
-}
+DEFINE UNCONFINED FUNCTION bankMemoryReport GIVING String.
+    GIVE memoryStats().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bankResetStats GIVING Unit.
+    PERFORM memoryResetStats().
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bankShow TAKING s AS Space<Ledger> GIVING String.
+    GIVE show(spaceRead(s)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bankDemo GIVING Unit.
+    PERFORM bankResetStats().
+    LET s BE bankNew(100, 50, 0).
+    PERFORM bankDeposit(s, 25).
+    PERFORM bankTransfer(s, 40).
+    PERFORM bankCharge(s, 10).
+    PERFORM bankSettleCredit(s, 10).
+    PERFORM println("diffbank=" JOINED WITH bankShow(s)).
+    PERFORM println("diffbank depth=" JOINED WITH intToStr(bankDiffDepth(s)) JOINED WITH " isDiff="
+        JOINED WITH show(bankIsDiff(s))).
+    GIVE println(bankMemoryReport()).
+END FUNCTION.

@@ -2,230 +2,203 @@
 //
 // wasm - Frottle to WebAssembly compiler for i32 expressions.
 
-enum WExpr {
-    WInt(Int),
-    WAdd(WExpr, WExpr),
-    WSub(WExpr, WExpr),
-    WMul(WExpr, WExpr),
-    WDiv(WExpr, WExpr),
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. wasm.
 
-struct WParser {
-    src: String,
-    pos: Space<Int>,
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn isWSChar(c: String) -> Bool {
-    c == " " || c == "\t" || c == "\n" || c == "\r"
-}
+DEFINE TYPE WExpr IS ONE OF
+    WInt OF Int
+    OR WAdd OF WExpr AND WExpr
+    OR WSub OF WExpr AND WExpr
+    OR WMul OF WExpr AND WExpr
+    OR WDiv OF WExpr AND WExpr
+END TYPE.
 
-fn isDigitChar(c: String) -> Bool {
-    let n = charCode(c);
-    n >= 48 && n <= 57
-}
+DEFINE RECORD WParser WITH
+    src AS String,
+    pos AS Space<Int>
+END RECORD.
 
-#[unconfined]
-fn wSkipWs(p: WParser) -> Unit {
-    let n = strLength(p.src);
-    whileLoop(
-        || spaceRead(p.pos) < n
-            && isWSChar(strSlice(p.src, spaceRead(p.pos), spaceRead(p.pos) + 1)),
-        || spaceUpdate(p.pos, spaceRead(p.pos) + 1)
-    )
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn wPeek(p: WParser) -> String {
-    let n = strLength(p.src);
-    if spaceRead(p.pos) < n {
-        strSlice(p.src, spaceRead(p.pos), spaceRead(p.pos) + 1)
-    } else {
-        ""
-    }
-}
+DEFINE FUNCTION isWSChar TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r".
+END FUNCTION.
 
-#[unconfined]
-fn wBump(p: WParser) -> Unit {
-    spaceUpdate(p.pos, spaceRead(p.pos) + 1)
-}
+DEFINE FUNCTION isDigitChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+END FUNCTION.
 
-#[unconfined]
-fn wParseNumber(p: WParser) -> WExpr {
-    wSkipWs(p);
-    let n = strLength(p.src);
-    let value = spaceNew(0);
-    let count = spaceNew(0);
-    whileLoop(
-        || spaceRead(p.pos) < n
-            && isDigitChar(strSlice(p.src, spaceRead(p.pos), spaceRead(p.pos) + 1)),
-        || {
-            let d = charCode(strSlice(p.src, spaceRead(p.pos), spaceRead(p.pos) + 1)) - 48;
-            spaceUpdate(value, spaceRead(value) * 10 + d);
-            spaceUpdate(count, spaceRead(count) + 1);
-            wBump(p)
-        }
-    );
-    if spaceRead(count) == 0 {
-        error("wasm: expected integer literal")
-    } else if spaceRead(value) > 2147483647 {
-        error("wasm: integer literal out of i32 range")
-    } else {
-        WInt(spaceRead(value))
-    }
-}
+DEFINE UNCONFINED FUNCTION wSkipWs TAKING p AS WParser GIVING Unit.
+    LET n BE strLength(src OF p).
+    GIVE whileLoop(WITH NOTHING GIVE spaceRead(pos OF p) IS LESS THAN n AND isWSChar(strSlice(src OF
+        p, spaceRead(pos OF p), spaceRead(pos OF p) PLUS 1)), WITH NOTHING GIVE spaceUpdate(pos OF
+        p, spaceRead(pos OF p) PLUS 1)).
+END FUNCTION.
 
-#[unconfined]
-fn wParseFactor(p: WParser) -> WExpr {
-    wSkipWs(p);
-    let c = wPeek(p);
-    if c == "(" {
-        wBump(p);
-        let e = wParseExpr(p);
-        wSkipWs(p);
-        if wPeek(p) != ")" {
-            error("wasm: expected closing )")
-        } else {
-            ()
-        };
-        wBump(p);
-        e
-    } else if c == "-" {
-        wBump(p);
-        WSub(WInt(0), wParseFactor(p))
-    } else {
-        wParseNumber(p)
-    }
-}
+DEFINE UNCONFINED FUNCTION wPeek TAKING p AS WParser GIVING String.
+    LET n BE strLength(src OF p).
+    IF spaceRead(pos OF p) IS LESS THAN n THEN
+        GIVE strSlice(src OF p, spaceRead(pos OF p), spaceRead(pos OF p) PLUS 1).
+    OTHERWISE
+        GIVE "".
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn wParseTerm(p: WParser) -> WExpr {
-    let left = spaceNew(wParseFactor(p));
-    let go = spaceNew(true);
-    whileLoop(
-        || spaceRead(go),
-        || {
-            wSkipWs(p);
-            let c = wPeek(p);
-            if c == "*" || c == "/" {
-                wBump(p);
-                let right = wParseFactor(p);
-                if c == "*" {
-                    spaceUpdate(left, WMul(spaceRead(left), right))
-                } else {
-                    spaceUpdate(left, WDiv(spaceRead(left), right))
-                }
-            } else {
-                spaceUpdate(go, false)
-            }
-        }
-    );
-    spaceRead(left)
-}
+DEFINE UNCONFINED FUNCTION wBump TAKING p AS WParser GIVING Unit.
+    GIVE spaceUpdate(pos OF p, spaceRead(pos OF p) PLUS 1).
+END FUNCTION.
 
-#[unconfined]
-fn wParseExpr(p: WParser) -> WExpr {
-    let left = spaceNew(wParseTerm(p));
-    let go = spaceNew(true);
-    whileLoop(
-        || spaceRead(go),
-        || {
-            wSkipWs(p);
-            let c = wPeek(p);
-            if c == "+" || c == "-" {
-                wBump(p);
-                let right = wParseTerm(p);
-                if c == "+" {
-                    spaceUpdate(left, WAdd(spaceRead(left), right))
-                } else {
-                    spaceUpdate(left, WSub(spaceRead(left), right))
-                }
-            } else {
-                spaceUpdate(go, false)
-            }
-        }
-    );
-    spaceRead(left)
-}
+DEFINE UNCONFINED FUNCTION wParseNumber TAKING p AS WParser GIVING WExpr.
+    PERFORM wSkipWs(p).
+    LET n BE strLength(src OF p).
+    LET value BE spaceNew(0).
+    LET count BE spaceNew(0).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(pos OF p) IS LESS THAN n AND isDigitChar(strSlice(
+        src OF p, spaceRead(pos OF p), spaceRead(pos OF p) PLUS 1)), WITH NOTHING DO LET d BE
+        charCode(strSlice(src OF p, spaceRead(pos OF p), spaceRead(pos OF p) PLUS 1)) MINUS 48.
+        PERFORM spaceUpdate(value, spaceRead(value) TIMES 10 PLUS d). PERFORM spaceUpdate(count,
+        spaceRead(count) PLUS 1). GIVE wBump(p). END WITH).
+    IF spaceRead(count) IS EQUAL TO 0 THEN
+        GIVE error("wasm: expected integer literal").
+    OTHERWISE
+    IF spaceRead(value) IS GREATER THAN 2147483647 THEN
+        GIVE error("wasm: integer literal out of i32 range").
+    OTHERWISE
+        GIVE WInt(spaceRead(value)).
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn parseWExpr(src: String) -> WExpr {
-    let p = WParser { src: src, pos: spaceNew(0) };
-    let e = wParseExpr(p);
-    wSkipWs(p);
-    if spaceRead(p.pos) < strLength(src) {
-        error("wasm: trailing input")
-    } else {
-        e
-    }
-}
+DEFINE UNCONFINED FUNCTION wParseFactor TAKING p AS WParser GIVING WExpr.
+    PERFORM wSkipWs(p).
+    LET c BE wPeek(p).
+    IF c IS EQUAL TO "(" THEN
+        PERFORM wBump(p).
+        LET e BE wParseExpr(p).
+        PERFORM wSkipWs(p).
+        IF wPeek(p) IS NOT EQUAL TO ")" THEN
+            GIVE error("wasm: expected closing )").
+        OTHERWISE
+            GIVE().
+        END IF.
+        PERFORM wBump(p).
+        GIVE e.
+    OTHERWISE
+    IF c IS EQUAL TO "-" THEN
+        PERFORM wBump(p).
+        GIVE WSub(WInt(0), wParseFactor(p)).
+    OTHERWISE
+        GIVE wParseNumber(p).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn uleb(n: Int) -> List<Int> {
-    if n < 128 {
-        [n]
-    } else {
-        Cons(128 + (n % 128), uleb(n / 128))
-    }
-}
+DEFINE UNCONFINED FUNCTION wParseTerm TAKING p AS WParser GIVING WExpr.
+    LET left BE spaceNew(wParseFactor(p)).
+    LET go BE spaceNew(TRUE).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(go), WITH NOTHING DO PERFORM wSkipWs(p). LET c BE
+        wPeek(p). GIVE IF c IS EQUAL TO "*" OR c IS EQUAL TO "/" THEN DO PERFORM wBump(p). LET right
+        BE wParseFactor(p). GIVE IF c IS EQUAL TO "*" THEN DO GIVE spaceUpdate(left, WMul(spaceRead(
+        left), right)). END DO OTHERWISE DO GIVE spaceUpdate(left, WDiv(spaceRead(left), right)).
+        END DO END IF. END DO OTHERWISE DO GIVE spaceUpdate(go, FALSE). END DO END IF. END WITH).
+    GIVE spaceRead(left).
+END FUNCTION.
 
-fn sleb(n: Int) -> List<Int> {
-    let byte = ((n % 128) + 128) % 128;
-    let next = (n - byte) / 128;
-    let signBit = byte >= 64;
-    if (next == 0 && !signBit) || (next == -1 && signBit) {
-        [byte]
-    } else {
-        Cons(byte + 128, sleb(next))
-    }
-}
+DEFINE UNCONFINED FUNCTION wParseExpr TAKING p AS WParser GIVING WExpr.
+    LET left BE spaceNew(wParseTerm(p)).
+    LET go BE spaceNew(TRUE).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(go), WITH NOTHING DO PERFORM wSkipWs(p). LET c BE
+        wPeek(p). GIVE IF c IS EQUAL TO "+" OR c IS EQUAL TO "-" THEN DO PERFORM wBump(p). LET right
+        BE wParseTerm(p). GIVE IF c IS EQUAL TO "+" THEN DO GIVE spaceUpdate(left, WAdd(spaceRead(
+        left), right)). END DO OTHERWISE DO GIVE spaceUpdate(left, WSub(spaceRead(left), right)).
+        END DO END IF. END DO OTHERWISE DO GIVE spaceUpdate(go, FALSE). END DO END IF. END WITH).
+    GIVE spaceRead(left).
+END FUNCTION.
 
-fn wCode(e: WExpr) -> List<Int> {
-    match e {
-        WInt(n) => append([65], sleb(n)),
-        WAdd(l, r) => append(wCode(l), append(wCode(r), [106])),
-        WSub(l, r) => append(wCode(l), append(wCode(r), [107])),
-        WMul(l, r) => append(wCode(l), append(wCode(r), [108])),
-        WDiv(l, r) => append(wCode(l), append(wCode(r), [109])),
-    }
-}
+DEFINE UNCONFINED FUNCTION parseWExpr TAKING src AS String GIVING WExpr.
+    LET p BE WParser WITH src AS src, pos AS spaceNew(0) END WITH.
+    LET e BE wParseExpr(p).
+    PERFORM wSkipWs(p).
+    IF spaceRead(pos OF p) IS LESS THAN strLength(src) THEN
+        GIVE error("wasm: trailing input").
+    OTHERWISE
+        GIVE e.
+    END IF.
+END FUNCTION.
 
-fn section(id: Int, payload: List<Int>) -> List<Int> {
-    Cons(id, append(uleb(length(payload)), payload))
-}
+DEFINE FUNCTION uleb TAKING n AS Int GIVING List<Int>.
+    IF n IS LESS THAN 128 THEN
+        GIVE [n].
+    OTHERWISE
+        GIVE Cons(128 PLUS n MODULO 128, uleb(n DIVIDED BY 128)).
+    END IF.
+END FUNCTION.
 
-fn wasmModuleBytes(e: WExpr) -> List<Int> {
-    let magic = [0, 97, 115, 109, 1, 0, 0, 0];
-    let typeSec = section(1, [1, 96, 0, 1, 127]);
-    let funcSec = section(3, [1, 0]);
-    let exportName = [99, 111, 109, 112, 117, 116, 101];
-    let exportPayload = append([1, 7], append(exportName, [0, 0]));
-    let exportSec = section(7, exportPayload);
-    let body = append([0], append(wCode(e), [11]));
-    let codePayload = append([1], append(uleb(length(body)), body));
-    let codeSec = section(10, codePayload);
-    append(magic, append(typeSec, append(funcSec, append(exportSec, codeSec))))
-}
+DEFINE FUNCTION sleb TAKING n AS Int GIVING List<Int>.
+    LET byte BE (n MODULO 128 PLUS 128) MODULO 128.
+    LET next BE (n MINUS byte) DIVIDED BY 128.
+    LET signBit BE byte IS AT LEAST 64.
+    IF next IS EQUAL TO 0 AND NOT signBit OR next IS EQUAL TO NEGATIVE 1 AND signBit THEN
+        GIVE [byte].
+    OTHERWISE
+        GIVE Cons(byte PLUS 128, sleb(next)).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn compileExpr(expr: String) -> Array<Int> {
-    arrayNew(wasmModuleBytes(parseWExpr(expr)))
-}
+DEFINE FUNCTION wCode TAKING e AS WExpr GIVING List<Int>.
+    CONSIDER e
+        WHEN WInt(n)
+            GIVE append([65], sleb(n)).
+        WHEN WAdd(l, r)
+            GIVE append(wCode(l), append(wCode(r), [106])).
+        WHEN WSub(l, r)
+            GIVE append(wCode(l), append(wCode(r), [107])).
+        WHEN WMul(l, r)
+            GIVE append(wCode(l), append(wCode(r), [108])).
+        WHEN WDiv(l, r)
+            GIVE append(wCode(l), append(wCode(r), [109])).
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn compileToFile(expr: String, path: String) -> Unit {
-    writeBytes(path, compileExpr(expr));
-    ()
-}
+DEFINE FUNCTION section TAKING id AS Int AND payload AS List<Int> GIVING List<Int>.
+    GIVE Cons(id, append(uleb(length(payload)), payload)).
+END FUNCTION.
 
-#[unconfined]
-fn main() -> Unit {
-    let n = argCount(());
-    if n < 3 || argAt(0) != "compile" {
-        println("usage: frottle run wasm.fr compile \"<expr>\" <out.wasm>");
-        println("exports compute() -> i32; supports + - * / ( ) integers");
-    } else {
-        let expr = argAt(1);
-        let out = argAt(2);
-        compileToFile(expr, out);
-        println("wasm: wrote " ++ out)
-    }
-}
+DEFINE FUNCTION wasmModuleBytes TAKING e AS WExpr GIVING List<Int>.
+    LET magic BE [0, 97, 115, 109, 1, 0, 0, 0].
+    LET typeSec BE section(1, [1, 96, 0, 1, 127]).
+    LET funcSec BE section(3, [1, 0]).
+    LET exportName BE [99, 111, 109, 112, 117, 116, 101].
+    LET exportPayload BE append([1, 7], append(exportName, [0, 0])).
+    LET exportSec BE section(7, exportPayload).
+    LET body BE append([0], append(wCode(e), [11])).
+    LET codePayload BE append([1], append(uleb(length(body)), body)).
+    LET codeSec BE section(10, codePayload).
+    GIVE append(magic, append(typeSec, append(funcSec, append(exportSec, codeSec)))).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION compileExpr TAKING expr AS String GIVING Array<Int>.
+    GIVE arrayNew(wasmModuleBytes(parseWExpr(expr))).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION compileToFile TAKING expr AS String AND path AS String GIVING Unit.
+    PERFORM writeBytes(path, compileExpr(expr)).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET n BE argCount().
+    IF n IS LESS THAN 3 OR argAt(0) IS NOT EQUAL TO "compile" THEN
+        PERFORM println("usage: frottle run wasm.fr compile \"<expr>\" <out.wasm>").
+        PERFORM println("exports compute() -> i32; supports + - * / ( ) integers").
+    OTHERWISE
+        LET expr BE argAt(1).
+        LET out BE argAt(2).
+        PERFORM compileToFile(expr, out).
+        GIVE println("wasm: wrote " JOINED WITH out).
+    END IF.
+END FUNCTION.

@@ -2,111 +2,147 @@
 //
 // collections - list algorithms written in Frottle.
 
-fn uniqueInts(xs: List<Int>) -> List<Int> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => {
-            let tail = uniqueInts(rest);
-            if elem(x, tail) { tail } else { Cons(x, tail) }
-        },
-    }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. collections.
 
-fn mergeInts(a: List<Int>, b: List<Int>) -> List<Int> {
-    match a {
-        Nil => b,
-        Cons(x, xr) => match b {
-            Nil => a,
-            Cons(y, yr) => if x <= y {
-                Cons(x, mergeInts(xr, b))
-            } else {
-                Cons(y, mergeInts(a, yr))
-            },
-        },
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn takeN<T>(n: Int, xs: List<T>) -> List<T> {
-    if n <= 0 {
-        Nil
-    } else {
-        match xs {
-            Nil => Nil,
-            Cons(x, rest) => Cons(x, takeN(n - 1, rest)),
-        }
-    }
-}
+PROCEDURE DIVISION.
 
-fn dropN<T>(n: Int, xs: List<T>) -> List<T> {
-    if n <= 0 {
-        xs
-    } else {
-        match xs {
-            Nil => Nil,
-            Cons(_, rest) => dropN(n - 1, rest),
-        }
-    }
-}
+DEFINE FUNCTION uniqueInts TAKING xs AS List<Int> GIVING List<Int>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            LET tail BE uniqueInts(rest).
+            IF elem(x, tail) THEN
+                GIVE tail.
+            OTHERWISE
+                GIVE Cons(x, tail).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn sortInts(xs: List<Int>) -> List<Int> {
-    let n = length(xs);
-    if n <= 1 {
-        xs
-    } else {
-        let half = n / 2;
-        mergeInts(sortInts(takeN(half, xs)), sortInts(dropN(half, xs)))
-    }
-}
+DEFINE FUNCTION mergeInts TAKING a AS List<Int> AND b AS List<Int> GIVING List<Int>.
+    CONSIDER a
+        WHEN []
+            GIVE b.
+        WHEN Cons(x, xr)
+            CONSIDER b
+                WHEN []
+                    GIVE a.
+                WHEN Cons(y, yr)
+                    IF x IS AT MOST y THEN
+                        GIVE Cons(x, mergeInts(xr, b)).
+                    OTHERWISE
+                        GIVE Cons(y, mergeInts(a, yr)).
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-fn chunks<T>(n: Int, xs: List<T>) -> List<List<T>> {
-    if n <= 0 {
-        Nil
-    } else {
-        match xs {
-            Nil => Nil,
-            Cons(_, _) => Cons(takeN(n, xs), chunks(n, dropN(n, xs))),
-        }
-    }
-}
+DEFINE FUNCTION takeN<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, takeN(n MINUS 1, rest)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn zipWith<A, B, C>(f: fn(A, B) -> C, xs: List<A>, ys: List<B>) -> List<C> {
-    match xs {
-        Nil => Nil,
-        Cons(x, xr) => match ys {
-            Nil => Nil,
-            Cons(y, yr) => Cons(f(x, y), zipWith(f, xr, yr)),
-        },
-    }
-}
+DEFINE FUNCTION dropN<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE xs.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(ANY, rest)
+                GIVE dropN(n MINUS 1, rest).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn flatMap<T, U>(f: fn(T) -> List<U>, xs: List<T>) -> List<U> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => append(f(x), flatMap(f, rest)),
-    }
-}
+DEFINE FUNCTION sortInts TAKING xs AS List<Int> GIVING List<Int>.
+    LET n BE length(xs).
+    IF n IS AT MOST 1 THEN
+        GIVE xs.
+    OTHERWISE
+        LET half BE n DIVIDED BY 2.
+        GIVE mergeInts(sortInts(takeN(half, xs)), sortInts(dropN(half, xs))).
+    END IF.
+END FUNCTION.
 
-fn enumerateFrom<T>(i: Int, xs: List<T>) -> List<(Int, T)> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => Cons((i, x), enumerateFrom(i + 1, rest)),
-    }
-}
+DEFINE FUNCTION chunks<T> TAKING n AS Int AND xs AS List<T> GIVING List<List<T>>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(ANY, ANY)
+                GIVE Cons(takeN(n, xs), chunks(n, dropN(n, xs))).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn enumerate<T>(xs: List<T>) -> List<(Int, T)> {
-    enumerateFrom(0, xs)
-}
+DEFINE FUNCTION zipWith<A, B, C> TAKING f AS FUNCTION TAKING A AND B GIVING C AND xs AS List<A> AND
+    ys AS List<B> GIVING List<C>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, xr)
+            CONSIDER ys
+                WHEN []
+                    GIVE Nil.
+                WHEN Cons(y, yr)
+                    GIVE Cons(f(x, y), zipWith(f, xr, yr)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-fn countInt(x: Int, xs: List<Int>) -> Int {
-    length(filter(|y: Int| y == x, xs))
-}
+DEFINE FUNCTION flatMap<T, U> TAKING f AS FUNCTION TAKING T GIVING List<U> AND xs AS List<T> GIVING
+    List<U>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            GIVE append(f(x), flatMap(f, rest)).
+    END CONSIDER.
+END FUNCTION.
 
-fn intersperse<T>(sep: T, xs: List<T>) -> List<T> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => match rest {
-            Nil => [x],
-            Cons(_, _) => Cons(x, Cons(sep, intersperse(sep, rest))),
-        },
-    }
-}
+DEFINE FUNCTION enumerateFrom<T> TAKING i AS Int AND xs AS List<T> GIVING List<(Int, T)>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            GIVE Cons((i, x), enumerateFrom(i PLUS 1, rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION enumerate<T> TAKING xs AS List<T> GIVING List<(Int, T)>.
+    GIVE enumerateFrom(0, xs).
+END FUNCTION.
+
+DEFINE FUNCTION countInt TAKING x AS Int AND xs AS List<Int> GIVING Int.
+    GIVE length(filter(WITH y AS Int GIVE y IS EQUAL TO x, xs)).
+END FUNCTION.
+
+DEFINE FUNCTION intersperse<T> TAKING sep AS T AND xs AS List<T> GIVING List<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE [x].
+                WHEN Cons(ANY, ANY)
+                    GIVE Cons(x, Cons(sep, intersperse(sep, rest))).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.

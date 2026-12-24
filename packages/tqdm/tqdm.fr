@@ -2,77 +2,90 @@
 //
 // tqdm - progress bars and timing written in Frottle.
 
-struct Progress {
-    total: Int,
-    current: Int,
-    width: Int,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. tqdm.
 
-fn repeatStr(s: String, n: Int) -> String {
-    if n <= 0 {
-        ""
-    } else {
-        s ++ repeatStr(s, n - 1)
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn clampInt(x: Int, lo: Int, hi: Int) -> Int {
-    if x < lo { lo } else if x > hi { hi } else { x }
-}
+DEFINE RECORD Progress WITH
+    total AS Int,
+    current AS Int,
+    width AS Int
+END RECORD.
 
-#[unconfined]
-fn progressNew(total: Int, width: Int) -> Space<Progress> {
-    spaceNew(Progress { total: total, current: 0, width: width })
-}
+PROCEDURE DIVISION.
 
-fn barText(current: Int, total: Int, width: Int) -> String {
-    let safeTotal = if total <= 0 { 1 } else { total };
-    let filled = clampInt(current * width / safeTotal, 0, width);
-    let pct = clampInt(current * 100 / safeTotal, 0, 100);
-    "[" ++ repeatStr("#", filled) ++ repeatStr("-", width - filled) ++ "] "
-        ++ intToStr(pct) ++ "% (" ++ intToStr(current) ++ "/" ++ intToStr(total) ++ ")"
-}
+DEFINE FUNCTION repeatStr TAKING s AS String AND n AS Int GIVING String.
+    IF n IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        GIVE s JOINED WITH repeatStr(s, n MINUS 1).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn progressStep(p: Space<Progress>, label: String) -> Unit {
-    let cur = spaceRead(p);
-    let next = Progress {
-        total: cur.total,
-        current: cur.current + 1,
-        width: cur.width,
-    };
-    spaceUpdate(p, next);
-    print("\r" ++ label ++ " " ++ barText(next.current, next.total, next.width));
-    if next.current >= next.total {
-        println("")
-    } else {
-        ()
-    }
-}
+DEFINE FUNCTION clampInt TAKING x AS Int AND lo AS Int AND hi AS Int GIVING Int.
+    IF x IS LESS THAN lo THEN
+        GIVE lo.
+    OTHERWISE
+    IF x IS GREATER THAN hi THEN
+        GIVE hi.
+    OTHERWISE
+        GIVE x.
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn progressFinish(p: Space<Progress>, label: String) -> Unit {
-    let cur = spaceRead(p);
-    println("\r" ++ label ++ " " ++ barText(cur.current, cur.total, cur.width));
-}
+DEFINE UNCONFINED FUNCTION progressNew TAKING total AS Int AND width AS Int GIVING Space<Progress>.
+    GIVE spaceNew(Progress WITH total AS total, current AS 0, width AS width END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn progressRender(p: Space<Progress>) -> String {
-    let cur = spaceRead(p);
-    barText(cur.current, cur.total, cur.width)
-}
+DEFINE FUNCTION barText TAKING current AS Int AND total AS Int AND width AS Int GIVING String.
+    LET safeTotal BE IF total IS AT MOST 0 THEN DO GIVE 1. END DO OTHERWISE DO GIVE total. END DO
+        END IF.
+    LET filled BE clampInt(current TIMES width DIVIDED BY safeTotal, 0, width).
+    LET pct BE clampInt(current TIMES 100 DIVIDED BY safeTotal, 0, 100).
+    GIVE "[" JOINED WITH repeatStr("#", filled) JOINED WITH repeatStr("-", width MINUS filled)
+        JOINED WITH "] " JOINED WITH intToStr(pct) JOINED WITH "% (" JOINED WITH intToStr(current)
+        JOINED WITH "/" JOINED WITH intToStr(total) JOINED WITH ")".
+END FUNCTION.
 
-#[unconfined]
-fn elapsedMs(startNanos: Int) -> Int {
-    (nowNanos(()) - startNanos) / 1000000
-}
+DEFINE UNCONFINED FUNCTION progressStep TAKING p AS Space<Progress> AND label AS String GIVING Unit.
+    LET cur BE spaceRead(p).
+    LET next BE Progress WITH total AS total OF cur, current AS current OF cur PLUS 1, width AS
+        width OF cur END WITH.
+    PERFORM spaceUpdate(p, next).
+    PERFORM print("\r" JOINED WITH label JOINED WITH " " JOINED WITH barText(current OF next, total
+        OF next, width OF next)).
+    IF current OF next IS AT LEAST total OF next THEN
+        GIVE println("").
+    OTHERWISE
+        GIVE().
+    END IF.
+END FUNCTION.
 
-fn formatMs(ms: Int) -> String {
-    if ms < 1000 {
-        intToStr(ms) ++ "ms"
-    } else {
-        let s = ms / 1000;
-        let r = ms % 1000;
-        intToStr(s) ++ "." ++ intToStr(r / 100) ++ "s"
-    }
-}
+DEFINE UNCONFINED FUNCTION progressFinish TAKING p AS Space<Progress> AND label AS String GIVING
+    Unit.
+    LET cur BE spaceRead(p).
+    PERFORM println("\r" JOINED WITH label JOINED WITH " " JOINED WITH barText(current OF cur, total
+        OF cur, width OF cur)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION progressRender TAKING p AS Space<Progress> GIVING String.
+    LET cur BE spaceRead(p).
+    GIVE barText(current OF cur, total OF cur, width OF cur).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION elapsedMs TAKING startNanos AS Int GIVING Int.
+    GIVE (nowNanos() MINUS startNanos) DIVIDED BY 1000000.
+END FUNCTION.
+
+DEFINE FUNCTION formatMs TAKING ms AS Int GIVING String.
+    IF ms IS LESS THAN 1000 THEN
+        GIVE intToStr(ms) JOINED WITH "ms".
+    OTHERWISE
+        LET s BE ms DIVIDED BY 1000.
+        LET r BE ms MODULO 1000.
+        GIVE intToStr(s) JOINED WITH "." JOINED WITH intToStr(r DIVIDED BY 100) JOINED WITH "s".
+    END IF.
+END FUNCTION.

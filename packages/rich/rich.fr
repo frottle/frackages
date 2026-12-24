@@ -2,136 +2,173 @@
 //
 // rich - terminal tables, bars, panels, rules written in Frottle.
 
-fn repeatStr(s: String, n: Int) -> String {
-    if n <= 0 {
-        ""
-    } else {
-        s ++ repeatStr(s, n - 1)
-    }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. rich.
 
-fn padRight(s: String, width: Int) -> String {
-    if strLength(s) >= width {
-        s
-    } else {
-        s ++ repeatStr(" ", width - strLength(s))
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn padLeft(s: String, width: Int) -> String {
-    if strLength(s) >= width {
-        s
-    } else {
-        repeatStr(" ", width - strLength(s)) ++ s
-    }
-}
+PROCEDURE DIVISION.
 
-fn rule(width: Int) -> String {
-    repeatStr("-", width)
-}
+DEFINE FUNCTION repeatStr TAKING s AS String AND n AS Int GIVING String.
+    IF n IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        GIVE s JOINED WITH repeatStr(s, n MINUS 1).
+    END IF.
+END FUNCTION.
 
-fn banner(text: String) -> String {
-    let width = strLength(text) + 4;
-    rule(width) ++ "\n  " ++ text ++ "  \n" ++ rule(width)
-}
+DEFINE FUNCTION padRight TAKING s AS String AND width AS Int GIVING String.
+    IF strLength(s) IS AT LEAST width THEN
+        GIVE s.
+    OTHERWISE
+        GIVE s JOINED WITH repeatStr(" ", width MINUS strLength(s)).
+    END IF.
+END FUNCTION.
 
-fn panel(title: String, body: String) -> String {
-    let lines = splitLines(body);
-    let width = maxInt(strLength(title), maxLineLength(lines)) + 2;
-    let top = "+-" ++ padRight(title, width) ++ "-+";
-    let rows = map(|line: String| "| " ++ padRight(line, width) ++ " |", lines);
-    top ++ "\n" ++ joinLines(rows) ++ "\n+" ++ rule(width + 2) ++ "+"
-}
+DEFINE FUNCTION padLeft TAKING s AS String AND width AS Int GIVING String.
+    IF strLength(s) IS AT LEAST width THEN
+        GIVE s.
+    OTHERWISE
+        GIVE repeatStr(" ", width MINUS strLength(s)) JOINED WITH s.
+    END IF.
+END FUNCTION.
 
-fn maxInt(a: Int, b: Int) -> Int {
-    if a > b { a } else { b }
-}
+DEFINE FUNCTION rule TAKING width AS Int GIVING String.
+    GIVE repeatStr("-", width).
+END FUNCTION.
 
-fn maxLineLength(lines: List<String>) -> Int {
-    match lines {
-        Nil => 0,
-        Cons(l, rest) => maxInt(strLength(l), maxLineLength(rest)),
-    }
-}
+DEFINE FUNCTION banner TAKING text AS String GIVING String.
+    LET width BE strLength(text) PLUS 4.
+    GIVE rule(width) JOINED WITH "\n  " JOINED WITH text JOINED WITH "  \n" JOINED WITH rule(width).
+END FUNCTION.
 
-fn joinLines(lines: List<String>) -> String {
-    match lines {
-        Nil => "",
-        Cons(l, rest) => match rest {
-            Nil => l,
-            _ => l ++ "\n" ++ joinLines(rest),
-        },
-    }
-}
+DEFINE FUNCTION panel TAKING title AS String AND body AS String GIVING String.
+    LET lines BE splitLines(body).
+    LET width BE maxInt(strLength(title), maxLineLength(lines)) PLUS 2.
+    LET top BE "+-" JOINED WITH padRight(title, width) JOINED WITH "-+".
+    LET rows BE map(WITH line AS String GIVE "| " JOINED WITH padRight(line, width) JOINED WITH
+        " |", lines).
+    GIVE top JOINED WITH "\n" JOINED WITH joinLines(rows) JOINED WITH "\n+" JOINED WITH rule(width
+        PLUS 2) JOINED WITH "+".
+END FUNCTION.
 
-fn maxWidthInRows(rows: List<List<String>>, i: Int) -> Int {
-    match rows {
-        Nil => 0,
-        Cons(row, rest) => match listGet(row, i) {
-            Some(cell) => maxInt(strLength(cell), maxWidthInRows(rest, i)),
-            None => maxWidthInRows(rest, i),
-        },
-    }
-}
+DEFINE FUNCTION maxInt TAKING a AS Int AND b AS Int GIVING Int.
+    IF a IS GREATER THAN b THEN
+        GIVE a.
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
 
-fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
-    if i < 0 {
-        None
-    } else {
-        match xs {
-            Nil => None,
-            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
-        }
-    }
-}
+DEFINE FUNCTION maxLineLength TAKING lines AS List<String> GIVING Int.
+    CONSIDER lines
+        WHEN []
+            GIVE 0.
+        WHEN Cons(l, rest)
+            GIVE maxInt(strLength(l), maxLineLength(rest)).
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn columnWidths(headers: List<String>, rows: List<List<String>>) -> List<Int> {
-    let n = length(headers);
-    let widths = spaceNew(Nil);
-    let i = spaceNew(0);
-    whileLoop(
-        || spaceRead(i) < n,
-        || {
-            let hw = match listGet(headers, spaceRead(i)) {
-                Some(h) => strLength(h),
-                None => 0,
-            };
-            let w = maxInt(hw, maxWidthInRows(rows, spaceRead(i)));
-            spaceUpdate(widths, Cons(w, spaceRead(widths)));
-            spaceUpdate(i, spaceRead(i) + 1)
-        }
-    );
-    reverse(spaceRead(widths))
-}
+DEFINE FUNCTION joinLines TAKING lines AS List<String> GIVING String.
+    CONSIDER lines
+        WHEN []
+            GIVE "".
+        WHEN Cons(l, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE l.
+                WHEN ANY
+                    GIVE l JOINED WITH "\n" JOINED WITH joinLines(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-fn renderCells(cells: List<String>, widths: List<Int>) -> String {
-    match cells {
-        Nil => "",
-        Cons(c, rest) => match widths {
-            Nil => c,
-            Cons(w, wrest) => padRight(c, w) ++ " | " ++ renderCells(rest, wrest),
-        },
-    }
-}
+DEFINE FUNCTION maxWidthInRows TAKING rows AS List<List<String>> AND i AS Int GIVING Int.
+    CONSIDER rows
+        WHEN []
+            GIVE 0.
+        WHEN Cons(row, rest)
+            CONSIDER listGet(row, i)
+                WHEN Some(cell)
+                    GIVE maxInt(strLength(cell), maxWidthInRows(rest, i)).
+                WHEN None
+                    GIVE maxWidthInRows(rest, i).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn table(headers: List<String>, rows: List<List<String>>) -> String {
-    let widths = columnWidths(headers, rows);
-    let headerLine = renderCells(headers, widths);
-    let sep = repeatStr("-+-", length(headers));
-    let rowLines = map(|row: List<String>| renderCells(row, widths), rows);
-    headerLine ++ "\n" ++ sep ++ "\n" ++ joinLines(rowLines)
-}
+DEFINE FUNCTION listGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+    IF i IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE None.
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE Some(x).
+                OTHERWISE
+                    GIVE listGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn progressBar(current: Int, total: Int, width: Int) -> String {
-    let safeTotal = if total <= 0 { 1 } else { total };
-    let filled = clampInt(current * width / safeTotal, 0, width);
-    let pct = clampInt(current * 100 / safeTotal, 0, 100);
-    "[" ++ repeatStr("#", filled) ++ repeatStr("-", width - filled) ++ "] "
-        ++ padLeft(intToStr(pct), 3) ++ "% " ++ intToStr(current) ++ "/" ++ intToStr(total)
-}
+DEFINE UNCONFINED FUNCTION columnWidths TAKING headers AS List<String> AND rows AS List<List<
+    String>> GIVING List<Int>.
+    LET n BE length(headers).
+    LET widths BE spaceNew(Nil).
+    LET i BE spaceNew(0).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(i) IS LESS THAN n, WITH NOTHING DO LET hw BE
+        CONSIDER listGet(headers, spaceRead(i)) WHEN Some(h) GIVE strLength(h) WHEN None GIVE 0 END
+        CONSIDER. LET w BE maxInt(hw, maxWidthInRows(rows, spaceRead(i))). PERFORM spaceUpdate(
+        widths, Cons(w, spaceRead(widths))). GIVE spaceUpdate(i, spaceRead(i) PLUS 1). END WITH).
+    GIVE reverse(spaceRead(widths)).
+END FUNCTION.
 
-fn clampInt(x: Int, lo: Int, hi: Int) -> Int {
-    if x < lo { lo } else if x > hi { hi } else { x }
-}
+DEFINE FUNCTION renderCells TAKING cells AS List<String> AND widths AS List<Int> GIVING String.
+    CONSIDER cells
+        WHEN []
+            GIVE "".
+        WHEN Cons(c, rest)
+            CONSIDER widths
+                WHEN []
+                    GIVE c.
+                WHEN Cons(w, wrest)
+                    GIVE padRight(c, w) JOINED WITH " | " JOINED WITH renderCells(rest, wrest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION table TAKING headers AS List<String> AND rows AS List<List<String>>
+    GIVING String.
+    LET widths BE columnWidths(headers, rows).
+    LET headerLine BE renderCells(headers, widths).
+    LET sep BE repeatStr("-+-", length(headers)).
+    LET rowLines BE map(WITH row AS List<String> GIVE renderCells(row, widths), rows).
+    GIVE headerLine JOINED WITH "\n" JOINED WITH sep JOINED WITH "\n" JOINED WITH joinLines(
+        rowLines).
+END FUNCTION.
+
+DEFINE FUNCTION progressBar TAKING current AS Int AND total AS Int AND width AS Int GIVING String.
+    LET safeTotal BE IF total IS AT MOST 0 THEN DO GIVE 1. END DO OTHERWISE DO GIVE total. END DO
+        END IF.
+    LET filled BE clampInt(current TIMES width DIVIDED BY safeTotal, 0, width).
+    LET pct BE clampInt(current TIMES 100 DIVIDED BY safeTotal, 0, 100).
+    GIVE "[" JOINED WITH repeatStr("#", filled) JOINED WITH repeatStr("-", width MINUS filled)
+        JOINED WITH "] " JOINED WITH padLeft(intToStr(pct), 3) JOINED WITH "% " JOINED WITH
+        intToStr(current) JOINED WITH "/" JOINED WITH intToStr(total).
+END FUNCTION.
+
+DEFINE FUNCTION clampInt TAKING x AS Int AND lo AS Int AND hi AS Int GIVING Int.
+    IF x IS LESS THAN lo THEN
+        GIVE lo.
+    OTHERWISE
+    IF x IS GREATER THAN hi THEN
+        GIVE hi.
+    OTHERWISE
+        GIVE x.
+    END IF.
+    END IF.
+END FUNCTION.

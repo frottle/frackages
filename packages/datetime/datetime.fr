@@ -2,89 +2,126 @@
 //
 // datetime - date arithmetic and formatting written in Frottle.
 
-fn isLeapYear(year: Int) -> Bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. datetime.
 
-fn daysInMonth(year: Int, month: Int) -> Int {
-    if month == 2 {
-        if isLeapYear(year) { 29 } else { 28 }
-    } else if month == 4 || month == 6 || month == 9 || month == 11 {
-        30
-    } else if month >= 1 && month <= 12 {
-        31
-    } else {
-        error("datetime: month must be 1..12")
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn daysInYear(year: Int) -> Int {
-    if isLeapYear(year) { 366 } else { 365 }
-}
+PROCEDURE DIVISION.
 
-fn dayOfWeek(year: Int, month: Int, day: Int) -> Int {
-    let offsets = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    let y = if month < 3 { year - 1 } else { year };
-    let idx = match listGet(offsets, month - 1) {
-        Some(v) => v,
-        None => error("datetime: month must be 1..12"),
-    };
-    let d = (y + y / 4 - y / 100 + y / 400 + idx + day) % 7;
-    if d < 0 { d + 7 } else { d }
-}
+DEFINE FUNCTION isLeapYear TAKING year AS Int GIVING Bool.
+    GIVE year MODULO 4 IS EQUAL TO 0 AND year MODULO 100 IS NOT EQUAL TO 0 OR year MODULO 400
+        IS EQUAL TO 0.
+END FUNCTION.
 
-fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
-    if i < 0 {
-        None
-    } else {
-        match xs {
-            Nil => None,
-            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
-        }
-    }
-}
+DEFINE FUNCTION daysInMonth TAKING year AS Int AND month AS Int GIVING Int.
+    IF month IS EQUAL TO 2 THEN
+        IF isLeapYear(year) THEN
+            GIVE 29.
+        OTHERWISE
+            GIVE 28.
+        END IF.
+    OTHERWISE
+    IF month IS EQUAL TO 4 OR month IS EQUAL TO 6 OR month IS EQUAL TO 9 OR month IS EQUAL TO 11
+        THEN
+        GIVE 30.
+    OTHERWISE
+    IF month IS AT LEAST 1 AND month IS AT MOST 12 THEN
+        GIVE 31.
+    OTHERWISE
+        GIVE error("datetime: month must be 1..12").
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn pad2(n: Int) -> String {
-    if n < 10 { "0" ++ intToStr(n) } else { intToStr(n) }
-}
+DEFINE FUNCTION daysInYear TAKING year AS Int GIVING Int.
+    IF isLeapYear(year) THEN
+        GIVE 366.
+    OTHERWISE
+        GIVE 365.
+    END IF.
+END FUNCTION.
 
-fn formatDate(year: Int, month: Int, day: Int) -> String {
-    intToStr(year) ++ "-" ++ pad2(month) ++ "-" ++ pad2(day)
-}
+DEFINE FUNCTION dayOfWeek TAKING year AS Int AND month AS Int AND day AS Int GIVING Int.
+    LET offsets BE [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4].
+    LET y BE IF month IS LESS THAN 3 THEN DO GIVE year MINUS 1. END DO OTHERWISE DO GIVE year. END
+        DO END IF.
+    LET idx BE CONSIDER listGet(offsets, month MINUS 1) WHEN Some(v) GIVE v WHEN None GIVE error(
+        "datetime: month must be 1..12") END CONSIDER.
+    LET d BE (y PLUS y DIVIDED BY 4 MINUS y DIVIDED BY 100 PLUS y DIVIDED BY 400 PLUS idx PLUS day)
+        MODULO 7.
+    IF d IS LESS THAN 0 THEN
+        GIVE d PLUS 7.
+    OTHERWISE
+        GIVE d.
+    END IF.
+END FUNCTION.
 
-fn formatTime(hour: Int, minute: Int, second: Int) -> String {
-    pad2(hour) ++ ":" ++ pad2(minute) ++ ":" ++ pad2(second)
-}
+DEFINE FUNCTION listGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+    IF i IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE None.
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE Some(x).
+                OTHERWISE
+                    GIVE listGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn formatDateTime(
-    year: Int,
-    month: Int,
-    day: Int,
-    hour: Int,
-    minute: Int,
-    second: Int,
-) -> String {
-    formatDate(year, month, day) ++ "T" ++ formatTime(hour, minute, second)
-}
+DEFINE FUNCTION pad2 TAKING n AS Int GIVING String.
+    IF n IS LESS THAN 10 THEN
+        GIVE "0" JOINED WITH intToStr(n).
+    OTHERWISE
+        GIVE intToStr(n).
+    END IF.
+END FUNCTION.
 
-fn weekdayName(year: Int, month: Int, day: Int) -> String {
-    match dayOfWeek(year, month, day) {
-        0 => "Sunday",
-        1 => "Monday",
-        2 => "Tuesday",
-        3 => "Wednesday",
-        4 => "Thursday",
-        5 => "Friday",
-        _ => "Saturday",
-    }
-}
+DEFINE FUNCTION formatDate TAKING year AS Int AND month AS Int AND day AS Int GIVING String.
+    GIVE intToStr(year) JOINED WITH "-" JOINED WITH pad2(month) JOINED WITH "-" JOINED WITH pad2(
+        day).
+END FUNCTION.
 
-#[unconfined]
-fn unixMillis() -> Int {
-    nowNanos(()) / 1000000
-}
+DEFINE FUNCTION formatTime TAKING hour AS Int AND minute AS Int AND second AS Int GIVING String.
+    GIVE pad2(hour) JOINED WITH ":" JOINED WITH pad2(minute) JOINED WITH ":" JOINED WITH pad2(
+        second).
+END FUNCTION.
 
-#[unconfined]
-fn unixSeconds() -> Int {
-    nowNanos(()) / 1000000000
-}
+DEFINE FUNCTION formatDateTime TAKING year AS Int AND month AS Int AND day AS Int AND hour AS Int
+    AND minute AS Int AND second AS Int GIVING String.
+    GIVE formatDate(year, month, day) JOINED WITH "T" JOINED WITH formatTime(hour, minute, second).
+END FUNCTION.
+
+DEFINE FUNCTION weekdayName TAKING year AS Int AND month AS Int AND day AS Int GIVING String.
+    CONSIDER dayOfWeek(year, month, day)
+        WHEN 0
+            GIVE "Sunday".
+        WHEN 1
+            GIVE "Monday".
+        WHEN 2
+            GIVE "Tuesday".
+        WHEN 3
+            GIVE "Wednesday".
+        WHEN 4
+            GIVE "Thursday".
+        WHEN 5
+            GIVE "Friday".
+        WHEN ANY
+            GIVE "Saturday".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION unixMillis GIVING Int.
+    GIVE nowNanos() DIVIDED BY 1000000.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION unixSeconds GIVING Int.
+    GIVE nowNanos() DIVIDED BY 1000000000.
+END FUNCTION.

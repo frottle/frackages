@@ -2,329 +2,283 @@
 //
 // ml - machine learning kernels written in pure Frottle on Array<Float>.
 
-fn zeros(n: Int) -> Array<Float> {
-    arrayNew(repeat(0.0, n))
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. ml.
 
-fn ones(n: Int) -> Array<Float> {
-    arrayNew(repeat(1.0, n))
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn arrayAdd(a: Array<Float>, b: Array<Float>) -> Array<Float> {
-    if arrayLength(a) != arrayLength(b) {
-        error("ml: arrayAdd length mismatch")
-    } else {
-        arrayZipWith(|x: Float, y: Float| x + y, a, b)
-    }
-}
+PROCEDURE DIVISION.
 
-fn arraySub(a: Array<Float>, b: Array<Float>) -> Array<Float> {
-    if arrayLength(a) != arrayLength(b) {
-        error("ml: arraySub length mismatch")
-    } else {
-        arrayZipWith(|x: Float, y: Float| x - y, a, b)
-    }
-}
+DEFINE FUNCTION zeros TAKING n AS Int GIVING Array<Float>.
+    GIVE arrayNew(repeat(0.0, n)).
+END FUNCTION.
 
-fn arrayMul(a: Array<Float>, b: Array<Float>) -> Array<Float> {
-    if arrayLength(a) != arrayLength(b) {
-        error("ml: arrayMul length mismatch")
-    } else {
-        arrayZipWith(|x: Float, y: Float| x * y, a, b)
-    }
-}
+DEFINE FUNCTION ones TAKING n AS Int GIVING Array<Float>.
+    GIVE arrayNew(repeat(1.0, n)).
+END FUNCTION.
 
-fn arrayScale(a: Array<Float>, s: Float) -> Array<Float> {
-    arrayMap(|x: Float| x * s, a)
-}
+DEFINE FUNCTION arrayAdd TAKING a AS Array<Float> AND b AS Array<Float> GIVING Array<Float>.
+    IF arrayLength(a) IS NOT EQUAL TO arrayLength(b) THEN
+        GIVE error("ml: arrayAdd length mismatch").
+    OTHERWISE
+        GIVE arrayZipWith(WITH x AS Float AND y AS Float GIVE x PLUS y, a, b).
+    END IF.
+END FUNCTION.
 
-fn arrayDot(a: Array<Float>, b: Array<Float>) -> Float {
-    if arrayLength(a) != arrayLength(b) {
-        error("ml: arrayDot length mismatch")
-    } else {
-        arraySum(arrayZipWith(|x: Float, y: Float| x * y, a, b))
-    }
-}
+DEFINE FUNCTION arraySub TAKING a AS Array<Float> AND b AS Array<Float> GIVING Array<Float>.
+    IF arrayLength(a) IS NOT EQUAL TO arrayLength(b) THEN
+        GIVE error("ml: arraySub length mismatch").
+    OTHERWISE
+        GIVE arrayZipWith(WITH x AS Float AND y AS Float GIVE x MINUS y, a, b).
+    END IF.
+END FUNCTION.
 
-fn arraySum(a: Array<Float>) -> Float {
-    arrayFold(|acc: Float, x: Float| acc + x, 0.0, a)
-}
+DEFINE FUNCTION arrayMul TAKING a AS Array<Float> AND b AS Array<Float> GIVING Array<Float>.
+    IF arrayLength(a) IS NOT EQUAL TO arrayLength(b) THEN
+        GIVE error("ml: arrayMul length mismatch").
+    OTHERWISE
+        GIVE arrayZipWith(WITH x AS Float AND y AS Float GIVE x TIMES y, a, b).
+    END IF.
+END FUNCTION.
 
-fn arrayMaxLoop(a: Array<Float>, i: Int, n: Int, acc: Float) -> Float {
-    if i >= n {
-        acc
-    } else {
-        let x = arrayGet(a, i);
-        arrayMaxLoop(a, i + 1, n, if x > acc { x } else { acc })
-    }
-}
+DEFINE FUNCTION arrayScale TAKING a AS Array<Float> AND s AS Float GIVING Array<Float>.
+    GIVE arrayMap(WITH x AS Float GIVE x TIMES s, a).
+END FUNCTION.
 
-fn arrayArgmax(a: Array<Float>) -> Int {
-    let n = arrayLength(a);
-    if n == 0 {
-        error("ml: arrayArgmax on empty array")
-    } else {
-        argmaxLoop(a, 1, n, 0, arrayGet(a, 0))
-    }
-}
+DEFINE FUNCTION arrayDot TAKING a AS Array<Float> AND b AS Array<Float> GIVING Float.
+    IF arrayLength(a) IS NOT EQUAL TO arrayLength(b) THEN
+        GIVE error("ml: arrayDot length mismatch").
+    OTHERWISE
+        GIVE arraySum(arrayZipWith(WITH x AS Float AND y AS Float GIVE x TIMES y, a, b)).
+    END IF.
+END FUNCTION.
 
-fn argmaxLoop(a: Array<Float>, i: Int, n: Int, best: Int, bestVal: Float) -> Int {
-    if i >= n {
-        best
-    } else {
-        let x = arrayGet(a, i);
-        if x > bestVal {
-            argmaxLoop(a, i + 1, n, i, x)
-        } else {
-            argmaxLoop(a, i + 1, n, best, bestVal)
-        }
-    }
-}
+DEFINE FUNCTION arraySum TAKING a AS Array<Float> GIVING Float.
+    GIVE arrayFold(WITH acc AS Float AND x AS Float GIVE acc PLUS x, 0.0, a).
+END FUNCTION.
 
-fn arrayRelu(a: Array<Float>) -> Array<Float> {
-    arrayMap(|x: Float| if x > 0.0 { x } else { 0.0 }, a)
-}
+DEFINE FUNCTION arrayMaxLoop TAKING a AS Array<Float> AND i AS Int AND n AS Int AND acc AS Float
+    GIVING Float.
+    IF i IS AT LEAST n THEN
+        GIVE acc.
+    OTHERWISE
+        LET x BE arrayGet(a, i).
+        GIVE arrayMaxLoop(a, i PLUS 1, n, IF x IS GREATER THAN acc THEN DO GIVE x. END DO OTHERWISE
+            DO GIVE acc. END DO END IF).
+    END IF.
+END FUNCTION.
 
-fn arrayGelu(a: Array<Float>) -> Array<Float> {
-    arrayMap(|x: Float| 0.5 * x * (1.0 + erf(x / 1.4142135623730951)), a)
-}
+DEFINE FUNCTION arrayArgmax TAKING a AS Array<Float> GIVING Int.
+    LET n BE arrayLength(a).
+    IF n IS EQUAL TO 0 THEN
+        GIVE error("ml: arrayArgmax on empty array").
+    OTHERWISE
+        GIVE argmaxLoop(a, 1, n, 0, arrayGet(a, 0)).
+    END IF.
+END FUNCTION.
 
-fn expShiftLists(a: Array<Float>, m: Float, i: Int, n: Int) -> List<Float> {
-    if i >= n {
-        Nil
-    } else {
-        Cons(floatExp(arrayGet(a, i) - m), expShiftLists(a, m, i + 1, n))
-    }
-}
+DEFINE FUNCTION argmaxLoop TAKING a AS Array<Float> AND i AS Int AND n AS Int AND best AS Int AND
+    bestVal AS Float GIVING Int.
+    IF i IS AT LEAST n THEN
+        GIVE best.
+    OTHERWISE
+        LET x BE arrayGet(a, i).
+        IF x IS GREATER THAN bestVal THEN
+            GIVE argmaxLoop(a, i PLUS 1, n, i, x).
+        OTHERWISE
+            GIVE argmaxLoop(a, i PLUS 1, n, best, bestVal).
+        END IF.
+    END IF.
+END FUNCTION.
 
-fn arraySoftmax(a: Array<Float>) -> Array<Float> {
-    let n = arrayLength(a);
-    if n == 0 {
-        a
-    } else {
-        let m = arrayMaxLoop(a, 1, n, arrayGet(a, 0));
-        let exps = expShiftLists(a, m, 0, n);
-        let total = foldl(|acc: Float, x: Float| acc + x, 0.0, exps);
-        arrayNew(map(|x: Float| x / total, exps))
-    }
-}
+DEFINE FUNCTION arrayRelu TAKING a AS Array<Float> GIVING Array<Float>.
+    GIVE arrayMap(WITH x AS Float GIVE IF x IS GREATER THAN 0.0 THEN DO GIVE x. END DO OTHERWISE DO
+        GIVE 0.0. END DO END IF, a).
+END FUNCTION.
 
-fn arrayLayerNorm(a: Array<Float>, eps: Float) -> Array<Float> {
-    let n = arrayLength(a);
-    if n == 0 {
-        a
-    } else {
-        let mean = arraySum(a) / intToFloat(n);
-        let centered = arrayMap(|x: Float| x - mean, a);
-        let var = arraySum(arrayMul(centered, centered)) / intToFloat(n);
-        let denom = floatSqrt(var + eps);
-        arrayMap(|x: Float| x / denom, centered)
-    }
-}
+DEFINE FUNCTION arrayGelu TAKING a AS Array<Float> GIVING Array<Float>.
+    GIVE arrayMap(WITH x AS Float GIVE 0.5 TIMES x TIMES (1.0 PLUS erf(x DIVIDED BY
+        1.4142135623730951)), a).
+END FUNCTION.
 
-fn arrayMatVecLoop(
-    m: Array<Float>,
-    rows: Int,
-    cols: Int,
-    v: Array<Float>,
-    i: Int,
-) -> List<Float> {
-    if i >= rows {
-        Nil
-    } else {
-        let row = arraySlice(m, i * cols, (i + 1) * cols);
-        Cons(arrayDot(row, v), arrayMatVecLoop(m, rows, cols, v, i + 1))
-    }
-}
+DEFINE FUNCTION expShiftLists TAKING a AS Array<Float> AND m AS Float AND i AS Int AND n AS Int
+    GIVING List<Float>.
+    IF i IS AT LEAST n THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(floatExp(arrayGet(a, i) MINUS m), expShiftLists(a, m, i PLUS 1, n)).
+    END IF.
+END FUNCTION.
 
-fn arrayMatVec(m: Array<Float>, rows: Int, cols: Int, v: Array<Float>) -> Array<Float> {
-    if arrayLength(m) != rows * cols || arrayLength(v) != cols {
-        error("ml: arrayMatVec shape mismatch")
-    } else {
-        arrayNew(arrayMatVecLoop(m, rows, cols, v, 0))
-    }
-}
+DEFINE FUNCTION arraySoftmax TAKING a AS Array<Float> GIVING Array<Float>.
+    LET n BE arrayLength(a).
+    IF n IS EQUAL TO 0 THEN
+        GIVE a.
+    OTHERWISE
+        LET m BE arrayMaxLoop(a, 1, n, arrayGet(a, 0)).
+        LET exps BE expShiftLists(a, m, 0, n).
+        LET total BE foldl(WITH acc AS Float AND x AS Float GIVE acc PLUS x, 0.0, exps).
+        GIVE arrayNew(map(WITH x AS Float GIVE x DIVIDED BY total, exps)).
+    END IF.
+END FUNCTION.
 
-fn matMulRowLoop(
-    a: Array<Float>,
-    b: Array<Float>,
-    k: Int,
-    n: Int,
-    rowStart: Int,
-    j: Int,
-) -> List<Float> {
-    if j >= n {
-        Nil
-    } else {
-        let cell = matMulCell(a, b, k, n, rowStart, j, 0, 0.0);
-        Cons(cell, matMulRowLoop(a, b, k, n, rowStart, j + 1))
-    }
-}
+DEFINE FUNCTION arrayLayerNorm TAKING a AS Array<Float> AND eps AS Float GIVING Array<Float>.
+    LET n BE arrayLength(a).
+    IF n IS EQUAL TO 0 THEN
+        GIVE a.
+    OTHERWISE
+        LET mean BE arraySum(a) DIVIDED BY intToFloat(n).
+        LET centered BE arrayMap(WITH x AS Float GIVE x MINUS mean, a).
+        LET var BE arraySum(arrayMul(centered, centered)) DIVIDED BY intToFloat(n).
+        LET denom BE floatSqrt(var PLUS eps).
+        GIVE arrayMap(WITH x AS Float GIVE x DIVIDED BY denom, centered).
+    END IF.
+END FUNCTION.
 
-fn matMulCell(
-    a: Array<Float>,
-    b: Array<Float>,
-    k: Int,
-    n: Int,
-    rowStart: Int,
-    j: Int,
-    t: Int,
-    acc: Float,
-) -> Float {
-    if t >= k {
-        acc
-    } else {
-        matMulCell(
-            a,
-            b,
-            k,
-            n,
-            rowStart,
-            j,
-            t + 1,
-            acc + arrayGet(a, rowStart + t) * arrayGet(b, t * n + j)
-        )
-    }
-}
+DEFINE FUNCTION arrayMatVecLoop TAKING m AS Array<Float> AND rows AS Int AND cols AS Int AND v AS
+    Array<Float> AND i AS Int GIVING List<Float>.
+    IF i IS AT LEAST rows THEN
+        GIVE Nil.
+    OTHERWISE
+        LET row BE arraySlice(m, i TIMES cols, (i PLUS 1) TIMES cols).
+        GIVE Cons(arrayDot(row, v), arrayMatVecLoop(m, rows, cols, v, i PLUS 1)).
+    END IF.
+END FUNCTION.
 
-fn matMulRowOuter(
-    a: Array<Float>,
-    b: Array<Float>,
-    m: Int,
-    k: Int,
-    n: Int,
-    i: Int,
-) -> List<Float> {
-    if i >= m {
-        Nil
-    } else {
-        append(matMulRowLoop(a, b, k, n, i * k, 0), matMulRowOuter(a, b, m, k, n, i + 1))
-    }
-}
+DEFINE FUNCTION arrayMatVec TAKING m AS Array<Float> AND rows AS Int AND cols AS Int AND v AS Array<
+    Float> GIVING Array<Float>.
+    IF arrayLength(m) IS NOT EQUAL TO rows TIMES cols OR arrayLength(v) IS NOT EQUAL TO cols THEN
+        GIVE error("ml: arrayMatVec shape mismatch").
+    OTHERWISE
+        GIVE arrayNew(arrayMatVecLoop(m, rows, cols, v, 0)).
+    END IF.
+END FUNCTION.
 
-fn arrayMatMul(
-    a: Array<Float>,
-    b: Array<Float>,
-    m: Int,
-    k: Int,
-    n: Int,
-) -> Array<Float> {
-    if arrayLength(a) != m * k || arrayLength(b) != k * n {
-        error("ml: arrayMatMul shape mismatch")
-    } else {
-        arrayNew(matMulRowOuter(a, b, m, k, n, 0))
-    }
-}
+DEFINE FUNCTION matMulRowLoop TAKING a AS Array<Float> AND b AS Array<Float> AND k AS Int AND n AS
+    Int AND rowStart AS Int AND j AS Int GIVING List<Float>.
+    IF j IS AT LEAST n THEN
+        GIVE Nil.
+    OTHERWISE
+        LET cell BE matMulCell(a, b, k, n, rowStart, j, 0, 0.0).
+        GIVE Cons(cell, matMulRowLoop(a, b, k, n, rowStart, j PLUS 1)).
+    END IF.
+END FUNCTION.
 
-fn arrayRandom(n: Int, seed: Int, scale: Float) -> Array<Float> {
-    arrayGenerate(n, |i: Int| {
-        let state = (seed + i * 1103515245 + 12345) % 2147483648;
-        let u = intToFloat(state) / 2147483648.0;
-        (u * 2.0 - 1.0) * scale
-    })
-}
+DEFINE FUNCTION matMulCell TAKING a AS Array<Float> AND b AS Array<Float> AND k AS Int AND n AS Int
+    AND rowStart AS Int AND j AS Int AND t AS Int AND acc AS Float GIVING Float.
+    IF t IS AT LEAST k THEN
+        GIVE acc.
+    OTHERWISE
+        GIVE matMulCell(a, b, k, n, rowStart, j, t PLUS 1, acc PLUS arrayGet(a, rowStart PLUS t)
+            TIMES arrayGet(b, t TIMES n PLUS j)).
+    END IF.
+END FUNCTION.
 
-fn mseLoop(a: Array<Float>, b: Array<Float>, i: Int, n: Int, acc: Float) -> Float {
-    if i >= n {
-        acc / intToFloat(n)
-    } else {
-        let d = arrayGet(a, i) - arrayGet(b, i);
-        mseLoop(a, b, i + 1, n, acc + d * d)
-    }
-}
+DEFINE FUNCTION matMulRowOuter TAKING a AS Array<Float> AND b AS Array<Float> AND m AS Int AND k AS
+    Int AND n AS Int AND i AS Int GIVING List<Float>.
+    IF i IS AT LEAST m THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE append(matMulRowLoop(a, b, k, n, i TIMES k, 0), matMulRowOuter(a, b, m, k, n, i PLUS
+            1)).
+    END IF.
+END FUNCTION.
 
-fn arrayMseLoss(pred: Array<Float>, target: Array<Float>) -> Float {
-    let n = arrayLength(pred);
-    if n != arrayLength(target) || n == 0 {
-        error("ml: arrayMseLoss shape mismatch")
-    } else {
-        mseLoop(pred, target, 0, n, 0.0)
-    }
-}
+DEFINE FUNCTION arrayMatMul TAKING a AS Array<Float> AND b AS Array<Float> AND m AS Int AND k AS Int
+    AND n AS Int GIVING Array<Float>.
+    IF arrayLength(a) IS NOT EQUAL TO m TIMES k OR arrayLength(b) IS NOT EQUAL TO k TIMES n THEN
+        GIVE error("ml: arrayMatMul shape mismatch").
+    OTHERWISE
+        GIVE arrayNew(matMulRowOuter(a, b, m, k, n, 0)).
+    END IF.
+END FUNCTION.
 
-fn arrayCrossEntropy(logits: Array<Float>, target: Int) -> Float {
-    let n = arrayLength(logits);
-    if target < 0 || target >= n || n == 0 {
-        error("ml: crossEntropy target out of range")
-    } else {
-        let m = arrayMaxLoop(logits, 1, n, arrayGet(logits, 0));
-        let sumExp = arrayFold(|acc: Float, x: Float| acc + floatExp(x - m), 0.0, logits);
-        m + floatLog(sumExp) - arrayGet(logits, target)
-    }
-}
+DEFINE FUNCTION arrayRandom TAKING n AS Int AND seed AS Int AND scale AS Float GIVING Array<Float>.
+    GIVE arrayGenerate(n, WITH i AS Int DO LET state BE (seed PLUS i TIMES 1103515245 PLUS 12345)
+        MODULO 2147483648. LET u BE intToFloat(state) DIVIDED BY 2147483648.0. GIVE (u TIMES 2.0
+        MINUS 1.0) TIMES scale. END WITH).
+END FUNCTION.
 
-fn linearLayer(
-    x: Array<Float>,
-    weights: Array<Float>,
-    bias: Array<Float>,
-    outDim: Int,
-    inDim: Int,
-) -> Array<Float> {
-    arrayAdd(arrayMatVec(weights, outDim, inDim, x), bias)
-}
+DEFINE FUNCTION mseLoop TAKING a AS Array<Float> AND b AS Array<Float> AND i AS Int AND n AS Int AND
+    acc AS Float GIVING Float.
+    IF i IS AT LEAST n THEN
+        GIVE acc DIVIDED BY intToFloat(n).
+    OTHERWISE
+        LET d BE arrayGet(a, i) MINUS arrayGet(b, i).
+        GIVE mseLoop(a, b, i PLUS 1, n, acc PLUS d TIMES d).
+    END IF.
+END FUNCTION.
 
-fn gradWLoop(
-    xs: Array<Float>,
-    ys: Array<Float>,
-    w: Float,
-    b: Float,
-    i: Int,
-    n: Int,
-    acc: Float,
-) -> Float {
-    if i >= n {
-        acc
-    } else {
-        let x = arrayGet(xs, i);
-        let err = x * w + b - arrayGet(ys, i);
-        gradWLoop(xs, ys, w, b, i + 1, n, acc + err * x)
-    }
-}
+DEFINE FUNCTION arrayMseLoss TAKING pred AS Array<Float> AND target AS Array<Float> GIVING Float.
+    LET n BE arrayLength(pred).
+    IF n IS NOT EQUAL TO arrayLength(target) OR n IS EQUAL TO 0 THEN
+        GIVE error("ml: arrayMseLoss shape mismatch").
+    OTHERWISE
+        GIVE mseLoop(pred, target, 0, n, 0.0).
+    END IF.
+END FUNCTION.
 
-fn gradBLoop(
-    xs: Array<Float>,
-    ys: Array<Float>,
-    w: Float,
-    b: Float,
-    i: Int,
-    n: Int,
-    acc: Float,
-) -> Float {
-    if i >= n {
-        acc
-    } else {
-        let err = arrayGet(xs, i) * w + b - arrayGet(ys, i);
-        gradBLoop(xs, ys, w, b, i + 1, n, acc + err)
-    }
-}
+DEFINE FUNCTION arrayCrossEntropy TAKING logits AS Array<Float> AND target AS Int GIVING Float.
+    LET n BE arrayLength(logits).
+    IF target IS LESS THAN 0 OR target IS AT LEAST n OR n IS EQUAL TO 0 THEN
+        GIVE error("ml: crossEntropy target out of range").
+    OTHERWISE
+        LET m BE arrayMaxLoop(logits, 1, n, arrayGet(logits, 0)).
+        LET sumExp BE arrayFold(WITH acc AS Float AND x AS Float GIVE acc PLUS floatExp(x MINUS m),
+            0.0, logits).
+        GIVE m PLUS floatLog(sumExp) MINUS arrayGet(logits, target).
+    END IF.
+END FUNCTION.
 
-fn linearTrainLoop(
-    xs: Array<Float>,
-    ys: Array<Float>,
-    w: Float,
-    b: Float,
-    lr: Float,
-    epochs: Int,
-    n: Int,
-) -> (Float, Float) {
-    if epochs <= 0 {
-        (w, b)
-    } else {
-        let gw = gradWLoop(xs, ys, w, b, 0, n, 0.0) / intToFloat(n);
-        let gb = gradBLoop(xs, ys, w, b, 0, n, 0.0) / intToFloat(n);
-        linearTrainLoop(xs, ys, w - lr * gw, b - lr * gb, lr, epochs - 1, n)
-    }
-}
+DEFINE FUNCTION linearLayer TAKING x AS Array<Float> AND weights AS Array<Float> AND bias AS Array<
+    Float> AND outDim AS Int AND inDim AS Int GIVING Array<Float>.
+    GIVE arrayAdd(arrayMatVec(weights, outDim, inDim, x), bias).
+END FUNCTION.
 
-fn linearTrain(xs: Array<Float>, ys: Array<Float>, lr: Float, epochs: Int) -> (Float, Float) {
-    let n = arrayLength(xs);
-    if n == 0 || n != arrayLength(ys) {
-        error("ml: linearTrain shape mismatch")
-    } else {
-        linearTrainLoop(xs, ys, 0.0, 0.0, lr, epochs, n)
-    }
-}
+DEFINE FUNCTION gradWLoop TAKING xs AS Array<Float> AND ys AS Array<Float> AND w AS Float AND b AS
+    Float AND i AS Int AND n AS Int AND acc AS Float GIVING Float.
+    IF i IS AT LEAST n THEN
+        GIVE acc.
+    OTHERWISE
+        LET x BE arrayGet(xs, i).
+        LET err BE x TIMES w PLUS b MINUS arrayGet(ys, i).
+        GIVE gradWLoop(xs, ys, w, b, i PLUS 1, n, acc PLUS err TIMES x).
+    END IF.
+END FUNCTION.
 
-fn linearPredict(x: Float, w: Float, b: Float) -> Float {
-    x * w + b
-}
+DEFINE FUNCTION gradBLoop TAKING xs AS Array<Float> AND ys AS Array<Float> AND w AS Float AND b AS
+    Float AND i AS Int AND n AS Int AND acc AS Float GIVING Float.
+    IF i IS AT LEAST n THEN
+        GIVE acc.
+    OTHERWISE
+        LET err BE arrayGet(xs, i) TIMES w PLUS b MINUS arrayGet(ys, i).
+        GIVE gradBLoop(xs, ys, w, b, i PLUS 1, n, acc PLUS err).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION linearTrainLoop TAKING xs AS Array<Float> AND ys AS Array<Float> AND w AS Float AND
+    b AS Float AND lr AS Float AND epochs AS Int AND n AS Int GIVING (Float, Float).
+    IF epochs IS AT MOST 0 THEN
+        GIVE (w, b).
+    OTHERWISE
+        LET gw BE gradWLoop(xs, ys, w, b, 0, n, 0.0) DIVIDED BY intToFloat(n).
+        LET gb BE gradBLoop(xs, ys, w, b, 0, n, 0.0) DIVIDED BY intToFloat(n).
+        GIVE linearTrainLoop(xs, ys, w MINUS lr TIMES gw, b MINUS lr TIMES gb, lr, epochs MINUS 1,
+            n).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION linearTrain TAKING xs AS Array<Float> AND ys AS Array<Float> AND lr AS Float AND
+    epochs AS Int GIVING (Float, Float).
+    LET n BE arrayLength(xs).
+    IF n IS EQUAL TO 0 OR n IS NOT EQUAL TO arrayLength(ys) THEN
+        GIVE error("ml: linearTrain shape mismatch").
+    OTHERWISE
+        GIVE linearTrainLoop(xs, ys, 0.0, 0.0, lr, epochs, n).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION linearPredict TAKING x AS Float AND w AS Float AND b AS Float GIVING Float.
+    GIVE x TIMES w PLUS b.
+END FUNCTION.

@@ -2,215 +2,256 @@
 //
 // json - JSON parser and serializer written in Frottle.
 
-enum JValue {
-    JNull,
-    JBool(Bool),
-    JNum(Float),
-    JStr(String),
-    JArr(List<JValue>),
-    JObj(List<(String, JValue)>),
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. json.
 
-fn skipWs(s: String, i: Int) -> Int {
-    let n = strLength(s);
-    if i >= n {
-        i
-    } else {
-        let c = strSlice(s, i, i + 1);
-        if c == " " || c == "\n" || c == "\r" || c == "\t" {
-            skipWs(s, i + 1)
-        } else {
-            i
-        }
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn parseStringRec(s: String, i: Int, acc: String) -> (String, Int) {
-    let n = strLength(s);
-    if i >= n {
-        error("unterminated JSON string")
-    } else {
-        let c = strSlice(s, i, i + 1);
-        if c == "\"" {
-            (acc, i + 1)
-        } else if c == "\\" {
-            let esc = strSlice(s, i + 1, i + 2);
-            let decoded = if esc == "\"" { "\"" }
-                else if esc == "\\" { "\\" }
-                else if esc == "/" { "/" }
-                else if esc == "n" { "\n" }
-                else if esc == "t" { "\t" }
-                else if esc == "r" { "\r" }
-                else { error("unsupported JSON escape") };
-            parseStringRec(s, i + 2, acc ++ decoded)
-        } else {
-            parseStringRec(s, i + 1, acc ++ c)
-        }
-    }
-}
+DEFINE TYPE JValue IS ONE OF
+    JNull
+    OR JBool OF Bool
+    OR JNum OF Float
+    OR JStr OF String
+    OR JArr OF List<JValue>
+    OR JObj OF List<(String, JValue)>
+END TYPE.
 
-fn scanNumberEnd(s: String, i: Int) -> Int {
-    let n = strLength(s);
-    if i >= n {
-        i
-    } else {
-        let c = strSlice(s, i, i + 1);
-        let code = charCode(c);
-        let isDigit = code >= 48 && code <= 57;
-        if isDigit || c == "-" || c == "+" || c == "." || c == "e" || c == "E" {
-            scanNumberEnd(s, i + 1)
-        } else {
-            i
-        }
-    }
-}
+PROCEDURE DIVISION.
 
-fn parseNumber(s: String, i: Int) -> (JValue, Int) {
-    let end = scanNumberEnd(s, i);
-    if end == i {
-        error("invalid JSON value")
-    } else {
-        (JNum(strToFloat(strSlice(s, i, end))), end)
-    }
-}
+DEFINE FUNCTION skipWs TAKING s AS String AND i AS Int GIVING Int.
+    LET n BE strLength(s).
+    IF i IS AT LEAST n THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\t" THEN
+            GIVE skipWs(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
 
-fn parseValue(s: String, i: Int) -> (JValue, Int) {
-    let j = skipWs(s, i);
-    let n = strLength(s);
-    let c = strSlice(s, j, j + 1);
-    if c == "\"" {
-        let (text, next) = parseStringRec(s, j + 1, "");
-        (JStr(text), next)
-    } else if c == "[" {
-        parseArray(s, skipWs(s, j + 1))
-    } else if c == "{" {
-        parseObject(s, skipWs(s, j + 1))
-    } else if strStartsWith(strSlice(s, j, min(n, j + 4)), "null") {
-        (JNull, j + 4)
-    } else if strStartsWith(strSlice(s, j, min(n, j + 4)), "true") {
-        (JBool(true), j + 4)
-    } else if strStartsWith(strSlice(s, j, min(n, j + 5)), "false") {
-        (JBool(false), j + 5)
-    } else {
-        parseNumber(s, j)
-    }
-}
+DEFINE FUNCTION parseStringRec TAKING s AS String AND i AS Int AND acc AS String GIVING (String,
+    Int).
+    LET n BE strLength(s).
+    IF i IS AT LEAST n THEN
+        GIVE error("unterminated JSON string").
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO "\"" THEN
+            GIVE (acc, i PLUS 1).
+        OTHERWISE
+        IF c IS EQUAL TO "\\" THEN
+            LET esc BE strSlice(s, i PLUS 1, i PLUS 2).
+            LET decoded BE IF esc IS EQUAL TO "\"" THEN DO GIVE "\"". END DO OTHERWISE IF esc
+                IS EQUAL TO "\\" THEN DO GIVE "\\". END DO OTHERWISE IF esc IS EQUAL TO "/" THEN DO
+                GIVE "/". END DO OTHERWISE IF esc IS EQUAL TO "n" THEN DO GIVE "\n". END DO
+                OTHERWISE IF esc IS EQUAL TO "t" THEN DO GIVE "\t". END DO OTHERWISE IF esc
+                IS EQUAL TO "r" THEN DO GIVE "\r". END DO OTHERWISE DO GIVE error(
+                "unsupported JSON escape"). END DO END IF END IF END IF END IF END IF END IF.
+            GIVE parseStringRec(s, i PLUS 2, acc JOINED WITH decoded).
+        OTHERWISE
+            GIVE parseStringRec(s, i PLUS 1, acc JOINED WITH c).
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
 
-fn parseArrayItems(s: String, i: Int, acc: List<JValue>) -> (JValue, Int) {
-    let (v, next) = parseValue(s, i);
-    let k = skipWs(s, next);
-    let c = strSlice(s, k, k + 1);
-    if c == "," {
-        parseArrayItems(s, skipWs(s, k + 1), Cons(v, acc))
-    } else if c == "]" {
-        (JArr(reverse(Cons(v, acc))), k + 1)
-    } else {
-        error("expected , or ] in JSON array")
-    }
-}
+DEFINE FUNCTION scanNumberEnd TAKING s AS String AND i AS Int GIVING Int.
+    LET n BE strLength(s).
+    IF i IS AT LEAST n THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        LET code BE charCode(c).
+        LET isDigit BE code IS AT LEAST 48 AND code IS AT MOST 57.
+        IF isDigit OR c IS EQUAL TO "-" OR c IS EQUAL TO "+" OR c IS EQUAL TO "." OR c IS EQUAL TO
+            "e" OR c IS EQUAL TO "E" THEN
+            GIVE scanNumberEnd(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
 
-fn parseArray(s: String, i: Int) -> (JValue, Int) {
-    if strSlice(s, i, i + 1) == "]" {
-        (JArr(Nil), i + 1)
-    } else {
-        parseArrayItems(s, i, Nil)
-    }
-}
+DEFINE FUNCTION parseNumber TAKING s AS String AND i AS Int GIVING (JValue, Int).
+    LET end BE scanNumberEnd(s, i).
+    IF end IS EQUAL TO i THEN
+        GIVE error("invalid JSON value").
+    OTHERWISE
+        GIVE (JNum(strToFloat(strSlice(s, i, end))), end).
+    END IF.
+END FUNCTION.
 
-fn parseObjectItems(
-    s: String,
-    i: Int,
-    acc: List<(String, JValue)>,
-) -> (JValue, Int) {
-    if strSlice(s, i, i + 1) != "\"" {
-        error("expected JSON object key")
-    } else {
-        ()
-    };
-    let (key, afterKey) = parseStringRec(s, i + 1, "");
-    let k = skipWs(s, afterKey);
-    if strSlice(s, k, k + 1) != ":" {
-        error("expected : in JSON object")
-    } else {
-        ()
-    };
-    let (v, next) = parseValue(s, k + 1);
-    let j = skipWs(s, next);
-    let c = strSlice(s, j, j + 1);
-    if c == "," {
-        parseObjectItems(s, skipWs(s, j + 1), Cons((key, v), acc))
-    } else if c == "}" {
-        (JObj(reverse(Cons((key, v), acc))), j + 1)
-    } else {
-        error("expected , or } in JSON object")
-    }
-}
+DEFINE FUNCTION parseValue TAKING s AS String AND i AS Int GIVING (JValue, Int).
+    LET j BE skipWs(s, i).
+    LET n BE strLength(s).
+    LET c BE strSlice(s, j, j PLUS 1).
+    IF c IS EQUAL TO "\"" THEN
+        LET (text, next) BE parseStringRec(s, j PLUS 1, "").
+        GIVE (JStr(text), next).
+    OTHERWISE
+    IF c IS EQUAL TO "[" THEN
+        GIVE parseArray(s, skipWs(s, j PLUS 1)).
+    OTHERWISE
+    IF c IS EQUAL TO "{" THEN
+        GIVE parseObject(s, skipWs(s, j PLUS 1)).
+    OTHERWISE
+    IF strStartsWith(strSlice(s, j, min(n, j PLUS 4)), "null") THEN
+        GIVE (JNull, j PLUS 4).
+    OTHERWISE
+    IF strStartsWith(strSlice(s, j, min(n, j PLUS 4)), "true") THEN
+        GIVE (JBool(TRUE), j PLUS 4).
+    OTHERWISE
+    IF strStartsWith(strSlice(s, j, min(n, j PLUS 5)), "false") THEN
+        GIVE (JBool(FALSE), j PLUS 5).
+    OTHERWISE
+        GIVE parseNumber(s, j).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn parseObject(s: String, i: Int) -> (JValue, Int) {
-    if strSlice(s, i, i + 1) == "}" {
-        (JObj(Nil), i + 1)
-    } else {
-        parseObjectItems(s, i, Nil)
-    }
-}
+DEFINE FUNCTION parseArrayItems TAKING s AS String AND i AS Int AND acc AS List<JValue> GIVING (
+    JValue, Int).
+    LET (v, next) BE parseValue(s, i).
+    LET k BE skipWs(s, next).
+    LET c BE strSlice(s, k, k PLUS 1).
+    IF c IS EQUAL TO "," THEN
+        GIVE parseArrayItems(s, skipWs(s, k PLUS 1), Cons(v, acc)).
+    OTHERWISE
+    IF c IS EQUAL TO "]" THEN
+        GIVE (JArr(reverse(Cons(v, acc))), k PLUS 1).
+    OTHERWISE
+        GIVE error("expected , or ] in JSON array").
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn parseJson(s: String) -> JValue {
-    let (v, _) = parseValue(s, 0);
-    v
-}
+DEFINE FUNCTION parseArray TAKING s AS String AND i AS Int GIVING (JValue, Int).
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "]" THEN
+        GIVE (JArr(Nil), i PLUS 1).
+    OTHERWISE
+        GIVE parseArrayItems(s, i, Nil).
+    END IF.
+END FUNCTION.
 
-fn escapeJsonChars(cs: List<String>, acc: String) -> String {
-    match cs {
-        Nil => acc,
-        Cons(c, rest) => {
-            let piece = if c == "\"" { "\\\"" }
-                else if c == "\\" { "\\\\" }
-                else if c == "\n" { "\\n" }
-                else if c == "\t" { "\\t" }
-                else if c == "\r" { "\\r" }
-                else { c };
-            escapeJsonChars(rest, acc ++ piece)
-        },
-    }
-}
+DEFINE FUNCTION parseObjectItems TAKING s AS String AND i AS Int AND acc AS List<(String, JValue)>
+    GIVING (JValue, Int).
+    IF strSlice(s, i, i PLUS 1) IS NOT EQUAL TO "\"" THEN
+        GIVE error("expected JSON object key").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET (key, afterKey) BE parseStringRec(s, i PLUS 1, "").
+    LET k BE skipWs(s, afterKey).
+    IF strSlice(s, k, k PLUS 1) IS NOT EQUAL TO ":" THEN
+        GIVE error("expected : in JSON object").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET (v, next) BE parseValue(s, k PLUS 1).
+    LET j BE skipWs(s, next).
+    LET c BE strSlice(s, j, j PLUS 1).
+    IF c IS EQUAL TO "," THEN
+        GIVE parseObjectItems(s, skipWs(s, j PLUS 1), Cons((key, v), acc)).
+    OTHERWISE
+    IF c IS EQUAL TO "}" THEN
+        GIVE (JObj(reverse(Cons((key, v), acc))), j PLUS 1).
+    OTHERWISE
+        GIVE error("expected , or } in JSON object").
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn joinJson(xs: List<JValue>) -> String {
-    match xs {
-        Nil => "",
-        Cons(x, rest) => match rest {
-            Nil => renderJson(x),
-            _ => renderJson(x) ++ "," ++ joinJson(rest),
-        },
-    }
-}
+DEFINE FUNCTION parseObject TAKING s AS String AND i AS Int GIVING (JValue, Int).
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "}" THEN
+        GIVE (JObj(Nil), i PLUS 1).
+    OTHERWISE
+        GIVE parseObjectItems(s, i, Nil).
+    END IF.
+END FUNCTION.
 
-fn joinJsonFields(fields: List<(String, JValue)>) -> String {
-    match fields {
-        Nil => "",
-        Cons((k, v), rest) => {
-            let head = "\"" ++ escapeJsonChars(strChars(k), "") ++ "\":" ++ renderJson(v);
-            match rest {
-                Nil => head,
-                _ => head ++ "," ++ joinJsonFields(rest),
-            }
-        },
-    }
-}
+DEFINE FUNCTION parseJson TAKING s AS String GIVING JValue.
+    LET (v, ANY) BE parseValue(s, 0).
+    GIVE v.
+END FUNCTION.
 
-fn renderJson(v: JValue) -> String {
-    match v {
-        JNull => "null",
-        JBool(b) => if b { "true" } else { "false" },
-        JNum(f) => floatToStr(f),
-        JStr(s) => "\"" ++ escapeJsonChars(strChars(s), "") ++ "\"",
-        JArr(xs) => "[" ++ joinJson(xs) ++ "]",
-        JObj(fields) => "{" ++ joinJsonFields(fields) ++ "}",
-    }
-}
+DEFINE FUNCTION escapeJsonChars TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            LET piece BE IF c IS EQUAL TO "\"" THEN DO GIVE "\\\"". END DO OTHERWISE IF c
+                IS EQUAL TO "\\" THEN DO GIVE "\\\\". END DO OTHERWISE IF c IS EQUAL TO "\n" THEN DO
+                GIVE "\\n". END DO OTHERWISE IF c IS EQUAL TO "\t" THEN DO GIVE "\\t". END DO
+                OTHERWISE IF c IS EQUAL TO "\r" THEN DO GIVE "\\r". END DO OTHERWISE DO GIVE c. END
+                DO END IF END IF END IF END IF END IF.
+            GIVE escapeJsonChars(rest, acc JOINED WITH piece).
+    END CONSIDER.
+END FUNCTION.
 
-fn getField(v: JValue, key: String) -> Option<JValue> {
-    match v {
-        JObj(fields) => lookup(key, fields),
-        _ => None,
-    }
-}
+DEFINE FUNCTION joinJson TAKING xs AS List<JValue> GIVING String.
+    CONSIDER xs
+        WHEN []
+            GIVE "".
+        WHEN Cons(x, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE renderJson(x).
+                WHEN ANY
+                    GIVE renderJson(x) JOINED WITH "," JOINED WITH joinJson(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION joinJsonFields TAKING fields AS List<(String, JValue)> GIVING String.
+    CONSIDER fields
+        WHEN []
+            GIVE "".
+        WHEN Cons((k, v), rest)
+            LET head BE "\"" JOINED WITH escapeJsonChars(strChars(k), "") JOINED WITH "\":"
+                JOINED WITH renderJson(v).
+            CONSIDER rest
+                WHEN []
+                    GIVE head.
+                WHEN ANY
+                    GIVE head JOINED WITH "," JOINED WITH joinJsonFields(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION renderJson TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JNull
+            GIVE "null".
+        WHEN JBool(b)
+            IF b THEN
+                GIVE "true".
+            OTHERWISE
+                GIVE "false".
+            END IF.
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN JStr(s)
+            GIVE "\"" JOINED WITH escapeJsonChars(strChars(s), "") JOINED WITH "\"".
+        WHEN JArr(xs)
+            GIVE "[" JOINED WITH joinJson(xs) JOINED WITH "]".
+        WHEN JObj(fields)
+            GIVE "{" JOINED WITH joinJsonFields(fields) JOINED WITH "}".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION getField TAKING v AS JValue AND key AS String GIVING Option<JValue>.
+    CONSIDER v
+        WHEN JObj(fields)
+            GIVE lookup(key, fields).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.

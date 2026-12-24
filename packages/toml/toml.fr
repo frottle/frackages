@@ -3,224 +3,226 @@
 // toml - TOML subset parser and renderer written in Frottle.
 // frinter-allow: normal-space
 
-#[unconfined]
-fn forEach<T>(f: fn(T) -> Unit, xs: List<T>) -> Unit {
-    match xs {
-        Nil => (),
-        Cons(x, rest) => {
-            f(x);
-            forEach(f, rest)
-        },
-    }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. toml.
 
-enum TomlValue {
-    TStr(String),
-    TInt(Int),
-    TBool(Bool),
-    TArr(List<TomlValue>),
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-struct TomlDoc {
-    entries: List<(String, TomlValue)>,
-}
+DEFINE TYPE TomlValue IS ONE OF
+    TStr OF String
+    OR TInt OF Int
+    OR TBool OF Bool
+    OR TArr OF List<TomlValue>
+END TYPE.
 
-fn trimLeft(s: String) -> String {
-    if strLength(s) == 0 {
-        s
-    } else if strSlice(s, 0, 1) == " " || strSlice(s, 0, 1) == "\t" {
-        trimLeft(strSlice(s, 1, strLength(s)))
-    } else {
-        s
-    }
-}
+DEFINE RECORD TomlDoc WITH
+    entries AS List<(String, TomlValue)>
+END RECORD.
 
-fn trimRight(s: String) -> String {
-    let n = strLength(s);
-    if n == 0 {
-        s
-    } else if strSlice(s, n - 1, n) == " " || strSlice(s, n - 1, n) == "\t" {
-        trimRight(strSlice(s, 0, n - 1))
-    } else {
-        s
-    }
-}
+PROCEDURE DIVISION.
 
-fn trim(s: String) -> String {
-    trimRight(trimLeft(s))
-}
+DEFINE UNCONFINED FUNCTION forEach<T> TAKING f AS FUNCTION TAKING T GIVING Unit AND xs AS List<T>
+    GIVING Unit.
+    CONSIDER xs
+        WHEN []
+            GIVE().
+        WHEN Cons(x, rest)
+            PERFORM f(x).
+            GIVE forEach(f, rest).
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn stripComment(line: String) -> String {
-    let n = strLength(line);
-    let i = spaceNew(0);
-    let out = spaceNew("");
-    whileLoop(
-        || spaceRead(i) < n && strSlice(line, spaceRead(i), spaceRead(i) + 1) != "#",
-        || {
-            spaceUpdateNormal(out, spaceRead(out)
-                ++ strSlice(line, spaceRead(i), spaceRead(i) + 1));
-            spaceUpdateNormal(i, spaceRead(i) + 1)
-        }
-    );
-    trim(spaceRead(out))
-}
+DEFINE FUNCTION trimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE s.
+    OTHERWISE
+    IF strSlice(s, 0, 1) IS EQUAL TO " " OR strSlice(s, 0, 1) IS EQUAL TO "\t" THEN
+        GIVE trimLeft(strSlice(s, 1, strLength(s))).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn splitByComma(s: String) -> List<String> {
-    let n = strLength(s);
-    let out = spaceNew(Nil);
-    let cur = spaceNew("");
-    let i = spaceNew(0);
-    whileLoop(
-        || spaceRead(i) < n,
-        || {
-            let c = strSlice(s, spaceRead(i), spaceRead(i) + 1);
-            if c == "," {
-                spaceUpdateNormal(out, Cons(trim(spaceRead(cur)), spaceRead(out)));
-                spaceUpdateNormal(cur, "")
-            } else {
-                spaceUpdateNormal(cur, spaceRead(cur) ++ c)
-            };
-            spaceUpdateNormal(i, spaceRead(i) + 1)
-        }
-    );
-    spaceUpdateNormal(out, Cons(trim(spaceRead(cur)), spaceRead(out)));
-    reverse(spaceRead(out))
-}
+DEFINE FUNCTION trimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE s.
+    OTHERWISE
+    IF strSlice(s, n MINUS 1, n) IS EQUAL TO " " OR strSlice(s, n MINUS 1, n) IS EQUAL TO "\t" THEN
+        GIVE trimRight(strSlice(s, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn parseValue(raw: String) -> TomlValue {
-    let s = trim(raw);
-    let n = strLength(s);
-    if n == 0 {
-        error("toml: empty value")
-    } else if strSlice(s, 0, 1) == "\"" && strSlice(s, n - 1, n) == "\"" {
-        TStr(strSlice(s, 1, n - 1))
-    } else if s == "true" {
-        TBool(true)
-    } else if s == "false" {
-        TBool(false)
-    } else if strSlice(s, 0, 1) == "[" && strSlice(s, n - 1, n) == "]" {
-        let inner = trim(strSlice(s, 1, n - 1));
-        if strLength(inner) == 0 {
-            TArr(Nil)
-        } else {
-            TArr(map(parseValue, splitByComma(inner)))
-        }
-    } else {
-        TInt(strToInt(s))
-    }
-}
+DEFINE FUNCTION trim TAKING s AS String GIVING String.
+    GIVE trimRight(trimLeft(s)).
+END FUNCTION.
 
-#[unconfined]
-fn findEquals(s: String) -> Int {
-    let n = strLength(s);
-    let i = spaceNew(0);
-    let found = spaceNew(-1);
-    whileLoop(
-        || spaceRead(i) < n && spaceRead(found) < 0,
-        || if strSlice(s, spaceRead(i), spaceRead(i) + 1) == "=" {
-            spaceUpdate(found, spaceRead(i))
-        } else {
-            spaceUpdate(i, spaceRead(i) + 1)
-        }
-    );
-    spaceRead(found)
-}
+DEFINE UNCONFINED FUNCTION stripComment TAKING line AS String GIVING String.
+    LET n BE strLength(line).
+    LET i BE spaceNew(0).
+    LET out BE spaceNew("").
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(i) IS LESS THAN n AND strSlice(line, spaceRead(i),
+        spaceRead(i) PLUS 1) IS NOT EQUAL TO "#", WITH NOTHING DO PERFORM spaceUpdateNormal(out,
+        spaceRead(out) JOINED WITH strSlice(line, spaceRead(i), spaceRead(i) PLUS 1)). GIVE
+        spaceUpdateNormal(i, spaceRead(i) PLUS 1). END WITH).
+    GIVE trim(spaceRead(out)).
+END FUNCTION.
 
-#[unconfined]
-fn parseToml(src: String) -> TomlDoc {
-    let lines = splitLines(src);
-    let entries = spaceNew(Nil);
-    let section = spaceNew("");
-    forEach(
-        |line: String| {
-            let clean = stripComment(line);
-            let n = strLength(clean);
-            if n == 0 {
-                ()
-            } else if strSlice(clean, 0, 1) == "["
-                && strSlice(clean, n - 1, n) == "]" {
-                spaceUpdateNormal(section, trim(strSlice(clean, 1, n - 1)))
-            } else {
-                let eq = findEquals(clean);
-                if eq < 0 {
-                    error("toml: expected key = value")
-                } else {
-                    let key = trim(strSlice(clean, 0, eq));
-                    let fullKey = if strLength(spaceRead(section)) == 0 {
-                        key
-                    } else {
-                        spaceRead(section) ++ "." ++ key
-                    };
-                    let val = parseValue(strSlice(clean, eq + 1, n));
-                    spaceUpdateNormal(entries, Cons((fullKey, val), spaceRead(entries)))
-                }
-            }
-        },
-        lines
-    );
-    TomlDoc { entries: reverse(spaceRead(entries)) }
-}
+DEFINE UNCONFINED FUNCTION splitByComma TAKING s AS String GIVING List<String>.
+    LET n BE strLength(s).
+    LET out BE spaceNew(Nil).
+    LET cur BE spaceNew("").
+    LET i BE spaceNew(0).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(i) IS LESS THAN n, WITH NOTHING DO LET c BE
+        strSlice(s, spaceRead(i), spaceRead(i) PLUS 1). PERFORM IF c IS EQUAL TO "," THEN DO PERFORM
+        spaceUpdateNormal(out, Cons(trim(spaceRead(cur)), spaceRead(out))). GIVE spaceUpdateNormal(
+        cur, ""). END DO OTHERWISE DO GIVE spaceUpdateNormal(cur, spaceRead(cur) JOINED WITH c). END
+        DO END IF. GIVE spaceUpdateNormal(i, spaceRead(i) PLUS 1). END WITH).
+    PERFORM spaceUpdateNormal(out, Cons(trim(spaceRead(cur)), spaceRead(out))).
+    GIVE reverse(spaceRead(out)).
+END FUNCTION.
 
-fn tomlGet(doc: TomlDoc, key: String) -> Option<TomlValue> {
-    lookup(key, doc.entries)
-}
+DEFINE UNCONFINED FUNCTION parseValue TAKING raw AS String GIVING TomlValue.
+    LET s BE trim(raw).
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE error("toml: empty value").
+    OTHERWISE
+    IF strSlice(s, 0, 1) IS EQUAL TO "\"" AND strSlice(s, n MINUS 1, n) IS EQUAL TO "\"" THEN
+        GIVE TStr(strSlice(s, 1, n MINUS 1)).
+    OTHERWISE
+    IF s IS EQUAL TO "true" THEN
+        GIVE TBool(TRUE).
+    OTHERWISE
+    IF s IS EQUAL TO "false" THEN
+        GIVE TBool(FALSE).
+    OTHERWISE
+    IF strSlice(s, 0, 1) IS EQUAL TO "[" AND strSlice(s, n MINUS 1, n) IS EQUAL TO "]" THEN
+        LET inner BE trim(strSlice(s, 1, n MINUS 1)).
+        IF strLength(inner) IS EQUAL TO 0 THEN
+            GIVE TArr(Nil).
+        OTHERWISE
+            GIVE TArr(map(parseValue, splitByComma(inner))).
+        END IF.
+    OTHERWISE
+        GIVE TInt(strToInt(s)).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn tomlGetString(doc: TomlDoc, key: String) -> Option<String> {
-    match tomlGet(doc, key) {
-        Some(TStr(s)) => Some(s),
-        _ => None,
-    }
-}
+DEFINE UNCONFINED FUNCTION findEquals TAKING s AS String GIVING Int.
+    LET n BE strLength(s).
+    LET i BE spaceNew(0).
+    LET found BE spaceNew(NEGATIVE 1).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(i) IS LESS THAN n AND spaceRead(found)
+        IS LESS THAN 0, WITH NOTHING GIVE IF strSlice(s, spaceRead(i), spaceRead(i) PLUS 1)
+        IS EQUAL TO "=" THEN DO GIVE spaceUpdate(found, spaceRead(i)). END DO OTHERWISE DO GIVE
+        spaceUpdate(i, spaceRead(i) PLUS 1). END DO END IF).
+    GIVE spaceRead(found).
+END FUNCTION.
 
-fn tomlGetInt(doc: TomlDoc, key: String) -> Option<Int> {
-    match tomlGet(doc, key) {
-        Some(TInt(n)) => Some(n),
-        _ => None,
-    }
-}
+DEFINE UNCONFINED FUNCTION parseToml TAKING src AS String GIVING TomlDoc.
+    LET lines BE splitLines(src).
+    LET entries BE spaceNew(Nil).
+    LET section BE spaceNew("").
+    PERFORM forEach(WITH line AS String DO LET clean BE stripComment(line). LET n BE strLength(
+        clean). GIVE IF n IS EQUAL TO 0 THEN DO GIVE(). END DO OTHERWISE IF strSlice(clean, 0, 1)
+        IS EQUAL TO "[" AND strSlice(clean, n MINUS 1, n) IS EQUAL TO "]" THEN DO GIVE
+        spaceUpdateNormal(section, trim(strSlice(clean, 1, n MINUS 1))). END DO OTHERWISE DO LET eq
+        BE findEquals(clean). GIVE IF eq IS LESS THAN 0 THEN DO GIVE error(
+        "toml: expected key = value"). END DO OTHERWISE DO LET key BE trim(strSlice(clean, 0, eq)).
+        LET fullKey BE IF strLength(spaceRead(section)) IS EQUAL TO 0 THEN DO GIVE key. END DO
+        OTHERWISE DO GIVE spaceRead(section) JOINED WITH "." JOINED WITH key. END DO END IF. LET val
+        BE parseValue(strSlice(clean, eq PLUS 1, n)). GIVE spaceUpdateNormal(entries, Cons((fullKey,
+        val), spaceRead(entries))). END DO END IF. END DO END IF END IF. END WITH, lines).
+    GIVE TomlDoc WITH entries AS reverse(spaceRead(entries)) END WITH.
+END FUNCTION.
 
-fn tomlGetBool(doc: TomlDoc, key: String) -> Option<Bool> {
-    match tomlGet(doc, key) {
-        Some(TBool(b)) => Some(b),
-        _ => None,
-    }
-}
+DEFINE FUNCTION tomlGet TAKING doc AS TomlDoc AND key AS String GIVING Option<TomlValue>.
+    GIVE lookup(key, entries OF doc).
+END FUNCTION.
 
-fn renderValue(v: TomlValue) -> String {
-    match v {
-        TStr(s) => "\"" ++ s ++ "\"",
-        TInt(n) => intToStr(n),
-        TBool(b) => if b { "true" } else { "false" },
-        TArr(xs) => "[" ++ joinValues(map(renderValue, xs)) ++ "]",
-    }
-}
+DEFINE FUNCTION tomlGetString TAKING doc AS TomlDoc AND key AS String GIVING Option<String>.
+    CONSIDER tomlGet(doc, key)
+        WHEN Some(TStr(s))
+            GIVE Some(s).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
 
-fn joinValues(xs: List<String>) -> String {
-    match xs {
-        Nil => "",
-        Cons(x, rest) => match rest {
-            Nil => x,
-            _ => x ++ ", " ++ joinValues(rest),
-        },
-    }
-}
+DEFINE FUNCTION tomlGetInt TAKING doc AS TomlDoc AND key AS String GIVING Option<Int>.
+    CONSIDER tomlGet(doc, key)
+        WHEN Some(TInt(n))
+            GIVE Some(n).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
 
-fn renderToml(doc: TomlDoc) -> String {
-    joinLines(map(
-        |entry: (String, TomlValue)| entry.0 ++ " = " ++ renderValue(entry.1),
-        doc.entries
-    ))
-}
+DEFINE FUNCTION tomlGetBool TAKING doc AS TomlDoc AND key AS String GIVING Option<Bool>.
+    CONSIDER tomlGet(doc, key)
+        WHEN Some(TBool(b))
+            GIVE Some(b).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
 
-fn joinLines(xs: List<String>) -> String {
-    match xs {
-        Nil => "",
-        Cons(x, rest) => match rest {
-            Nil => x ++ "\n",
-            _ => x ++ "\n" ++ joinLines(rest),
-        },
-    }
-}
+DEFINE FUNCTION renderValue TAKING v AS TomlValue GIVING String.
+    CONSIDER v
+        WHEN TStr(s)
+            GIVE "\"" JOINED WITH s JOINED WITH "\"".
+        WHEN TInt(n)
+            GIVE intToStr(n).
+        WHEN TBool(b)
+            IF b THEN
+                GIVE "true".
+            OTHERWISE
+                GIVE "false".
+            END IF.
+        WHEN TArr(xs)
+            GIVE "[" JOINED WITH joinValues(map(renderValue, xs)) JOINED WITH "]".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION joinValues TAKING xs AS List<String> GIVING String.
+    CONSIDER xs
+        WHEN []
+            GIVE "".
+        WHEN Cons(x, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE x.
+                WHEN ANY
+                    GIVE x JOINED WITH ", " JOINED WITH joinValues(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION renderToml TAKING doc AS TomlDoc GIVING String.
+    GIVE joinLines(map(WITH entry AS (String, TomlValue) GIVE ITEM 0 OF entry JOINED WITH " = "
+        JOINED WITH renderValue(ITEM 1 OF entry), entries OF doc)).
+END FUNCTION.
+
+DEFINE FUNCTION joinLines TAKING xs AS List<String> GIVING String.
+    CONSIDER xs
+        WHEN []
+            GIVE "".
+        WHEN Cons(x, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE x JOINED WITH "\n".
+                WHEN ANY
+                    GIVE x JOINED WITH "\n" JOINED WITH joinLines(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.

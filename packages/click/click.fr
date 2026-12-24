@@ -2,109 +2,103 @@
 //
 // click - command-line argument parsing written in Frottle.
 
-struct ParsedArgs {
-    flags: List<String>,
-    options: List<(String, String)>,
-    positionals: List<String>,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. click.
 
-#[unconfined]
-fn indexOfCharFrom(s: String, ch: String, start: Int) -> Int {
-    let n = strLength(s);
-    let i = spaceNew(start);
-    let found = spaceNew(-1);
-    whileLoop(
-        || spaceRead(found) < 0 && spaceRead(i) < n,
-        || {
-            if strSlice(s, spaceRead(i), spaceRead(i) + 1) == ch {
-                spaceUpdate(found, spaceRead(i))
-            } else {
-                spaceUpdate(i, spaceRead(i) + 1)
-            }
-        }
-    );
-    spaceRead(found)
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-#[unconfined]
-fn parseLoop(args: List<String>, acc: ParsedArgs) -> ParsedArgs {
-    match args {
-        Nil => ParsedArgs {
-            flags: reverse(acc.flags),
-            options: reverse(acc.options),
-            positionals: reverse(acc.positionals),
-        },
-        Cons(a, rest) => {
-            if strStartsWith(a, "--") {
-                let eq = indexOfCharFrom(a, "=", 2);
-                if eq < 0 {
-                    let name = strSlice(a, 2, strLength(a));
-                    parseLoop(rest, ParsedArgs {
-                        flags: Cons(name, acc.flags),
-                        options: acc.options,
-                        positionals: acc.positionals,
-                    })
-                } else {
-                    let key = strSlice(a, 2, eq);
-                    let val = strSlice(a, eq + 1, strLength(a));
-                    parseLoop(rest, ParsedArgs {
-                        flags: acc.flags,
-                        options: Cons((key, val), acc.options),
-                        positionals: acc.positionals,
-                    })
-                }
-            } else if strStartsWith(a, "-") && strLength(a) > 1 {
-                let name = strSlice(a, 1, strLength(a));
-                parseLoop(rest, ParsedArgs {
-                    flags: Cons(name, acc.flags),
-                    options: acc.options,
-                    positionals: acc.positionals,
-                })
-            } else {
-                parseLoop(rest, ParsedArgs {
-                    flags: acc.flags,
-                    options: acc.options,
-                    positionals: Cons(a, acc.positionals),
-                })
-            }
-        },
-    }
-}
+DEFINE RECORD ParsedArgs WITH
+    flags AS List<String>,
+    options AS List<(String, String)>,
+    positionals AS List<String>
+END RECORD.
 
-#[unconfined]
-fn parseArgs(args: List<String>) -> ParsedArgs {
-    parseLoop(args, ParsedArgs { flags: Nil, options: Nil, positionals: Nil })
-}
+PROCEDURE DIVISION.
 
-fn hasFlag(parsed: ParsedArgs, name: String) -> Bool {
-    elem(name, parsed.flags)
-}
+DEFINE UNCONFINED FUNCTION indexOfCharFrom TAKING s AS String AND ch AS String AND start AS Int
+    GIVING Int.
+    LET n BE strLength(s).
+    LET i BE spaceNew(start).
+    LET found BE spaceNew(NEGATIVE 1).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(found) IS LESS THAN 0 AND spaceRead(i)
+        IS LESS THAN n, WITH NOTHING DO GIVE IF strSlice(s, spaceRead(i), spaceRead(i) PLUS 1)
+        IS EQUAL TO ch THEN DO GIVE spaceUpdate(found, spaceRead(i)). END DO OTHERWISE DO GIVE
+        spaceUpdate(i, spaceRead(i) PLUS 1). END DO END IF. END WITH).
+    GIVE spaceRead(found).
+END FUNCTION.
 
-fn optionValue(parsed: ParsedArgs, name: String) -> Option<String> {
-    lookup(name, parsed.options)
-}
+DEFINE UNCONFINED FUNCTION parseLoop TAKING args AS List<String> AND acc AS ParsedArgs GIVING
+    ParsedArgs.
+    CONSIDER args
+        WHEN []
+            GIVE ParsedArgs WITH flags AS reverse(flags OF acc), options AS reverse(options OF acc),
+                positionals AS reverse(positionals OF acc) END WITH.
+        WHEN Cons(a, rest)
+            IF strStartsWith(a, "--") THEN
+                LET eq BE indexOfCharFrom(a, "=", 2).
+                IF eq IS LESS THAN 0 THEN
+                    LET name BE strSlice(a, 2, strLength(a)).
+                    GIVE parseLoop(rest, ParsedArgs WITH flags AS Cons(name, flags OF acc), options
+                        AS options OF acc, positionals AS positionals OF acc END WITH).
+                OTHERWISE
+                    LET key BE strSlice(a, 2, eq).
+                    LET val BE strSlice(a, eq PLUS 1, strLength(a)).
+                    GIVE parseLoop(rest, ParsedArgs WITH flags AS flags OF acc, options AS Cons((
+                        key, val), options OF acc), positionals AS positionals OF acc END WITH).
+                END IF.
+            OTHERWISE
+            IF strStartsWith(a, "-") AND strLength(a) IS GREATER THAN 1 THEN
+                LET name BE strSlice(a, 1, strLength(a)).
+                GIVE parseLoop(rest, ParsedArgs WITH flags AS Cons(name, flags OF acc), options AS
+                    options OF acc, positionals AS positionals OF acc END WITH).
+            OTHERWISE
+                GIVE parseLoop(rest, ParsedArgs WITH flags AS flags OF acc, options AS options OF
+                    acc, positionals AS Cons(a, positionals OF acc) END WITH).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn positionals(parsed: ParsedArgs) -> List<String> {
-    parsed.positionals
-}
+DEFINE UNCONFINED FUNCTION parseArgs TAKING args AS List<String> GIVING ParsedArgs.
+    GIVE parseLoop(args, ParsedArgs WITH flags AS Nil, options AS Nil, positionals AS Nil END WITH).
+END FUNCTION.
 
-fn command(parsed: ParsedArgs) -> Option<String> {
-    match parsed.positionals {
-        Nil => None,
-        Cons(c, _) => Some(c),
-    }
-}
+DEFINE FUNCTION hasFlag TAKING parsed AS ParsedArgs AND name AS String GIVING Bool.
+    GIVE elem(name, flags OF parsed).
+END FUNCTION.
 
-fn joinFlagNames(flags: List<String>) -> String {
-    match flags {
-        Nil => "",
-        Cons(f, rest) => match rest {
-            Nil => f,
-            _ => f ++ ", " ++ joinFlagNames(rest),
-        },
-    }
-}
+DEFINE FUNCTION optionValue TAKING parsed AS ParsedArgs AND name AS String GIVING Option<String>.
+    GIVE lookup(name, options OF parsed).
+END FUNCTION.
 
-fn flagNames(parsed: ParsedArgs) -> String {
-    joinFlagNames(parsed.flags)
-}
+DEFINE FUNCTION positionals TAKING parsed AS ParsedArgs GIVING List<String>.
+    GIVE positionals OF parsed.
+END FUNCTION.
+
+DEFINE FUNCTION command TAKING parsed AS ParsedArgs GIVING Option<String>.
+    CONSIDER positionals OF parsed
+        WHEN []
+            GIVE None.
+        WHEN Cons(c, ANY)
+            GIVE Some(c).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION joinFlagNames TAKING flags AS List<String> GIVING String.
+    CONSIDER flags
+        WHEN []
+            GIVE "".
+        WHEN Cons(f, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE f.
+                WHEN ANY
+                    GIVE f JOINED WITH ", " JOINED WITH joinFlagNames(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION flagNames TAKING parsed AS ParsedArgs GIVING String.
+    GIVE joinFlagNames(flags OF parsed).
+END FUNCTION.

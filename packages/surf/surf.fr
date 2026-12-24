@@ -2,139 +2,163 @@
 //
 // surf - minimal Frottle web browser inspired by suckless surf.
 
-import "requests";
-import "beautifulsoup4";
+IDENTIFICATION DIVISION.
+PROGRAM-ID. surf.
 
-fn surfTrimLeft(s: String) -> String {
-    if strLength(s) == 0 {
-        s
-    } else if strSlice(s, 0, 1) == " " || strSlice(s, 0, 1) == "\n"
-        || strSlice(s, 0, 1) == "\t" || strSlice(s, 0, 1) == "\r" {
-        surfTrimLeft(strSlice(s, 1, strLength(s)))
-    } else {
-        s
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn surfTrimRight(s: String) -> String {
-    let n = strLength(s);
-    if n == 0 {
-        s
-    } else if strSlice(s, n - 1, n) == " " || strSlice(s, n - 1, n) == "\n"
-        || strSlice(s, n - 1, n) == "\t" || strSlice(s, n - 1, n) == "\r" {
-        surfTrimRight(strSlice(s, 0, n - 1))
-    } else {
-        s
-    }
-}
+IMPORT "requests".
 
-fn surfTrim(s: String) -> String {
-    surfTrimRight(surfTrimLeft(s))
-}
+IMPORT "beautifulsoup4".
 
-#[unconfined]
-fn pageTitle(html: String) -> String {
-    match findTag(html, "title") {
-        Some(t) => surfTrim(t.text),
-        None => "(untitled)",
-    }
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn collectLinks(tags: List<Tag>) -> List<String> {
-    match tags {
-        Nil => Nil,
-        Cons(t, rest) => match attrValue(t, "href") {
-            Some(h) => Cons(h, collectLinks(rest)),
-            None => collectLinks(rest),
-        },
-    }
-}
+DEFINE FUNCTION surfTrimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE s.
+    OTHERWISE
+    IF strSlice(s, 0, 1) IS EQUAL TO " " OR strSlice(s, 0, 1) IS EQUAL TO "\n" OR strSlice(s, 0, 1)
+        IS EQUAL TO "\t" OR strSlice(s, 0, 1) IS EQUAL TO "\r" THEN
+        GIVE surfTrimLeft(strSlice(s, 1, strLength(s))).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn pageLinks(html: String) -> List<String> {
-    collectLinks(findTags(html, "a"))
-}
+DEFINE FUNCTION surfTrimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE s.
+    OTHERWISE
+    IF strSlice(s, n MINUS 1, n) IS EQUAL TO " " OR strSlice(s, n MINUS 1, n) IS EQUAL TO "\n" OR
+        strSlice(s, n MINUS 1, n) IS EQUAL TO "\t" OR strSlice(s, n MINUS 1, n) IS EQUAL TO "\r"
+        THEN
+        GIVE surfTrimRight(strSlice(s, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn printLinks(links: List<String>) -> Unit {
-    if length(links) == 0 {
-        println("  (no links)")
-    } else {
-        printLinksLoop(links)
-    }
-}
+DEFINE FUNCTION surfTrim TAKING s AS String GIVING String.
+    GIVE surfTrimRight(surfTrimLeft(s)).
+END FUNCTION.
 
-#[unconfined]
-fn printLinksLoop(links: List<String>) -> Unit {
-    match links {
-        Nil => (),
-        Cons(l, rest) => {
-            println("  " ++ l);
-            printLinksLoop(rest)
-        },
-    }
-}
+DEFINE UNCONFINED FUNCTION pageTitle TAKING html AS String GIVING String.
+    CONSIDER findTag(html, "title")
+        WHEN Some(t)
+            GIVE surfTrim(text OF t).
+        WHEN None
+            GIVE "(untitled)".
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn dumpPage(url: String) -> Unit {
-    let resp = get(url);
-    let status = statusCode(resp);
-    let body = responseBody(resp);
-    println("surf: " ++ url ++ " [" ++ intToStr(status) ++ "] " ++ pageTitle(body));
-    println(stripTags(body));
-    println("links:");
-    printLinks(pageLinks(body))
-}
+DEFINE UNCONFINED FUNCTION collectLinks TAKING tags AS List<Tag> GIVING List<String>.
+    CONSIDER tags
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(t, rest)
+            CONSIDER attrValue(t, "href")
+                WHEN Some(h)
+                    GIVE Cons(h, collectLinks(rest)).
+                WHEN None
+                    GIVE collectLinks(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn browseLoop(url: String) -> Unit {
-    print("surf [" ++ url ++ "]> ");
-    let input = readLine(());
-    if input == "q" || input == "quit" || strLength(input) == 0 {
-        ()
-    } else if input == "links" {
-        let body = responseBody(get(url));
-        printLinks(pageLinks(body));
-        browseLoop(url)
-    } else if input == "r" {
-        dumpPage(url);
-        browseLoop(url)
-    } else if strStartsWith(input, "http") {
-        dumpPage(input);
-        browseLoop(input)
-    } else {
-        println("commands: <url>, links, q");
-        browseLoop(url)
-    }
-}
+DEFINE UNCONFINED FUNCTION pageLinks TAKING html AS String GIVING List<String>.
+    GIVE collectLinks(findTags(html, "a")).
+END FUNCTION.
 
-#[unconfined]
-fn printUsage() -> Unit {
-    println("surf (Frottle) - minimal web browser");
-    println("usage: frottle run surf.fr dump <url>");
-    println("       frottle run surf.fr links <url>");
-    println("       frottle run surf.fr browse <url>");
-}
+DEFINE UNCONFINED FUNCTION printLinks TAKING links AS List<String> GIVING Unit.
+    IF length(links) IS EQUAL TO 0 THEN
+        GIVE println("  (no links)").
+    OTHERWISE
+        GIVE printLinksLoop(links).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn main() -> Unit {
-    let n = argCount(());
-    if n == 0 {
-        printUsage()
-    } else {
-        let cmd = argAt(0);
-        if cmd == "dump" && n >= 2 {
-            dumpPage(argAt(1))
-        } else if cmd == "links" && n >= 2 {
-            let body = responseBody(get(argAt(1)));
-            printLinks(pageLinks(body))
-        } else if cmd == "browse" && n >= 2 {
-            browseLoop(argAt(1))
-        } else if strStartsWith(cmd, "http") {
-            dumpPage(cmd)
-        } else {
-            printUsage()
-        }
-    }
-}
+DEFINE UNCONFINED FUNCTION printLinksLoop TAKING links AS List<String> GIVING Unit.
+    CONSIDER links
+        WHEN []
+            GIVE().
+        WHEN Cons(l, rest)
+            PERFORM println("  " JOINED WITH l).
+            GIVE printLinksLoop(rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION dumpPage TAKING url AS String GIVING Unit.
+    LET resp BE get(url).
+    LET status BE statusCode(resp).
+    LET body BE responseBody(resp).
+    PERFORM println("surf: " JOINED WITH url JOINED WITH " [" JOINED WITH intToStr(status)
+        JOINED WITH "] " JOINED WITH pageTitle(body)).
+    PERFORM println(stripTags(body)).
+    PERFORM println("links:").
+    GIVE printLinks(pageLinks(body)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION browseLoop TAKING url AS String GIVING Unit.
+    PERFORM print("surf [" JOINED WITH url JOINED WITH "]> ").
+    LET input BE readLine().
+    IF input IS EQUAL TO "q" OR input IS EQUAL TO "quit" OR strLength(input) IS EQUAL TO 0 THEN
+        GIVE().
+    OTHERWISE
+    IF input IS EQUAL TO "links" THEN
+        LET body BE responseBody(get(url)).
+        PERFORM printLinks(pageLinks(body)).
+        GIVE browseLoop(url).
+    OTHERWISE
+    IF input IS EQUAL TO "r" THEN
+        PERFORM dumpPage(url).
+        GIVE browseLoop(url).
+    OTHERWISE
+    IF strStartsWith(input, "http") THEN
+        PERFORM dumpPage(input).
+        GIVE browseLoop(input).
+    OTHERWISE
+        PERFORM println("commands: <url>, links, q").
+        GIVE browseLoop(url).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION printUsage GIVING Unit.
+    PERFORM println("surf (Frottle) - minimal web browser").
+    PERFORM println("usage: frottle run surf.fr dump <url>").
+    PERFORM println("       frottle run surf.fr links <url>").
+    PERFORM println("       frottle run surf.fr browse <url>").
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET n BE argCount().
+    IF n IS EQUAL TO 0 THEN
+        GIVE printUsage().
+    OTHERWISE
+        LET cmd BE argAt(0).
+        IF cmd IS EQUAL TO "dump" AND n IS AT LEAST 2 THEN
+            GIVE dumpPage(argAt(1)).
+        OTHERWISE
+        IF cmd IS EQUAL TO "links" AND n IS AT LEAST 2 THEN
+            LET body BE responseBody(get(argAt(1))).
+            GIVE printLinks(pageLinks(body)).
+        OTHERWISE
+        IF cmd IS EQUAL TO "browse" AND n IS AT LEAST 2 THEN
+            GIVE browseLoop(argAt(1)).
+        OTHERWISE
+        IF strStartsWith(cmd, "http") THEN
+            GIVE dumpPage(cmd).
+        OTHERWISE
+            GIVE printUsage().
+        END IF.
+        END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.

@@ -2,149 +2,144 @@
 //
 // url - URL parsing, query strings, and percent-encoding in Frottle.
 
-fn hexDigit(n: Int) -> String {
-    let digits = "0123456789ABCDEF";
-    strSlice(digits, n, n + 1)
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. url.
 
-fn isUnreserved(code: Int) -> Bool {
-    (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
-        || (code >= 48 && code <= 57) || code == 45 || code == 46
-        || code == 95 || code == 126
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn percentEncode(s: String) -> String {
-    foldl(
-        |acc: String, c: String| {
-            let code = charCode(c);
-            if isUnreserved(code) {
-                acc ++ c
-            } else {
-                acc ++ "%" ++ hexDigit(code / 16) ++ hexDigit(code % 16)
-            }
-        },
-        "",
-        strChars(s)
-    )
-}
+PROCEDURE DIVISION.
 
-fn splitOnChar(cs: List<String>, sep: String, cur: String, out: List<String>) -> List<String> {
-    match cs {
-        Nil => reverse(Cons(cur, out)),
-        Cons(c, rest) => if c == sep {
-            splitOnChar(rest, sep, "", Cons(cur, out))
-        } else {
-            splitOnChar(rest, sep, cur ++ c, out)
-        },
-    }
-}
+DEFINE FUNCTION hexDigit TAKING n AS Int GIVING String.
+    LET digits BE "0123456789ABCDEF".
+    GIVE strSlice(digits, n, n PLUS 1).
+END FUNCTION.
 
-fn splitBy(s: String, sep: String) -> List<String> {
-    splitOnChar(strChars(s), sep, "", Nil)
-}
+DEFINE FUNCTION isUnreserved TAKING code AS Int GIVING Bool.
+    GIVE code IS AT LEAST 65 AND code IS AT MOST 90 OR code IS AT LEAST 97 AND code IS AT MOST 122
+        OR code IS AT LEAST 48 AND code IS AT MOST 57 OR code IS EQUAL TO 45 OR code IS EQUAL TO 46
+        OR code IS EQUAL TO 95 OR code IS EQUAL TO 126.
+END FUNCTION.
 
-fn findChar(s: String, ch: String, start: Int) -> Int {
-    if start >= strLength(s) {
-        -1
-    } else if strSlice(s, start, start + 1) == ch {
-        start
-    } else {
-        findChar(s, ch, start + 1)
-    }
-}
+DEFINE FUNCTION percentEncode TAKING s AS String GIVING String.
+    GIVE foldl(WITH acc AS String AND c AS String DO LET code BE charCode(c). GIVE IF isUnreserved(
+        code) THEN DO GIVE acc JOINED WITH c. END DO OTHERWISE DO GIVE acc JOINED WITH "%"
+        JOINED WITH hexDigit(code DIVIDED BY 16) JOINED WITH hexDigit(code MODULO 16). END DO END
+        IF. END WITH, "", strChars(s)).
+END FUNCTION.
 
-fn parseQuery(query: String) -> List<(String, String)> {
-    let q = if strStartsWith(query, "?") {
-        strSlice(query, 1, strLength(query))
-    } else {
-        query
-    };
-    if strLength(q) == 0 {
-        Nil
-    } else {
-        map(parsePair, splitBy(q, "&"))
-    }
-}
+DEFINE FUNCTION splitOnChar TAKING cs AS List<String> AND sep AS String AND cur AS String AND out AS
+    List<String> GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            GIVE reverse(Cons(cur, out)).
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO sep THEN
+                GIVE splitOnChar(rest, sep, "", Cons(cur, out)).
+            OTHERWISE
+                GIVE splitOnChar(rest, sep, cur JOINED WITH c, out).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn parsePair(pair: String) -> (String, String) {
-    let eq = findChar(pair, "=", 0);
-    if eq < 0 {
-        (pair, "")
-    } else {
-        (strSlice(pair, 0, eq), strSlice(pair, eq + 1, strLength(pair)))
-    }
-}
+DEFINE FUNCTION splitBy TAKING s AS String AND sep AS String GIVING List<String>.
+    GIVE splitOnChar(strChars(s), sep, "", Nil).
+END FUNCTION.
 
-fn queryGet(query: String, key: String) -> Option<String> {
-    lookup(key, parseQuery(query))
-}
+DEFINE FUNCTION findChar TAKING s AS String AND ch AS String AND start AS Int GIVING Int.
+    IF start IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, start, start PLUS 1) IS EQUAL TO ch THEN
+        GIVE start.
+    OTHERWISE
+        GIVE findChar(s, ch, start PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn buildQuery(pairs: List<(String, String)>) -> String {
-    joinStrings(map(
-        |p: (String, String)| p.0 ++ "=" ++ p.1,
-        pairs
-    ), "&")
-}
+DEFINE FUNCTION parseQuery TAKING query AS String GIVING List<(String, String)>.
+    LET q BE IF strStartsWith(query, "?") THEN DO GIVE strSlice(query, 1, strLength(query)). END DO
+        OTHERWISE DO GIVE query. END DO END IF.
+    IF strLength(q) IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE map(parsePair, splitBy(q, "&")).
+    END IF.
+END FUNCTION.
 
-fn joinStrings(xs: List<String>, sep: String) -> String {
-    match xs {
-        Nil => "",
-        Cons(x, rest) => match rest {
-            Nil => x,
-            _ => x ++ sep ++ joinStrings(rest, sep),
-        },
-    }
-}
+DEFINE FUNCTION parsePair TAKING pair AS String GIVING (String, String).
+    LET eq BE findChar(pair, "=", 0).
+    IF eq IS LESS THAN 0 THEN
+        GIVE (pair, "").
+    OTHERWISE
+        GIVE (strSlice(pair, 0, eq), strSlice(pair, eq PLUS 1, strLength(pair))).
+    END IF.
+END FUNCTION.
 
-fn parseUrl(url: String) -> (String, String, Int, String, String) {
-    let schemeEnd = findSub(url, "://", 0);
-    if schemeEnd < 0 {
-        error("url: missing scheme://")
-    } else {
-        let scheme = strSlice(url, 0, schemeEnd);
-        let rest = strSlice(url, schemeEnd + 3, strLength(url));
-        let queryStart = findChar(rest, "?", 0);
-        let beforeQuery = if queryStart < 0 {
-            rest
-        } else {
-            strSlice(rest, 0, queryStart)
-        };
-        let query = if queryStart < 0 {
-            ""
-        } else {
-            strSlice(rest, queryStart + 1, strLength(rest))
-        };
-        let slash = findChar(beforeQuery, "/", 0);
-        let authority = if slash < 0 {
-            beforeQuery
-        } else {
-            strSlice(beforeQuery, 0, slash)
-        };
-        let path = if slash < 0 {
-            "/"
-        } else {
-            strSlice(beforeQuery, slash, strLength(beforeQuery))
-        };
-        let colon = findChar(authority, ":", 0);
-        if colon < 0 {
-            let port = if scheme == "https" { 443 } else { 80 };
-            (scheme, authority, port, path, query)
-        } else {
-            let host = strSlice(authority, 0, colon);
-            let portStr = strSlice(authority, colon + 1, strLength(authority));
-            (scheme, host, strToInt(portStr), path, query)
-        }
-    }
-}
+DEFINE FUNCTION queryGet TAKING query AS String AND key AS String GIVING Option<String>.
+    GIVE lookup(key, parseQuery(query)).
+END FUNCTION.
 
-fn findSub(s: String, needle: String, start: Int) -> Int {
-    let n = strLength(s);
-    let m = strLength(needle);
-    if start + m > n {
-        -1
-    } else if strSlice(s, start, start + m) == needle {
-        start
-    } else {
-        findSub(s, needle, start + 1)
-    }
-}
+DEFINE FUNCTION buildQuery TAKING pairs AS List<(String, String)> GIVING String.
+    GIVE joinStrings(map(WITH p AS (String, String) GIVE ITEM 0 OF p JOINED WITH "=" JOINED WITH
+        ITEM 1 OF p, pairs), "&").
+END FUNCTION.
+
+DEFINE FUNCTION joinStrings TAKING xs AS List<String> AND sep AS String GIVING String.
+    CONSIDER xs
+        WHEN []
+            GIVE "".
+        WHEN Cons(x, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE x.
+                WHEN ANY
+                    GIVE x JOINED WITH sep JOINED WITH joinStrings(rest, sep).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION parseUrl TAKING url AS String GIVING (String, String, Int, String, String).
+    LET schemeEnd BE findSub(url, "://", 0).
+    IF schemeEnd IS LESS THAN 0 THEN
+        GIVE error("url: missing scheme://").
+    OTHERWISE
+        LET scheme BE strSlice(url, 0, schemeEnd).
+        LET rest BE strSlice(url, schemeEnd PLUS 3, strLength(url)).
+        LET queryStart BE findChar(rest, "?", 0).
+        LET beforeQuery BE IF queryStart IS LESS THAN 0 THEN DO GIVE rest. END DO OTHERWISE DO GIVE
+            strSlice(rest, 0, queryStart). END DO END IF.
+        LET query BE IF queryStart IS LESS THAN 0 THEN DO GIVE "". END DO OTHERWISE DO GIVE
+            strSlice(rest, queryStart PLUS 1, strLength(rest)). END DO END IF.
+        LET slash BE findChar(beforeQuery, "/", 0).
+        LET authority BE IF slash IS LESS THAN 0 THEN DO GIVE beforeQuery. END DO OTHERWISE DO GIVE
+            strSlice(beforeQuery, 0, slash). END DO END IF.
+        LET path BE IF slash IS LESS THAN 0 THEN DO GIVE "/". END DO OTHERWISE DO GIVE strSlice(
+            beforeQuery, slash, strLength(beforeQuery)). END DO END IF.
+        LET colon BE findChar(authority, ":", 0).
+        IF colon IS LESS THAN 0 THEN
+            LET port BE IF scheme IS EQUAL TO "https" THEN DO GIVE 443. END DO OTHERWISE DO GIVE 80.
+                END DO END IF.
+            GIVE (scheme, authority, port, path, query).
+        OTHERWISE
+            LET host BE strSlice(authority, 0, colon).
+            LET portStr BE strSlice(authority, colon PLUS 1, strLength(authority)).
+            GIVE (scheme, host, strToInt(portStr), path, query).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION findSub TAKING s AS String AND needle AS String AND start AS Int GIVING Int.
+    LET n BE strLength(s).
+    LET m BE strLength(needle).
+    IF start PLUS m IS GREATER THAN n THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, start, start PLUS m) IS EQUAL TO needle THEN
+        GIVE start.
+    OTHERWISE
+        GIVE findSub(s, needle, start PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.

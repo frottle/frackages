@@ -2,102 +2,123 @@
 //
 // path - path manipulation helpers written in Frottle.
 
-fn lastSlashFrom(s: String, i: Int) -> Int {
-    if i < 0 {
-        -1
-    } else if strSlice(s, i, i + 1) == "/" {
-        i
-    } else {
-        lastSlashFrom(s, i - 1)
-    }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. path.
 
-fn lastSlash(s: String) -> Int {
-    lastSlashFrom(s, strLength(s) - 1)
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn baseName(p: String) -> String {
-    let idx = lastSlash(p);
-    if idx < 0 {
-        p
-    } else {
-        strSlice(p, idx + 1, strLength(p))
-    }
-}
+PROCEDURE DIVISION.
 
-fn dirName(p: String) -> String {
-    let idx = lastSlash(p);
-    if idx < 0 {
-        "."
-    } else if idx == 0 {
-        "/"
-    } else {
-        strSlice(p, 0, idx)
-    }
-}
+DEFINE FUNCTION lastSlashFrom TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "/" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE lastSlashFrom(s, i MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn lastDotFrom(s: String, i: Int) -> Int {
-    if i <= 0 {
-        -1
-    } else if strSlice(s, i, i + 1) == "." {
-        i
-    } else {
-        lastDotFrom(s, i - 1)
-    }
-}
+DEFINE FUNCTION lastSlash TAKING s AS String GIVING Int.
+    GIVE lastSlashFrom(s, strLength(s) MINUS 1).
+END FUNCTION.
 
-fn extension(p: String) -> String {
-    let base = baseName(p);
-    let n = strLength(base);
-    let found = lastDotFrom(base, n - 1);
-    if found < 0 {
-        ""
-    } else {
-        strSlice(base, found + 1, n)
-    }
-}
+DEFINE FUNCTION baseName TAKING p AS String GIVING String.
+    LET idx BE lastSlash(p).
+    IF idx IS LESS THAN 0 THEN
+        GIVE p.
+    OTHERWISE
+        GIVE strSlice(p, idx PLUS 1, strLength(p)).
+    END IF.
+END FUNCTION.
 
-fn stem(p: String) -> String {
-    let base = baseName(p);
-    let ext = extension(p);
-    if strLength(ext) == 0 {
-        base
-    } else {
-        strSlice(base, 0, strLength(base) - strLength(ext) - 1)
-    }
-}
+DEFINE FUNCTION dirName TAKING p AS String GIVING String.
+    LET idx BE lastSlash(p).
+    IF idx IS LESS THAN 0 THEN
+        GIVE ".".
+    OTHERWISE
+    IF idx IS EQUAL TO 0 THEN
+        GIVE "/".
+    OTHERWISE
+        GIVE strSlice(p, 0, idx).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn isAbsolute(p: String) -> Bool {
-    strStartsWith(p, "/")
-}
+DEFINE FUNCTION lastDotFrom TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT MOST 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "." THEN
+        GIVE i.
+    OTHERWISE
+        GIVE lastDotFrom(s, i MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn joinPath(a: String, b: String) -> String {
-    if strLength(a) == 0 {
-        b
-    } else if strLength(b) == 0 {
-        a
-    } else if strSlice(a, strLength(a) - 1, strLength(a)) == "/" {
-        a ++ b
-    } else {
-        a ++ "/" ++ b
-    }
-}
+DEFINE FUNCTION extension TAKING p AS String GIVING String.
+    LET base BE baseName(p).
+    LET n BE strLength(base).
+    LET found BE lastDotFrom(base, n MINUS 1).
+    IF found IS LESS THAN 0 THEN
+        GIVE "".
+    OTHERWISE
+        GIVE strSlice(base, found PLUS 1, n).
+    END IF.
+END FUNCTION.
 
-fn joinPaths(base: String, parts: List<String>) -> String {
-    foldl(|acc: String, part: String| joinPath(acc, part), base, parts)
-}
+DEFINE FUNCTION stem TAKING p AS String GIVING String.
+    LET base BE baseName(p).
+    LET ext BE extension(p).
+    IF strLength(ext) IS EQUAL TO 0 THEN
+        GIVE base.
+    OTHERWISE
+        GIVE strSlice(base, 0, strLength(base) MINUS strLength(ext) MINUS 1).
+    END IF.
+END FUNCTION.
 
-fn splitPath(p: String) -> List<String> {
-    splitOnSlash(strChars(p), "", Nil)
-}
+DEFINE FUNCTION isAbsolute TAKING p AS String GIVING Bool.
+    GIVE strStartsWith(p, "/").
+END FUNCTION.
 
-fn splitOnSlash(cs: List<String>, cur: String, out: List<String>) -> List<String> {
-    match cs {
-        Nil => reverse(Cons(cur, out)),
-        Cons(c, rest) => if c == "/" {
-            splitOnSlash(rest, "", Cons(cur, out))
-        } else {
-            splitOnSlash(rest, cur ++ c, out)
-        },
-    }
-}
+DEFINE FUNCTION joinPath TAKING a AS String AND b AS String GIVING String.
+    IF strLength(a) IS EQUAL TO 0 THEN
+        GIVE b.
+    OTHERWISE
+    IF strLength(b) IS EQUAL TO 0 THEN
+        GIVE a.
+    OTHERWISE
+    IF strSlice(a, strLength(a) MINUS 1, strLength(a)) IS EQUAL TO "/" THEN
+        GIVE a JOINED WITH b.
+    OTHERWISE
+        GIVE a JOINED WITH "/" JOINED WITH b.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION joinPaths TAKING base AS String AND parts AS List<String> GIVING String.
+    GIVE foldl(WITH acc AS String AND part AS String GIVE joinPath(acc, part), base, parts).
+END FUNCTION.
+
+DEFINE FUNCTION splitPath TAKING p AS String GIVING List<String>.
+    GIVE splitOnSlash(strChars(p), "", Nil).
+END FUNCTION.
+
+DEFINE FUNCTION splitOnSlash TAKING cs AS List<String> AND cur AS String AND out AS List<String>
+    GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            GIVE reverse(Cons(cur, out)).
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "/" THEN
+                GIVE splitOnSlash(rest, "", Cons(cur, out)).
+            OTHERWISE
+                GIVE splitOnSlash(rest, cur JOINED WITH c, out).
+            END IF.
+    END CONSIDER.
+END FUNCTION.

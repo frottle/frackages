@@ -2,126 +2,116 @@
 //
 // requests - HTTP client over Frottle TCP builtins.
 
-#[unconfined]
-fn findCharFrom(s: String, ch: String, start: Int) -> Int {
-    let n = strLength(s);
-    let i = spaceNew(start);
-    let found = spaceNew(-1);
-    whileLoop(
-        || spaceRead(found) < 0 && spaceRead(i) < n,
-        || {
-            if strSlice(s, spaceRead(i), spaceRead(i) + 1) == ch {
-                spaceUpdate(found, spaceRead(i))
-            } else {
-                spaceUpdate(i, spaceRead(i) + 1)
-            }
-        }
-    );
-    spaceRead(found)
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. requests.
 
-#[unconfined]
-fn indexOfSubFrom(s: String, needle: String, start: Int) -> Int {
-    let n = strLength(s);
-    let m = strLength(needle);
-    let i = spaceNew(start);
-    let found = spaceNew(-1);
-    whileLoop(
-        || spaceRead(found) < 0 && spaceRead(i) + m <= n,
-        || {
-            if strSlice(s, spaceRead(i), spaceRead(i) + m) == needle {
-                spaceUpdate(found, spaceRead(i))
-            } else {
-                spaceUpdate(i, spaceRead(i) + 1)
-            }
-        }
-    );
-    spaceRead(found)
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-#[unconfined]
-fn parseUrl(url: String) -> (String, Int, String) {
-    let rest = if strStartsWith(url, "http://") {
-        strSlice(url, 7, strLength(url))
-    } else {
-        error("requests: only http:// URLs are supported")
-    };
-    let slash = findCharFrom(rest, "/", 0);
-    let hostPort = if slash < 0 { rest } else { strSlice(rest, 0, slash) };
-    let path = if slash < 0 { "/" } else { strSlice(rest, slash, strLength(rest)) };
-    let colon = findCharFrom(hostPort, ":", 0);
-    if colon < 0 {
-        (hostPort, 80, path)
-    } else {
-        let host = strSlice(hostPort, 0, colon);
-        let portStr = strSlice(hostPort, colon + 1, strLength(hostPort));
-        (host, strToInt(portStr), path)
-    }
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn readAll(fd: Int, acc: Space<String>) -> String {
-    let chunk = tcpRead(fd, 4096);
-    if strLength(chunk) == 0 {
-        spaceRead(acc)
-    } else {
-        spaceUpdate(acc, spaceRead(acc) ++ chunk);
-        readAll(fd, acc)
-    }
-}
+DEFINE UNCONFINED FUNCTION findCharFrom TAKING s AS String AND ch AS String AND start AS Int GIVING
+    Int.
+    LET n BE strLength(s).
+    LET i BE spaceNew(start).
+    LET found BE spaceNew(NEGATIVE 1).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(found) IS LESS THAN 0 AND spaceRead(i)
+        IS LESS THAN n, WITH NOTHING DO GIVE IF strSlice(s, spaceRead(i), spaceRead(i) PLUS 1)
+        IS EQUAL TO ch THEN DO GIVE spaceUpdate(found, spaceRead(i)). END DO OTHERWISE DO GIVE
+        spaceUpdate(i, spaceRead(i) PLUS 1). END DO END IF. END WITH).
+    GIVE spaceRead(found).
+END FUNCTION.
 
-#[unconfined]
-fn httpRequest(method: String, host: String, port: Int, path: String, body: String) -> String {
-    let fd = tcpConnect(host, port);
-    let request = method ++ " " ++ path ++ " HTTP/1.1\r\nHost: " ++ host
-        ++ "\r\nConnection: close\r\nContent-Length: " ++ intToStr(strLength(body))
-        ++ "\r\n\r\n" ++ body;
-    tcpWrite(fd, request);
-    let acc: Space<String> = spaceNew("");
-    let response = readAll(fd, acc);
-    tcpClose(fd);
-    response
-}
+DEFINE UNCONFINED FUNCTION indexOfSubFrom TAKING s AS String AND needle AS String AND start AS Int
+    GIVING Int.
+    LET n BE strLength(s).
+    LET m BE strLength(needle).
+    LET i BE spaceNew(start).
+    LET found BE spaceNew(NEGATIVE 1).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(found) IS LESS THAN 0 AND spaceRead(i) PLUS m
+        IS AT MOST n, WITH NOTHING DO GIVE IF strSlice(s, spaceRead(i), spaceRead(i) PLUS m)
+        IS EQUAL TO needle THEN DO GIVE spaceUpdate(found, spaceRead(i)). END DO OTHERWISE DO GIVE
+        spaceUpdate(i, spaceRead(i) PLUS 1). END DO END IF. END WITH).
+    GIVE spaceRead(found).
+END FUNCTION.
 
-#[unconfined]
-fn urlRequest(method: String, url: String, body: String) -> String {
-    if strStartsWith(url, "https://") {
-        httpRequestUrl(method, url, body)
-    } else {
-        let (host, port, path) = parseUrl(url);
-        httpRequest(method, host, port, path, body)
-    }
-}
+DEFINE UNCONFINED FUNCTION parseUrl TAKING url AS String GIVING (String, Int, String).
+    LET rest BE IF strStartsWith(url, "http://") THEN DO GIVE strSlice(url, 7, strLength(url)). END
+        DO OTHERWISE DO GIVE error("requests: only http:// URLs are supported"). END DO END IF.
+    LET slash BE findCharFrom(rest, "/", 0).
+    LET hostPort BE IF slash IS LESS THAN 0 THEN DO GIVE rest. END DO OTHERWISE DO GIVE strSlice(
+        rest, 0, slash). END DO END IF.
+    LET path BE IF slash IS LESS THAN 0 THEN DO GIVE "/". END DO OTHERWISE DO GIVE strSlice(rest,
+        slash, strLength(rest)). END DO END IF.
+    LET colon BE findCharFrom(hostPort, ":", 0).
+    IF colon IS LESS THAN 0 THEN
+        GIVE (hostPort, 80, path).
+    OTHERWISE
+        LET host BE strSlice(hostPort, 0, colon).
+        LET portStr BE strSlice(hostPort, colon PLUS 1, strLength(hostPort)).
+        GIVE (host, strToInt(portStr), path).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn get(url: String) -> String {
-    urlRequest("GET", url, "")
-}
+DEFINE UNCONFINED FUNCTION readAll TAKING fd AS Int AND acc AS Space<String> GIVING String.
+    LET chunk BE tcpRead(fd, 4096).
+    IF strLength(chunk) IS EQUAL TO 0 THEN
+        GIVE spaceRead(acc).
+    OTHERWISE
+        PERFORM spaceUpdate(acc, spaceRead(acc) JOINED WITH chunk).
+        GIVE readAll(fd, acc).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn post(url: String, body: String) -> String {
-    urlRequest("POST", url, body)
-}
+DEFINE UNCONFINED FUNCTION httpRequest TAKING method AS String AND host AS String AND port AS Int
+    AND path AS String AND body AS String GIVING String.
+    LET fd BE tcpConnect(host, port).
+    LET request BE method JOINED WITH " " JOINED WITH path JOINED WITH " HTTP/1.1\r\nHost: "
+        JOINED WITH host JOINED WITH "\r\nConnection: close\r\nContent-Length: " JOINED WITH
+        intToStr(strLength(body)) JOINED WITH "\r\n\r\n" JOINED WITH body.
+    PERFORM tcpWrite(fd, request).
+    LET acc AS Space<String> BE spaceNew("").
+    LET response BE readAll(fd, acc).
+    PERFORM tcpClose(fd).
+    GIVE response.
+END FUNCTION.
 
-#[unconfined]
-fn responseBody(resp: String) -> String {
-    let idx = indexOfSubFrom(resp, "\r\n\r\n", 0);
-    if idx < 0 {
-        resp
-    } else {
-        strSlice(resp, idx + 4, strLength(resp))
-    }
-}
+DEFINE UNCONFINED FUNCTION urlRequest TAKING method AS String AND url AS String AND body AS String
+    GIVING String.
+    IF strStartsWith(url, "https://") THEN
+        GIVE httpRequestUrl(method, url, body).
+    OTHERWISE
+        LET (host, port, path) BE parseUrl(url).
+        GIVE httpRequest(method, host, port, path, body).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn statusCode(resp: String) -> Int {
-    let first = findCharFrom(resp, " ", 0);
-    if first < 0 {
-        0
-    } else {
-        let rest = strSlice(resp, first + 1, strLength(resp));
-        let end = findCharFrom(rest, " ", 0);
-        let codeStr = if end < 0 { rest } else { strSlice(rest, 0, end) };
-        strToInt(codeStr)
-    }
-}
+DEFINE UNCONFINED FUNCTION get TAKING url AS String GIVING String.
+    GIVE urlRequest("GET", url, "").
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION post TAKING url AS String AND body AS String GIVING String.
+    GIVE urlRequest("POST", url, body).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION responseBody TAKING resp AS String GIVING String.
+    LET idx BE indexOfSubFrom(resp, "\r\n\r\n", 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE resp.
+    OTHERWISE
+        GIVE strSlice(resp, idx PLUS 4, strLength(resp)).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION statusCode TAKING resp AS String GIVING Int.
+    LET first BE findCharFrom(resp, " ", 0).
+    IF first IS LESS THAN 0 THEN
+        GIVE 0.
+    OTHERWISE
+        LET rest BE strSlice(resp, first PLUS 1, strLength(resp)).
+        LET end BE findCharFrom(rest, " ", 0).
+        LET codeStr BE IF end IS LESS THAN 0 THEN DO GIVE rest. END DO OTHERWISE DO GIVE strSlice(
+            rest, 0, end). END DO END IF.
+        GIVE strToInt(codeStr).
+    END IF.
+END FUNCTION.

@@ -2,109 +2,150 @@
 //
 // semver - semantic version parsing, comparison, and bumping in Frottle.
 
-struct SemVer {
-    major: Int,
-    minor: Int,
-    patch: Int,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. semver.
 
-fn splitDotsChars(cs: List<String>, cur: String, out: List<String>) -> List<String> {
-    match cs {
-        Nil => reverse(Cons(cur, out)),
-        Cons(c, rest) => if c == "." {
-            splitDotsChars(rest, "", Cons(cur, out))
-        } else {
-            splitDotsChars(rest, cur ++ c, out)
-        },
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn parsePart(s: String) -> Int {
-    let n = strLength(s);
-    if n == 0 {
-        error("semver: empty version part")
-    } else {
-        strToInt(s)
-    }
-}
+DEFINE RECORD SemVer WITH
+    major AS Int,
+    minor AS Int,
+    patch AS Int
+END RECORD.
 
-fn parseSemVer(s: String) -> SemVer {
-    let parts = splitDotsChars(strChars(s), "", Nil);
-    match parts {
-        Cons(a, Cons(b, Cons(c, Nil))) => SemVer {
-            major: parsePart(a),
-            minor: parsePart(b),
-            patch: parsePart(c),
-        },
-        _ => error("semver: expected MAJOR.MINOR.PATCH"),
-    }
-}
+PROCEDURE DIVISION.
 
-fn formatSemVer(v: SemVer) -> String {
-    intToStr(v.major) ++ "." ++ intToStr(v.minor) ++ "." ++ intToStr(v.patch)
-}
+DEFINE FUNCTION splitDotsChars TAKING cs AS List<String> AND cur AS String AND out AS List<String>
+    GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            GIVE reverse(Cons(cur, out)).
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "." THEN
+                GIVE splitDotsChars(rest, "", Cons(cur, out)).
+            OTHERWISE
+                GIVE splitDotsChars(rest, cur JOINED WITH c, out).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn compareSemVer(a: SemVer, b: SemVer) -> Int {
-    if a.major != b.major {
-        if a.major < b.major { -1 } else { 1 }
-    } else if a.minor != b.minor {
-        if a.minor < b.minor { -1 } else { 1 }
-    } else if a.patch != b.patch {
-        if a.patch < b.patch { -1 } else { 1 }
-    } else {
-        0
-    }
-}
+DEFINE FUNCTION parsePart TAKING s AS String GIVING Int.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE error("semver: empty version part").
+    OTHERWISE
+        GIVE strToInt(s).
+    END IF.
+END FUNCTION.
 
-fn semVerLess(a: SemVer, b: SemVer) -> Bool {
-    compareSemVer(a, b) < 0
-}
+DEFINE FUNCTION parseSemVer TAKING s AS String GIVING SemVer.
+    LET parts BE splitDotsChars(strChars(s), "", Nil).
+    CONSIDER parts
+        WHEN [a, b, c]
+            GIVE SemVer WITH major AS parsePart(a), minor AS parsePart(b), patch AS parsePart(c) END
+                WITH.
+        WHEN ANY
+            GIVE error("semver: expected MAJOR.MINOR.PATCH").
+    END CONSIDER.
+END FUNCTION.
 
-fn semVerEqual(a: SemVer, b: SemVer) -> Bool {
-    compareSemVer(a, b) == 0
-}
+DEFINE FUNCTION formatSemVer TAKING v AS SemVer GIVING String.
+    GIVE intToStr(major OF v) JOINED WITH "." JOINED WITH intToStr(minor OF v) JOINED WITH "."
+        JOINED WITH intToStr(patch OF v).
+END FUNCTION.
 
-fn bumpMajor(v: SemVer) -> SemVer {
-    SemVer { major: v.major + 1, minor: 0, patch: 0 }
-}
+DEFINE FUNCTION compareSemVer TAKING a AS SemVer AND b AS SemVer GIVING Int.
+    IF major OF a IS NOT EQUAL TO major OF b THEN
+        IF major OF a IS LESS THAN major OF b THEN
+            GIVE NEGATIVE 1.
+        OTHERWISE
+            GIVE 1.
+        END IF.
+    OTHERWISE
+    IF minor OF a IS NOT EQUAL TO minor OF b THEN
+        IF minor OF a IS LESS THAN minor OF b THEN
+            GIVE NEGATIVE 1.
+        OTHERWISE
+            GIVE 1.
+        END IF.
+    OTHERWISE
+    IF patch OF a IS NOT EQUAL TO patch OF b THEN
+        IF patch OF a IS LESS THAN patch OF b THEN
+            GIVE NEGATIVE 1.
+        OTHERWISE
+            GIVE 1.
+        END IF.
+    OTHERWISE
+        GIVE 0.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn bumpMinor(v: SemVer) -> SemVer {
-    SemVer { major: v.major, minor: v.minor + 1, patch: 0 }
-}
+DEFINE FUNCTION semVerLess TAKING a AS SemVer AND b AS SemVer GIVING Bool.
+    GIVE compareSemVer(a, b) IS LESS THAN 0.
+END FUNCTION.
 
-fn bumpPatch(v: SemVer) -> SemVer {
-    SemVer { major: v.major, minor: v.minor, patch: v.patch + 1 }
-}
+DEFINE FUNCTION semVerEqual TAKING a AS SemVer AND b AS SemVer GIVING Bool.
+    GIVE compareSemVer(a, b) IS EQUAL TO 0.
+END FUNCTION.
 
-fn parseConstraint(s: String) -> (String, SemVer) {
-    let n = strLength(s);
-    if strStartsWith(s, ">=") {
-        (">=", parseSemVer(strSlice(s, 2, n)))
-    } else if strStartsWith(s, "<=") {
-        ("<=", parseSemVer(strSlice(s, 2, n)))
-    } else if strStartsWith(s, ">") {
-        (">", parseSemVer(strSlice(s, 1, n)))
-    } else if strStartsWith(s, "<") {
-        ("<", parseSemVer(strSlice(s, 1, n)))
-    } else if strStartsWith(s, "=") {
-        ("=", parseSemVer(strSlice(s, 1, n)))
-    } else {
-        ("=", parseSemVer(s))
-    }
-}
+DEFINE FUNCTION bumpMajor TAKING v AS SemVer GIVING SemVer.
+    GIVE SemVer WITH major AS major OF v PLUS 1, minor AS 0, patch AS 0 END WITH.
+END FUNCTION.
 
-fn satisfies(v: SemVer, constraint: String) -> Bool {
-    let (op, target) = parseConstraint(constraint);
-    let cmp = compareSemVer(v, target);
-    if op == ">=" {
-        cmp >= 0
-    } else if op == "<=" {
-        cmp <= 0
-    } else if op == ">" {
-        cmp > 0
-    } else if op == "<" {
-        cmp < 0
-    } else {
-        cmp == 0
-    }
-}
+DEFINE FUNCTION bumpMinor TAKING v AS SemVer GIVING SemVer.
+    GIVE SemVer WITH major AS major OF v, minor AS minor OF v PLUS 1, patch AS 0 END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION bumpPatch TAKING v AS SemVer GIVING SemVer.
+    GIVE SemVer WITH major AS major OF v, minor AS minor OF v, patch AS patch OF v PLUS 1 END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION parseConstraint TAKING s AS String GIVING (String, SemVer).
+    LET n BE strLength(s).
+    IF strStartsWith(s, ">=") THEN
+        GIVE (">=", parseSemVer(strSlice(s, 2, n))).
+    OTHERWISE
+    IF strStartsWith(s, "<=") THEN
+        GIVE ("<=", parseSemVer(strSlice(s, 2, n))).
+    OTHERWISE
+    IF strStartsWith(s, ">") THEN
+        GIVE (">", parseSemVer(strSlice(s, 1, n))).
+    OTHERWISE
+    IF strStartsWith(s, "<") THEN
+        GIVE ("<", parseSemVer(strSlice(s, 1, n))).
+    OTHERWISE
+    IF strStartsWith(s, "=") THEN
+        GIVE ("=", parseSemVer(strSlice(s, 1, n))).
+    OTHERWISE
+        GIVE ("=", parseSemVer(s)).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION satisfies TAKING v AS SemVer AND constraint AS String GIVING Bool.
+    LET (op, target) BE parseConstraint(constraint).
+    LET cmp BE compareSemVer(v, target).
+    IF op IS EQUAL TO ">=" THEN
+        GIVE cmp IS AT LEAST 0.
+    OTHERWISE
+    IF op IS EQUAL TO "<=" THEN
+        GIVE cmp IS AT MOST 0.
+    OTHERWISE
+    IF op IS EQUAL TO ">" THEN
+        GIVE cmp IS GREATER THAN 0.
+    OTHERWISE
+    IF op IS EQUAL TO "<" THEN
+        GIVE cmp IS LESS THAN 0.
+    OTHERWISE
+        GIVE cmp IS EQUAL TO 0.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.

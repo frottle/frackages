@@ -2,81 +2,94 @@
 //
 // flask - micro web framework over Frottle TCP builtins.
 
-struct Route {
-    path: String,
-    handler: fn(String) -> String,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. flask.
 
-struct App {
-    routes: List<Route>,
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn appNew() -> App {
-    App { routes: Nil }
-}
+DEFINE RECORD Route WITH
+    path AS String,
+    handler AS FUNCTION TAKING String GIVING String
+END RECORD.
 
-fn route(app: App, path: String, handler: fn(String) -> String) -> App {
-    App { routes: Cons(Route { path: path, handler: handler }, app.routes) }
-}
+DEFINE RECORD App WITH
+    routes AS List<Route>
+END RECORD.
 
-fn findSpaceFrom(s: String, i: Int) -> Int {
-    let n = strLength(s);
-    if i >= n {
-        i
-    } else if strSlice(s, i, i + 1) == " " {
-        i
-    } else {
-        findSpaceFrom(s, i + 1)
-    }
-}
+PROCEDURE DIVISION.
 
-fn requestPath(req: String) -> String {
-    let first = findSpaceFrom(req, 0);
-    if first >= strLength(req) {
-        "/"
-    } else {
-        let second = findSpaceFrom(req, first + 1);
-        strSlice(req, first + 1, second)
-    }
-}
+DEFINE FUNCTION appNew GIVING App.
+    GIVE App WITH routes AS Nil END WITH.
+END FUNCTION.
 
-fn httpResponse(status: String, body: String) -> String {
-    "HTTP/1.1 " ++ status
-        ++ "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "
-        ++ intToStr(strLength(body))
-        ++ "\r\nConnection: close\r\n\r\n"
-        ++ body
-}
+DEFINE FUNCTION route TAKING app AS App AND path AS String AND handler AS FUNCTION TAKING String
+    GIVING String GIVING App.
+    GIVE App WITH routes AS Cons(Route WITH path AS path, handler AS handler END WITH, routes OF
+        app) END WITH.
+END FUNCTION.
 
-fn findRoute(routes: List<Route>, path: String) -> Option<Route> {
-    match routes {
-        Nil => None,
-        Cons(r, rest) => if r.path == path { Some(r) } else { findRoute(rest, path) },
-    }
-}
+DEFINE FUNCTION findSpaceFrom TAKING s AS String AND i AS Int GIVING Int.
+    LET n BE strLength(s).
+    IF i IS AT LEAST n THEN
+        GIVE i.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO " " THEN
+        GIVE i.
+    OTHERWISE
+        GIVE findSpaceFrom(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn dispatch(app: App, path: String) -> (String, String) {
-    match findRoute(app.routes, path) {
-        Some(r) => ("200 OK", r.handler(path)),
-        None => ("404 Not Found", "not found: " ++ path ++ "\n"),
-    }
-}
+DEFINE FUNCTION requestPath TAKING req AS String GIVING String.
+    LET first BE findSpaceFrom(req, 0).
+    IF first IS AT LEAST strLength(req) THEN
+        GIVE "/".
+    OTHERWISE
+        LET second BE findSpaceFrom(req, first PLUS 1).
+        GIVE strSlice(req, first PLUS 1, second).
+    END IF.
+END FUNCTION.
 
-fn handleRequest(app: App, req: String) -> String {
-    let path = requestPath(req);
-    let (status, body) = dispatch(app, path);
-    httpResponse(status, body)
-}
+DEFINE FUNCTION httpResponse TAKING status AS String AND body AS String GIVING String.
+    GIVE "HTTP/1.1 " JOINED WITH status JOINED WITH
+        "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " JOINED WITH intToStr(
+        strLength(body)) JOINED WITH "\r\nConnection: close\r\n\r\n" JOINED WITH body.
+END FUNCTION.
 
-#[unconfined]
-fn serve(app: App, port: Int) -> Unit {
-    let listener = tcpListen(port);
-    println("flask: listening on http://127.0.0.1:" ++ intToStr(port));
-    forever(|| {
-        let client = tcpAccept(listener);
-        let req = tcpRead(client, 4096);
-        tcpWrite(client, handleRequest(app, req));
-        tcpClose(client);
-        ()
-    })
-}
+DEFINE FUNCTION findRoute TAKING routes AS List<Route> AND path AS String GIVING Option<Route>.
+    CONSIDER routes
+        WHEN []
+            GIVE None.
+        WHEN Cons(r, rest)
+            IF path OF r IS EQUAL TO path THEN
+                GIVE Some(r).
+            OTHERWISE
+                GIVE findRoute(rest, path).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dispatch TAKING app AS App AND path AS String GIVING (String, String).
+    CONSIDER findRoute(routes OF app, path)
+        WHEN Some(r)
+            GIVE ("200 OK", (handler OF r)(path)).
+        WHEN None
+            GIVE ("404 Not Found", "not found: " JOINED WITH path JOINED WITH "\n").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION handleRequest TAKING app AS App AND req AS String GIVING String.
+    LET path BE requestPath(req).
+    LET (status, body) BE dispatch(app, path).
+    GIVE httpResponse(status, body).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION serve TAKING app AS App AND port AS Int GIVING Unit.
+    LET listener BE tcpListen(port).
+    PERFORM println("flask: listening on http://127.0.0.1:" JOINED WITH intToStr(port)).
+    GIVE forever(WITH NOTHING DO LET client BE tcpAccept(listener). LET req BE tcpRead(client,
+        4096). PERFORM tcpWrite(client, handleRequest(app, req)). PERFORM tcpClose(client). GIVE().
+        END WITH).
+END FUNCTION.

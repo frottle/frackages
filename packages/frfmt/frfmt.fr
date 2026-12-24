@@ -2,83 +2,99 @@
 //
 // frfmt - formatter for Frottle source files.
 
-fn repeatSpaces(n: Int) -> String {
-    if n <= 0 { "" } else { " " ++ repeatSpaces(n - 1) }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. frfmt.
 
-fn expandTabsChars(cs: List<String>, col: Int, acc: String) -> String {
-    match cs {
-        Nil => acc,
-        Cons(c, rest) => if c == "\t" {
-            let width = 4 - (col % 4);
-            expandTabsChars(rest, col + width, acc ++ repeatSpaces(width))
-        } else {
-            expandTabsChars(rest, col + 1, acc ++ c)
-        },
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn trimTrailing(s: String) -> String {
-    let n = strLength(s);
-    if n == 0 {
-        s
-    } else {
-        let last = strSlice(s, n - 1, n);
-        if last == " " || last == "\t" || last == "\r" {
-            trimTrailing(strSlice(s, 0, n - 1))
-        } else {
-            s
-        }
-    }
-}
+PROCEDURE DIVISION.
 
-fn formatLine(line: String) -> String {
-    trimTrailing(expandTabsChars(strChars(line), 0, ""))
-}
+DEFINE FUNCTION repeatSpaces TAKING n AS Int GIVING String.
+    IF n IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        GIVE " " JOINED WITH repeatSpaces(n MINUS 1).
+    END IF.
+END FUNCTION.
 
-fn formatLines(lines: List<String>, blankRun: Int, acc: List<String>) -> List<String> {
-    match lines {
-        Nil => reverse(acc),
-        Cons(line, rest) => {
-            let clean = formatLine(line);
-            if clean == "" {
-                if blankRun >= 1 {
-                    formatLines(rest, blankRun + 1, acc)
-                } else {
-                    formatLines(rest, 1, Cons("", acc))
-                }
-            } else {
-                formatLines(rest, 0, Cons(clean, acc))
-            }
-        },
-    }
-}
+DEFINE FUNCTION expandTabsChars TAKING cs AS List<String> AND col AS Int AND acc AS String GIVING
+    String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "\t" THEN
+                LET width BE 4 MINUS col MODULO 4.
+                GIVE expandTabsChars(rest, col PLUS width, acc JOINED WITH repeatSpaces(width)).
+            OTHERWISE
+                GIVE expandTabsChars(rest, col PLUS 1, acc JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn joinLines(lines: List<String>) -> String {
-    match lines {
-        Nil => "",
-        Cons(l, rest) => l ++ "\n" ++ joinLines(rest),
-    }
-}
+DEFINE FUNCTION trimTrailing TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE s.
+    OTHERWISE
+        LET last BE strSlice(s, n MINUS 1, n).
+        IF last IS EQUAL TO " " OR last IS EQUAL TO "\t" OR last IS EQUAL TO "\r" THEN
+            GIVE trimTrailing(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
 
-fn formatSource(src: String) -> String {
-    let lines = formatLines(splitLines(src), 0, Nil);
-    joinLines(lines)
-}
+DEFINE FUNCTION formatLine TAKING line AS String GIVING String.
+    GIVE trimTrailing(expandTabsChars(strChars(line), 0, "")).
+END FUNCTION.
 
-#[unconfined]
-fn formatFile(path: String) -> Unit {
-    let src = readFile(path);
-    let formatted = formatSource(src);
-    if formatted == src {
-        ()
-    } else {
-        writeFile(path, formatted);
-        println("formatted " ++ path)
-    }
-}
+DEFINE FUNCTION formatLines TAKING lines AS List<String> AND blankRun AS Int AND acc AS List<String>
+    GIVING List<String>.
+    CONSIDER lines
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(line, rest)
+            LET clean BE formatLine(line).
+            IF clean IS EQUAL TO "" THEN
+                IF blankRun IS AT LEAST 1 THEN
+                    GIVE formatLines(rest, blankRun PLUS 1, acc).
+                OTHERWISE
+                    GIVE formatLines(rest, 1, Cons("", acc)).
+                END IF.
+            OTHERWISE
+                GIVE formatLines(rest, 0, Cons(clean, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn checkFormatted(path: String) -> Bool {
-    formatSource(readFile(path)) == readFile(path)
-}
+DEFINE FUNCTION joinLines TAKING lines AS List<String> GIVING String.
+    CONSIDER lines
+        WHEN []
+            GIVE "".
+        WHEN Cons(l, rest)
+            GIVE l JOINED WITH "\n" JOINED WITH joinLines(rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION formatSource TAKING src AS String GIVING String.
+    LET lines BE formatLines(splitLines(src), 0, Nil).
+    GIVE joinLines(lines).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION formatFile TAKING path AS String GIVING Unit.
+    LET src BE readFile(path).
+    LET formatted BE formatSource(src).
+    IF formatted IS EQUAL TO src THEN
+        GIVE().
+    OTHERWISE
+        PERFORM writeFile(path, formatted).
+        GIVE println("formatted " JOINED WITH path).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION checkFormatted TAKING path AS String GIVING Bool.
+    GIVE formatSource(readFile(path)) IS EQUAL TO readFile(path).
+END FUNCTION.

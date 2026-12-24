@@ -2,122 +2,104 @@
 //
 // diffkv - versioned document store showcasing Frottle diff memory.
 
-struct Doc {
-    key: String,
-    value: Int,
-    revision: Int,
-    locked: Bool,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. diffkv.
 
-#[unconfined]
-fn kvNew(key: String, value: Int) -> Space<Doc> {
-    spaceNew(Doc { key: key, value: value, revision: 0, locked: false })
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-#[unconfined]
-fn kvRead(s: Space<Doc>) -> (String, Int, Int, Bool) {
-    let d = spaceRead(s);
-    (d.key, d.value, d.revision, d.locked)
-}
+DEFINE RECORD Doc WITH
+    key AS String,
+    value AS Int,
+    revision AS Int,
+    locked AS Bool
+END RECORD.
 
-#[unconfined]
-fn kvSet(s: Space<Doc>, value: Int) -> Unit {
-    let d = spaceRead(s);
-    if d.locked {
-        error("diffkv: document is locked")
-    } else {
-        ()
-    };
-    spaceUpdate(s, Doc {
-        key: d.key,
-        value: value,
-        revision: d.revision + 1,
-        locked: d.locked,
-    })
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn kvTouchKey(s: Space<Doc>, newKey: String) -> Unit {
-    let d = spaceRead(s);
-    if d.locked {
-        error("diffkv: document is locked")
-    } else {
-        ()
-    };
-    spaceUpdate(s, Doc {
-        key: newKey,
-        value: d.value,
-        revision: d.revision + 1,
-        locked: d.locked,
-    })
-}
+DEFINE UNCONFINED FUNCTION kvNew TAKING key AS String AND value AS Int GIVING Space<Doc>.
+    GIVE spaceNew(Doc WITH key AS key, value AS value, revision AS 0, locked AS FALSE END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn kvLock(s: Space<Doc>, locked: Bool) -> Unit {
-    let d = spaceRead(s);
-    spaceUpdate(s, Doc {
-        key: d.key,
-        value: d.value,
-        revision: d.revision,
-        locked: locked,
-    })
-}
+DEFINE UNCONFINED FUNCTION kvRead TAKING s AS Space<Doc> GIVING (String, Int, Int, Bool).
+    LET d BE spaceRead(s).
+    GIVE (key OF d, value OF d, revision OF d, locked OF d).
+END FUNCTION.
 
-#[unconfined]
-fn kvBumpLoop(s: Space<Doc>, n: Int) -> Unit {
-    if n <= 0 {
-        ()
-    } else {
-        let d = spaceRead(s);
-        kvSet(s, d.value + 1);
-        kvBumpLoop(s, n - 1)
-    }
-}
+DEFINE UNCONFINED FUNCTION kvSet TAKING s AS Space<Doc> AND value AS Int GIVING Unit.
+    LET d BE spaceRead(s).
+    IF locked OF d THEN
+        GIVE error("diffkv: document is locked").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE spaceUpdate(s, Doc WITH key AS key OF d, value AS value, revision AS revision OF d PLUS 1,
+        locked AS locked OF d END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn kvBump(s: Space<Doc>, n: Int) -> Unit {
-    kvBumpLoop(s, n)
-}
+DEFINE UNCONFINED FUNCTION kvTouchKey TAKING s AS Space<Doc> AND newKey AS String GIVING Unit.
+    LET d BE spaceRead(s).
+    IF locked OF d THEN
+        GIVE error("diffkv: document is locked").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE spaceUpdate(s, Doc WITH key AS newKey, value AS value OF d, revision AS revision OF d PLUS
+        1, locked AS locked OF d END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn kvDiffDepth(s: Space<Doc>) -> Int {
-    spaceDiffDepth(s)
-}
+DEFINE UNCONFINED FUNCTION kvLock TAKING s AS Space<Doc> AND locked AS Bool GIVING Unit.
+    LET d BE spaceRead(s).
+    GIVE spaceUpdate(s, Doc WITH key AS key OF d, value AS value OF d, revision AS revision OF d,
+        locked AS locked END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn kvIsDiff(s: Space<Doc>) -> Bool {
-    spaceIsDiff(s)
-}
+DEFINE UNCONFINED FUNCTION kvBumpLoop TAKING s AS Space<Doc> AND n AS Int GIVING Unit.
+    IF n IS AT MOST 0 THEN
+        GIVE().
+    OTHERWISE
+        LET d BE spaceRead(s).
+        PERFORM kvSet(s, value OF d PLUS 1).
+        GIVE kvBumpLoop(s, n MINUS 1).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn kvCompact(s: Space<Doc>) -> Unit {
-    spaceCompact(s)
-}
+DEFINE UNCONFINED FUNCTION kvBump TAKING s AS Space<Doc> AND n AS Int GIVING Unit.
+    GIVE kvBumpLoop(s, n).
+END FUNCTION.
 
-#[unconfined]
-fn kvMemoryReport() -> String {
-    memoryStats(())
-}
+DEFINE UNCONFINED FUNCTION kvDiffDepth TAKING s AS Space<Doc> GIVING Int.
+    GIVE spaceDiffDepth(s).
+END FUNCTION.
 
-#[unconfined]
-fn kvResetStats() -> Unit {
-    memoryResetStats(());
-    ()
-}
+DEFINE UNCONFINED FUNCTION kvIsDiff TAKING s AS Space<Doc> GIVING Bool.
+    GIVE spaceIsDiff(s).
+END FUNCTION.
 
-#[unconfined]
-fn kvShow(s: Space<Doc>) -> String {
-    show(spaceRead(s))
-}
+DEFINE UNCONFINED FUNCTION kvCompact TAKING s AS Space<Doc> GIVING Unit.
+    GIVE spaceCompact(s).
+END FUNCTION.
 
-#[unconfined]
-fn kvDemo() -> Unit {
-    kvResetStats(());
-    let d = kvNew("counter", 0);
-    kvBump(d, 10);
-    kvTouchKey(d, "requests");
-    println("diffkv=" ++ kvShow(d));
-    println("diffkv depth=" ++ intToStr(kvDiffDepth(d))
-        ++ " isDiff=" ++ show(kvIsDiff(d)));
-    println(kvMemoryReport())
-}
+DEFINE UNCONFINED FUNCTION kvMemoryReport GIVING String.
+    GIVE memoryStats().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION kvResetStats GIVING Unit.
+    PERFORM memoryResetStats().
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION kvShow TAKING s AS Space<Doc> GIVING String.
+    GIVE show(spaceRead(s)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION kvDemo GIVING Unit.
+    PERFORM kvResetStats().
+    LET d BE kvNew("counter", 0).
+    PERFORM kvBump(d, 10).
+    PERFORM kvTouchKey(d, "requests").
+    PERFORM println("diffkv=" JOINED WITH kvShow(d)).
+    PERFORM println("diffkv depth=" JOINED WITH intToStr(kvDiffDepth(d)) JOINED WITH " isDiff="
+        JOINED WITH show(kvIsDiff(d))).
+    GIVE println(kvMemoryReport()).
+END FUNCTION.

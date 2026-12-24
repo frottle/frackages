@@ -2,82 +2,108 @@
 //
 // maps - persistent maps built from association lists in Frottle.
 
-fn mapInsert<K, V>(m: List<(K, V)>, key: K, value: V) -> List<(K, V)> {
-    match m {
-        Nil => [(key, value)],
-        Cons((k, v), rest) => if k == key {
-            Cons((key, value), rest)
-        } else {
-            Cons((k, v), mapInsert(rest, key, value))
-        },
-    }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. maps.
 
-fn mapGet<K, V>(m: List<(K, V)>, key: K) -> Option<V> {
-    lookup(key, m)
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn mapContains<K, V>(m: List<(K, V)>, key: K) -> Bool {
-    match mapGet(m, key) {
-        Some(_) => true,
-        None => false,
-    }
-}
+PROCEDURE DIVISION.
 
-fn mapRemove<K, V>(m: List<(K, V)>, key: K) -> List<(K, V)> {
-    match m {
-        Nil => Nil,
-        Cons((k, v), rest) => if k == key {
-            mapRemove(rest, key)
-        } else {
-            Cons((k, v), mapRemove(rest, key))
-        },
-    }
-}
+DEFINE FUNCTION mapInsert<K, V> TAKING m AS List<(K, V)> AND key AS K AND value AS V GIVING List<(K,
+    V)>.
+    CONSIDER m
+        WHEN []
+            GIVE [(key, value)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((key, value), rest).
+            OTHERWISE
+                GIVE Cons((k, v), mapInsert(rest, key, value)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn mapSize<K, V>(m: List<(K, V)>) -> Int {
-    length(m)
-}
+DEFINE FUNCTION mapGet<K, V> TAKING m AS List<(K, V)> AND key AS K GIVING Option<V>.
+    GIVE lookup(key, m).
+END FUNCTION.
 
-fn mapKeys<K, V>(m: List<(K, V)>) -> List<K> {
-    match m {
-        Nil => Nil,
-        Cons((k, _), rest) => Cons(k, mapKeys(rest)),
-    }
-}
+DEFINE FUNCTION mapContains<K, V> TAKING m AS List<(K, V)> AND key AS K GIVING Bool.
+    CONSIDER mapGet(m, key)
+        WHEN Some(ANY)
+            GIVE TRUE.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
 
-fn mapValues<K, V>(m: List<(K, V)>) -> List<V> {
-    match m {
-        Nil => Nil,
-        Cons((_, v), rest) => Cons(v, mapValues(rest)),
-    }
-}
+DEFINE FUNCTION mapRemove<K, V> TAKING m AS List<(K, V)> AND key AS K GIVING List<(K, V)>.
+    CONSIDER m
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE mapRemove(rest, key).
+            OTHERWISE
+                GIVE Cons((k, v), mapRemove(rest, key)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn mapFromList<K, V>(xs: List<(K, V)>) -> List<(K, V)> {
-    match xs {
-        Nil => Nil,
-        Cons((k, v), rest) => mapInsert(mapFromList(rest), k, v),
-    }
-}
+DEFINE FUNCTION mapSize<K, V> TAKING m AS List<(K, V)> GIVING Int.
+    GIVE length(m).
+END FUNCTION.
 
-fn mapToList<K, V>(m: List<(K, V)>) -> List<(K, V)> {
-    m
-}
+DEFINE FUNCTION mapKeys<K, V> TAKING m AS List<(K, V)> GIVING List<K>.
+    CONSIDER m
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, ANY), rest)
+            GIVE Cons(k, mapKeys(rest)).
+    END CONSIDER.
+END FUNCTION.
 
-fn mapUnion<K, V>(a: List<(K, V)>, b: List<(K, V)>) -> List<(K, V)> {
-    match b {
-        Nil => a,
-        Cons((k, v), rest) => mapUnion(mapInsert(a, k, v), rest),
-    }
-}
+DEFINE FUNCTION mapValues<K, V> TAKING m AS List<(K, V)> GIVING List<V>.
+    CONSIDER m
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((ANY, v), rest)
+            GIVE Cons(v, mapValues(rest)).
+    END CONSIDER.
+END FUNCTION.
 
-fn mapUpdate<K, V>(m: List<(K, V)>, key: K, f: fn(V) -> V) -> List<(K, V)> {
-    match m {
-        Nil => Nil,
-        Cons((k, v), rest) => if k == key {
-            Cons((k, f(v)), rest)
-        } else {
-            Cons((k, v), mapUpdate(rest, key, f))
-        },
-    }
-}
+DEFINE FUNCTION mapFromList<K, V> TAKING xs AS List<(K, V)> GIVING List<(K, V)>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, v), rest)
+            GIVE mapInsert(mapFromList(rest), k, v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mapToList<K, V> TAKING m AS List<(K, V)> GIVING List<(K, V)>.
+    GIVE m.
+END FUNCTION.
+
+DEFINE FUNCTION mapUnion<K, V> TAKING a AS List<(K, V)> AND b AS List<(K, V)> GIVING List<(K, V)>.
+    CONSIDER b
+        WHEN []
+            GIVE a.
+        WHEN Cons((k, v), rest)
+            GIVE mapUnion(mapInsert(a, k, v), rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mapUpdate<K, V> TAKING m AS List<(K, V)> AND key AS K AND f AS FUNCTION TAKING V
+    GIVING V GIVING List<(K, V)>.
+    CONSIDER m
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, f(v)), rest).
+            OTHERWISE
+                GIVE Cons((k, v), mapUpdate(rest, key, f)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.

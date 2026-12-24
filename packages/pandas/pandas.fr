@@ -2,120 +2,143 @@
 //
 // pandas - column-oriented data frames written in Frottle.
 
-struct Column {
-    name: String,
-    values: List<Int>,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. pandas.
 
-struct DataFrame {
-    columns: List<Column>,
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn column(name: String, values: List<Int>) -> Column {
-    Column { name: name, values: values }
-}
+DEFINE RECORD Column WITH
+    name AS String,
+    values AS List<Int>
+END RECORD.
 
-fn dataFrame(columns: List<Column>) -> DataFrame {
-    DataFrame { columns: columns }
-}
+DEFINE RECORD DataFrame WITH
+    columns AS List<Column>
+END RECORD.
 
-fn columnNames(df: DataFrame) -> List<String> {
-    map(|c: Column| c.name, df.columns)
-}
+PROCEDURE DIVISION.
 
-fn findColumn(df: DataFrame, name: String) -> Option<Column> {
-    match df.columns {
-        Nil => None,
-        Cons(c, rest) => if c.name == name {
-            Some(c)
-        } else {
-            findColumn(DataFrame { columns: rest }, name)
-        },
-    }
-}
+DEFINE FUNCTION column TAKING name AS String AND values AS List<Int> GIVING Column.
+    GIVE Column WITH name AS name, values AS values END WITH.
+END FUNCTION.
 
-fn rowCount(df: DataFrame) -> Int {
-    match df.columns {
-        Nil => 0,
-        Cons(c, _) => length(c.values),
-    }
-}
+DEFINE FUNCTION dataFrame TAKING columns AS List<Column> GIVING DataFrame.
+    GIVE DataFrame WITH columns AS columns END WITH.
+END FUNCTION.
 
-fn sumColumn(df: DataFrame, name: String) -> Int {
-    match findColumn(df, name) {
-        Some(c) => foldl(|acc: Int, x: Int| acc + x, 0, c.values),
-        None => error("pandas: unknown column `" ++ name ++ "`"),
-    }
-}
+DEFINE FUNCTION columnNames TAKING df AS DataFrame GIVING List<String>.
+    GIVE map(WITH c AS Column GIVE name OF c, columns OF df).
+END FUNCTION.
 
-fn selectColumns(df: DataFrame, names: List<String>) -> DataFrame {
-    let cols = filter(|c: Column| elem(c.name, names), df.columns);
-    DataFrame { columns: cols }
-}
+DEFINE FUNCTION findColumn TAKING df AS DataFrame AND name AS String GIVING Option<Column>.
+    CONSIDER columns OF df
+        WHEN []
+            GIVE None.
+        WHEN Cons(c, rest)
+            IF name OF c IS EQUAL TO name THEN
+                GIVE Some(c).
+            OTHERWISE
+                GIVE findColumn(DataFrame WITH columns AS rest END WITH, name).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn takeN<T>(n: Int, xs: List<T>) -> List<T> {
-    if n <= 0 {
-        Nil
-    } else {
-        match xs {
-            Nil => Nil,
-            Cons(x, rest) => Cons(x, takeN(n - 1, rest)),
-        }
-    }
-}
+DEFINE FUNCTION rowCount TAKING df AS DataFrame GIVING Int.
+    CONSIDER columns OF df
+        WHEN []
+            GIVE 0.
+        WHEN Cons(c, ANY)
+            GIVE length(values OF c).
+    END CONSIDER.
+END FUNCTION.
 
-fn headRows(df: DataFrame, n: Int) -> DataFrame {
-    let cols = map(|c: Column| Column {
-        name: c.name,
-        values: takeN(n, c.values),
-    }, df.columns);
-    DataFrame { columns: cols }
-}
+DEFINE FUNCTION sumColumn TAKING df AS DataFrame AND name AS String GIVING Int.
+    CONSIDER findColumn(df, name)
+        WHEN Some(c)
+            GIVE foldl(WITH acc AS Int AND x AS Int GIVE acc PLUS x, 0, values OF c).
+        WHEN None
+            GIVE error("pandas: unknown column `" JOINED WITH name JOINED WITH "`").
+    END CONSIDER.
+END FUNCTION.
 
-fn filterValues(values: List<Int>, mask: List<Bool>) -> List<Int> {
-    match values {
-        Nil => Nil,
-        Cons(x, rest) => match mask {
-            Nil => Nil,
-            Cons(keep, mrest) => if keep {
-                Cons(x, filterValues(rest, mrest))
-            } else {
-                filterValues(rest, mrest)
-            },
-        },
-    }
-}
+DEFINE FUNCTION selectColumns TAKING df AS DataFrame AND names AS List<String> GIVING DataFrame.
+    LET cols BE filter(WITH c AS Column GIVE elem(name OF c, names), columns OF df).
+    GIVE DataFrame WITH columns AS cols END WITH.
+END FUNCTION.
 
-fn filterRows(df: DataFrame, mask: List<Bool>) -> DataFrame {
-    let cols = map(|c: Column| Column {
-        name: c.name,
-        values: filterValues(c.values, mask),
-    }, df.columns);
-    DataFrame { columns: cols }
-}
+DEFINE FUNCTION takeN<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, takeN(n MINUS 1, rest)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn addColumn(df: DataFrame, col: Column) -> DataFrame {
-    DataFrame { columns: Cons(col, df.columns) }
-}
+DEFINE FUNCTION headRows TAKING df AS DataFrame AND n AS Int GIVING DataFrame.
+    LET cols BE map(WITH c AS Column GIVE Column WITH name AS name OF c, values AS takeN(n, values
+        OF c) END WITH, columns OF df).
+    GIVE DataFrame WITH columns AS cols END WITH.
+END FUNCTION.
 
-fn columnValues(df: DataFrame, name: String) -> List<Int> {
-    match findColumn(df, name) {
-        Some(c) => c.values,
-        None => [],
-    }
-}
+DEFINE FUNCTION filterValues TAKING values AS List<Int> AND mask AS List<Bool> GIVING List<Int>.
+    CONSIDER values
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            CONSIDER mask
+                WHEN []
+                    GIVE Nil.
+                WHEN Cons(keep, mrest)
+                    IF keep THEN
+                        GIVE Cons(x, filterValues(rest, mrest)).
+                    OTHERWISE
+                        GIVE filterValues(rest, mrest).
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-fn joinNames(names: List<String>) -> String {
-    match names {
-        Nil => "",
-        Cons(n, rest) => match rest {
-            Nil => n,
-            _ => n ++ ", " ++ joinNames(rest),
-        },
-    }
-}
+DEFINE FUNCTION filterRows TAKING df AS DataFrame AND mask AS List<Bool> GIVING DataFrame.
+    LET cols BE map(WITH c AS Column GIVE Column WITH name AS name OF c, values AS filterValues(
+        values OF c, mask) END WITH, columns OF df).
+    GIVE DataFrame WITH columns AS cols END WITH.
+END FUNCTION.
 
-fn describe(df: DataFrame) -> String {
-    let names = columnNames(df);
-    "DataFrame(rows=" ++ intToStr(rowCount(df)) ++ ", columns=[" ++ joinNames(names) ++ "])"
-}
+DEFINE FUNCTION addColumn TAKING df AS DataFrame AND col AS Column GIVING DataFrame.
+    GIVE DataFrame WITH columns AS Cons(col, columns OF df) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION columnValues TAKING df AS DataFrame AND name AS String GIVING List<Int>.
+    CONSIDER findColumn(df, name)
+        WHEN Some(c)
+            GIVE values OF c.
+        WHEN None
+            GIVE List::Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION joinNames TAKING names AS List<String> GIVING String.
+    CONSIDER names
+        WHEN []
+            GIVE "".
+        WHEN Cons(n, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE n.
+                WHEN ANY
+                    GIVE n JOINED WITH ", " JOINED WITH joinNames(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION describe TAKING df AS DataFrame GIVING String.
+    LET names BE columnNames(df).
+    GIVE "DataFrame(rows=" JOINED WITH intToStr(rowCount(df)) JOINED WITH ", columns=[" JOINED WITH
+        joinNames(names) JOINED WITH "])".
+END FUNCTION.

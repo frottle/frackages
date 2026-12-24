@@ -2,284 +2,295 @@
 //
 // postgres - a small relational database written in Frottle.
 
-import "json";
+IDENTIFICATION DIVISION.
+PROGRAM-ID. postgres.
 
-struct Table {
-    name: String,
-    columns: List<String>,
-    rows: List<List<String>>,
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-struct Database {
-    tables: List<Table>,
-}
+IMPORT "json".
 
-fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
-    if i < 0 {
-        None
-    } else {
-        match xs {
-            Nil => None,
-            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
-        }
-    }
-}
+DEFINE RECORD Table WITH
+    name AS String,
+    columns AS List<String>,
+    rows AS List<List<String>>
+END RECORD.
 
-fn dbNew() -> Database {
-    Database { tables: Nil }
-}
+DEFINE RECORD Database WITH
+    tables AS List<Table>
+END RECORD.
 
-fn findTable(tables: List<Table>, name: String) -> Option<Table> {
-    match tables {
-        Nil => None,
-        Cons(t, rest) => if t.name == name { Some(t) } else { findTable(rest, name) },
-    }
-}
+PROCEDURE DIVISION.
 
-fn replaceTable(tables: List<Table>, newTable: Table) -> List<Table> {
-    match tables {
-        Nil => [newTable],
-        Cons(t, rest) => if t.name == newTable.name {
-            Cons(newTable, rest)
-        } else {
-            Cons(t, replaceTable(rest, newTable))
-        },
-    }
-}
+DEFINE FUNCTION listGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+    IF i IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE None.
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE Some(x).
+                OTHERWISE
+                    GIVE listGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn createTable(db: Database, name: String, columns: List<String>) -> Database {
-    match findTable(db.tables, name) {
-        Some(_) => error("postgres: table `" ++ name ++ "` already exists"),
-        None => Database {
-            tables: Cons(Table { name: name, columns: columns, rows: Nil }, db.tables),
-        },
-    }
-}
+DEFINE FUNCTION dbNew GIVING Database.
+    GIVE Database WITH tables AS Nil END WITH.
+END FUNCTION.
 
-fn requireTable(db: Database, name: String) -> Table {
-    match findTable(db.tables, name) {
-        Some(t) => t,
-        None => error("postgres: unknown table `" ++ name ++ "`"),
-    }
-}
+DEFINE FUNCTION findTable TAKING tables AS List<Table> AND name AS String GIVING Option<Table>.
+    CONSIDER tables
+        WHEN []
+            GIVE None.
+        WHEN Cons(t, rest)
+            IF name OF t IS EQUAL TO name THEN
+                GIVE Some(t).
+            OTHERWISE
+                GIVE findTable(rest, name).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn insertRow(db: Database, tableName: String, row: List<String>) -> Database {
-    let t = requireTable(db, tableName);
-    if length(row) != length(t.columns) {
-        error("postgres: expected " ++ intToStr(length(t.columns))
-            ++ " columns, got " ++ intToStr(length(row)))
-    } else {
-        let updated = Table { name: t.name, columns: t.columns, rows: append(t.rows, [row]) };
-        Database { tables: replaceTable(db.tables, updated) }
-    }
-}
+DEFINE FUNCTION replaceTable TAKING tables AS List<Table> AND newTable AS Table GIVING List<Table>.
+    CONSIDER tables
+        WHEN []
+            GIVE [newTable].
+        WHEN Cons(t, rest)
+            IF name OF t IS EQUAL TO name OF newTable THEN
+                GIVE Cons(newTable, rest).
+            OTHERWISE
+                GIVE Cons(t, replaceTable(rest, newTable)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn rowsOf(db: Database, tableName: String) -> List<List<String>> {
-    (requireTable(db, tableName)).rows
-}
+DEFINE FUNCTION createTable TAKING db AS Database AND name AS String AND columns AS List<String>
+    GIVING Database.
+    CONSIDER findTable(tables OF db, name)
+        WHEN Some(ANY)
+            GIVE error("postgres: table `" JOINED WITH name JOINED WITH "` already exists").
+        WHEN None
+            GIVE Database WITH tables AS Cons(Table WITH name AS name, columns AS columns, rows AS
+                Nil END WITH, tables OF db) END WITH.
+    END CONSIDER.
+END FUNCTION.
 
-fn columnIndexFrom(columns: List<String>, name: String, i: Int) -> Int {
-    match columns {
-        Nil => error("postgres: unknown column `" ++ name ++ "`"),
-        Cons(c, rest) => if c == name { i } else { columnIndexFrom(rest, name, i + 1) },
-    }
-}
+DEFINE FUNCTION requireTable TAKING db AS Database AND name AS String GIVING Table.
+    CONSIDER findTable(tables OF db, name)
+        WHEN Some(t)
+            GIVE t.
+        WHEN None
+            GIVE error("postgres: unknown table `" JOINED WITH name JOINED WITH "`").
+    END CONSIDER.
+END FUNCTION.
 
-fn columnIndex(columns: List<String>, name: String) -> Int {
-    columnIndexFrom(columns, name, 0)
-}
+DEFINE FUNCTION insertRow TAKING db AS Database AND tableName AS String AND row AS List<String>
+    GIVING Database.
+    LET t BE requireTable(db, tableName).
+    IF length(row) IS NOT EQUAL TO length(columns OF t) THEN
+        GIVE error("postgres: expected " JOINED WITH intToStr(length(columns OF t)) JOINED WITH
+            " columns, got " JOINED WITH intToStr(length(row))).
+    OTHERWISE
+        LET updated BE Table WITH name AS name OF t, columns AS columns OF t, rows AS append(rows OF
+            t, [row]) END WITH.
+        GIVE Database WITH tables AS replaceTable(tables OF db, updated) END WITH.
+    END IF.
+END FUNCTION.
 
-fn cellEquals(row: List<String>, idx: Int, value: String) -> Bool {
-    match listGet(row, idx) {
-        Some(c) => c == value,
-        None => false,
-    }
-}
+DEFINE FUNCTION rowsOf TAKING db AS Database AND tableName AS String GIVING List<List<String>>.
+    GIVE rows OF requireTable(db, tableName).
+END FUNCTION.
 
-fn setAt(xs: List<String>, i: Int, v: String) -> List<String> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => if i == 0 {
-            Cons(v, rest)
-        } else {
-            Cons(x, setAt(rest, i - 1, v))
-        },
-    }
-}
+DEFINE FUNCTION columnIndexFrom TAKING columns AS List<String> AND name AS String AND i AS Int
+    GIVING Int.
+    CONSIDER columns
+        WHEN []
+            GIVE error("postgres: unknown column `" JOINED WITH name JOINED WITH "`").
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO name THEN
+                GIVE i.
+            OTHERWISE
+                GIVE columnIndexFrom(rest, name, i PLUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn projectRows(rows: List<List<String>>, cols: List<Int>) -> List<List<String>> {
-    map(
-        |row: List<String>| map(
-            |i: Int| match listGet(row, i) {
-                Some(c) => c,
-                None => "",
-            },
-            cols
-        ),
-        rows
-    )
-}
+DEFINE FUNCTION columnIndex TAKING columns AS List<String> AND name AS String GIVING Int.
+    GIVE columnIndexFrom(columns, name, 0).
+END FUNCTION.
 
-fn selectAll(db: Database, tableName: String) -> List<List<String>> {
-    rowsOf(db, tableName)
-}
+DEFINE FUNCTION cellEquals TAKING row AS List<String> AND idx AS Int AND value AS String GIVING
+    Bool.
+    CONSIDER listGet(row, idx)
+        WHEN Some(c)
+            GIVE c IS EQUAL TO value.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
 
-fn selectColumns(db: Database, tableName: String, cols: List<String>) -> List<List<String>> {
-    let t = requireTable(db, tableName);
-    let idxs = map(|c: String| columnIndex(t.columns, c), cols);
-    projectRows(t.rows, idxs)
-}
+DEFINE FUNCTION setAt TAKING xs AS List<String> AND i AS Int AND v AS String GIVING List<String>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE Cons(v, rest).
+            OTHERWISE
+                GIVE Cons(x, setAt(rest, i MINUS 1, v)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn selectWhere(
-    db: Database,
-    tableName: String,
-    cols: List<String>,
-    whereCol: String,
-    whereVal: String,
-) -> List<List<String>> {
-    let t = requireTable(db, tableName);
-    let widx = columnIndex(t.columns, whereCol);
-    let matching = filter(|row: List<String>| cellEquals(row, widx, whereVal), t.rows);
-    let idxs = map(|c: String| columnIndex(t.columns, c), cols);
-    projectRows(matching, idxs)
-}
+DEFINE FUNCTION projectRows TAKING rows AS List<List<String>> AND cols AS List<Int> GIVING List<
+    List<String>>.
+    GIVE map(WITH row AS List<String> GIVE map(WITH i AS Int GIVE CONSIDER listGet(row, i) WHEN
+        Some(c) GIVE c WHEN None GIVE "" END CONSIDER, cols), rows).
+END FUNCTION.
 
-fn countRows(db: Database, tableName: String) -> Int {
-    length(rowsOf(db, tableName))
-}
+DEFINE FUNCTION selectAll TAKING db AS Database AND tableName AS String GIVING List<List<String>>.
+    GIVE rowsOf(db, tableName).
+END FUNCTION.
 
-fn deleteWhere(db: Database, tableName: String, column: String, value: String) -> Database {
-    let t = requireTable(db, tableName);
-    let idx = columnIndex(t.columns, column);
-    let kept = filter(|row: List<String>| !cellEquals(row, idx, value), t.rows);
-    let updated = Table { name: t.name, columns: t.columns, rows: kept };
-    Database { tables: replaceTable(db.tables, updated) }
-}
+DEFINE FUNCTION selectColumns TAKING db AS Database AND tableName AS String AND cols AS List<String>
+    GIVING List<List<String>>.
+    LET t BE requireTable(db, tableName).
+    LET idxs BE map(WITH c AS String GIVE columnIndex(columns OF t, c), cols).
+    GIVE projectRows(rows OF t, idxs).
+END FUNCTION.
 
-fn updateRow(
-    row: List<String>,
-    sidx: Int,
-    setVal: String,
-    widx: Int,
-    whereVal: String,
-) -> List<String> {
-    if cellEquals(row, widx, whereVal) {
-        setAt(row, sidx, setVal)
-    } else {
-        row
-    }
-}
+DEFINE FUNCTION selectWhere TAKING db AS Database AND tableName AS String AND cols AS List<String>
+    AND whereCol AS String AND whereVal AS String GIVING List<List<String>>.
+    LET t BE requireTable(db, tableName).
+    LET widx BE columnIndex(columns OF t, whereCol).
+    LET matching BE filter(WITH row AS List<String> GIVE cellEquals(row, widx, whereVal), rows OF
+        t).
+    LET idxs BE map(WITH c AS String GIVE columnIndex(columns OF t, c), cols).
+    GIVE projectRows(matching, idxs).
+END FUNCTION.
 
-fn updateWhere(
-    db: Database,
-    tableName: String,
-    setCol: String,
-    setVal: String,
-    whereCol: String,
-    whereVal: String,
-) -> Database {
-    let t = requireTable(db, tableName);
-    let sidx = columnIndex(t.columns, setCol);
-    let widx = columnIndex(t.columns, whereCol);
-    let rows = map(
-        |row: List<String>| updateRow(row, sidx, setVal, widx, whereVal),
-        t.rows
-    );
-    let updated = Table { name: t.name, columns: t.columns, rows: rows };
-    Database { tables: replaceTable(db.tables, updated) }
-}
+DEFINE FUNCTION countRows TAKING db AS Database AND tableName AS String GIVING Int.
+    GIVE length(rowsOf(db, tableName)).
+END FUNCTION.
 
-fn tableToJson(t: Table) -> JValue {
-    JObj([
-        ("name", JStr(t.name)),
-        ("columns", JArr(map(|c: String| JStr(c), t.columns))),
-        ("rows", JArr(map(
-            |r: List<String>| JArr(map(|c: String| JStr(c), r)),
-            t.rows
-        ))),
-    ])
-}
+DEFINE FUNCTION deleteWhere TAKING db AS Database AND tableName AS String AND column AS String AND
+    value AS String GIVING Database.
+    LET t BE requireTable(db, tableName).
+    LET idx BE columnIndex(columns OF t, column).
+    LET kept BE filter(WITH row AS List<String> GIVE NOT cellEquals(row, idx, value), rows OF t).
+    LET updated BE Table WITH name AS name OF t, columns AS columns OF t, rows AS kept END WITH.
+    GIVE Database WITH tables AS replaceTable(tables OF db, updated) END WITH.
+END FUNCTION.
 
-fn dbToJson(db: Database) -> JValue {
-    JObj([("tables", JArr(map(tableToJson, db.tables)))])
-}
+DEFINE FUNCTION updateRow TAKING row AS List<String> AND sidx AS Int AND setVal AS String AND widx
+    AS Int AND whereVal AS String GIVING List<String>.
+    IF cellEquals(row, widx, whereVal) THEN
+        GIVE setAt(row, sidx, setVal).
+    OTHERWISE
+        GIVE row.
+    END IF.
+END FUNCTION.
 
-fn jsonToString(v: JValue) -> String {
-    match v {
-        JStr(s) => s,
-        _ => error("postgres: expected string in json"),
-    }
-}
+DEFINE FUNCTION updateWhere TAKING db AS Database AND tableName AS String AND setCol AS String AND
+    setVal AS String AND whereCol AS String AND whereVal AS String GIVING Database.
+    LET t BE requireTable(db, tableName).
+    LET sidx BE columnIndex(columns OF t, setCol).
+    LET widx BE columnIndex(columns OF t, whereCol).
+    LET rows BE map(WITH row AS List<String> GIVE updateRow(row, sidx, setVal, widx, whereVal), rows
+        OF t).
+    LET updated BE Table WITH name AS name OF t, columns AS columns OF t, rows AS rows END WITH.
+    GIVE Database WITH tables AS replaceTable(tables OF db, updated) END WITH.
+END FUNCTION.
 
-fn jsonToStringList(v: JValue) -> List<String> {
-    match v {
-        JArr(xs) => map(jsonToString, xs),
-        _ => error("postgres: expected string array in json"),
-    }
-}
+DEFINE FUNCTION tableToJson TAKING t AS Table GIVING JValue.
+    GIVE JObj([("name", JStr(name OF t)), ("columns", JArr(map(WITH c AS String GIVE JStr(c),
+        columns OF t))), ("rows", JArr(map(WITH r AS List<String> GIVE JArr(map(WITH c AS String
+        GIVE JStr(c), r)), rows OF t)))]).
+END FUNCTION.
 
-fn jsonToRows(v: JValue) -> List<List<String>> {
-    match v {
-        JArr(xs) => map(jsonToStringList, xs),
-        _ => error("postgres: expected rows array in json"),
-    }
-}
+DEFINE FUNCTION dbToJson TAKING db AS Database GIVING JValue.
+    GIVE JObj([("tables", JArr(map(tableToJson, tables OF db)))]).
+END FUNCTION.
 
-fn jsonToTable(v: JValue) -> Table {
-    let name = match getField(v, "name") {
-        Some(x) => jsonToString(x),
-        None => error("postgres: table json missing name"),
-    };
-    let cols = match getField(v, "columns") {
-        Some(x) => jsonToStringList(x),
-        None => error("postgres: table json missing columns"),
-    };
-    let rows = match getField(v, "rows") {
-        Some(x) => jsonToRows(x),
-        None => error("postgres: table json missing rows"),
-    };
-    Table { name: name, columns: cols, rows: rows }
-}
+DEFINE FUNCTION jsonToString TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN ANY
+            GIVE error("postgres: expected string in json").
+    END CONSIDER.
+END FUNCTION.
 
-fn jsonToDb(v: JValue) -> Database {
-    match getField(v, "tables") {
-        Some(x) => match x {
-            JArr(xs) => Database { tables: map(jsonToTable, xs) },
-            _ => error("postgres: expected tables array"),
-        },
-        None => error("postgres: database json missing tables"),
-    }
-}
+DEFINE FUNCTION jsonToStringList TAKING v AS JValue GIVING List<String>.
+    CONSIDER v
+        WHEN JArr(xs)
+            GIVE map(jsonToString, xs).
+        WHEN ANY
+            GIVE error("postgres: expected string array in json").
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn saveDb(db: Database, path: String) -> Unit {
-    writeFile(path, renderJson(dbToJson(db)));
-    ()
-}
+DEFINE FUNCTION jsonToRows TAKING v AS JValue GIVING List<List<String>>.
+    CONSIDER v
+        WHEN JArr(xs)
+            GIVE map(jsonToStringList, xs).
+        WHEN ANY
+            GIVE error("postgres: expected rows array in json").
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn loadDb(path: String) -> Database {
-    let src = readFile(path);
-    jsonToDb(parseJson(src))
-}
+DEFINE FUNCTION jsonToTable TAKING v AS JValue GIVING Table.
+    LET name BE CONSIDER getField(v, "name") WHEN Some(x) GIVE jsonToString(x) WHEN None GIVE error(
+        "postgres: table json missing name") END CONSIDER.
+    LET cols BE CONSIDER getField(v, "columns") WHEN Some(x) GIVE jsonToStringList(x) WHEN None GIVE
+        error("postgres: table json missing columns") END CONSIDER.
+    LET rows BE CONSIDER getField(v, "rows") WHEN Some(x) GIVE jsonToRows(x) WHEN None GIVE error(
+        "postgres: table json missing rows") END CONSIDER.
+    GIVE Table WITH name AS name, columns AS cols, rows AS rows END WITH.
+END FUNCTION.
 
-#[unconfined]
-fn dbStateNew(db: Database) -> Space<Database> {
-    spaceNew(db)
-}
+DEFINE FUNCTION jsonToDb TAKING v AS JValue GIVING Database.
+    CONSIDER getField(v, "tables")
+        WHEN Some(x)
+            CONSIDER x
+                WHEN JArr(xs)
+                    GIVE Database WITH tables AS map(jsonToTable, xs) END WITH.
+                WHEN ANY
+                    GIVE error("postgres: expected tables array").
+            END CONSIDER.
+        WHEN None
+            GIVE error("postgres: database json missing tables").
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn dbStateGet(s: Space<Database>) -> Database {
-    spaceRead(s)
-}
+DEFINE UNCONFINED FUNCTION saveDb TAKING db AS Database AND path AS String GIVING Unit.
+    PERFORM writeFile(path, renderJson(dbToJson(db))).
+    GIVE().
+END FUNCTION.
 
-#[unconfined]
-fn dbStateSet(s: Space<Database>, db: Database) -> Unit {
-    spaceUpdate(s, db);
-    ()
-}
+DEFINE UNCONFINED FUNCTION loadDb TAKING path AS String GIVING Database.
+    LET src BE readFile(path).
+    GIVE jsonToDb(parseJson(src)).
+END FUNCTION.
 
-#[unconfined]
-fn dbStateTryGet(s: Space<Database>) -> Option<Database> {
-    spaceTryRead(s)
-}
+DEFINE UNCONFINED FUNCTION dbStateNew TAKING db AS Database GIVING Space<Database>.
+    GIVE spaceNew(db).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION dbStateGet TAKING s AS Space<Database> GIVING Database.
+    GIVE spaceRead(s).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION dbStateSet TAKING s AS Space<Database> AND db AS Database GIVING Unit.
+    PERFORM spaceUpdate(s, db).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION dbStateTryGet TAKING s AS Space<Database> GIVING Option<Database>.
+    GIVE spaceTryRead(s).
+END FUNCTION.

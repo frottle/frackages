@@ -2,116 +2,138 @@
 //
 // random - deterministic PRNG written in Frottle.
 
-struct Rng {
-    state: Int,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. random.
 
-fn normalizeSeed(seed: Int) -> Int {
-    let s = seed % 2147483647;
-    if s <= 0 { s + 2147483647 } else { s }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn rngNew(seed: Int) -> Rng {
-    Rng { state: normalizeSeed(seed) }
-}
+DEFINE RECORD Rng WITH
+    state AS Int
+END RECORD.
 
-fn rngNext(r: Rng) -> (Int, Rng) {
-    let next = (r.state * 48271) % 2147483647;
-    (next, Rng { state: next })
-}
+PROCEDURE DIVISION.
 
-fn rngInt(r: Rng, lo: Int, hi: Int) -> (Int, Rng) {
-    if lo >= hi {
-        error("random: rngInt requires lo < hi")
-    } else {
-        let (v, r2) = rngNext(r);
-        (lo + (v % (hi - lo)), r2)
-    }
-}
+DEFINE FUNCTION normalizeSeed TAKING seed AS Int GIVING Int.
+    LET s BE seed MODULO 2147483647.
+    IF s IS AT MOST 0 THEN
+        GIVE s PLUS 2147483647.
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
 
-fn rngFloat(r: Rng) -> (Float, Rng) {
-    let (v, r2) = rngNext(r);
-    (intToFloat(v) / 2147483647.0, r2)
-}
+DEFINE FUNCTION rngNew TAKING seed AS Int GIVING Rng.
+    GIVE Rng WITH state AS normalizeSeed(seed) END WITH.
+END FUNCTION.
 
-fn rngBool(r: Rng) -> (Bool, Rng) {
-    let (v, r2) = rngNext(r);
-    (v % 2 == 0, r2)
-}
+DEFINE FUNCTION rngNext TAKING r AS Rng GIVING (Int, Rng).
+    LET next BE state OF r TIMES 48271 MODULO 2147483647.
+    GIVE (next, Rng WITH state AS next END WITH).
+END FUNCTION.
 
-fn rngListIntsLoop(r: Rng, n: Int, lo: Int, hi: Int, acc: List<Int>) -> List<Int> {
-    if n <= 0 {
-        reverse(acc)
-    } else {
-        let (v, r2) = rngInt(r, lo, hi);
-        rngListIntsLoop(r2, n - 1, lo, hi, Cons(v, acc))
-    }
-}
+DEFINE FUNCTION rngInt TAKING r AS Rng AND lo AS Int AND hi AS Int GIVING (Int, Rng).
+    IF lo IS AT LEAST hi THEN
+        GIVE error("random: rngInt requires lo < hi").
+    OTHERWISE
+        LET (v, r2) BE rngNext(r).
+        GIVE (lo PLUS v MODULO (hi MINUS lo), r2).
+    END IF.
+END FUNCTION.
 
-fn rngListInts(n: Int, lo: Int, hi: Int, seed: Int) -> List<Int> {
-    rngListIntsLoop(rngNew(seed), n, lo, hi, Nil)
-}
+DEFINE FUNCTION rngFloat TAKING r AS Rng GIVING (Float, Rng).
+    LET (v, r2) BE rngNext(r).
+    GIVE (intToFloat(v) DIVIDED BY 2147483647.0, r2).
+END FUNCTION.
 
-fn rngListFloatsLoop(r: Rng, n: Int, acc: List<Float>) -> List<Float> {
-    if n <= 0 {
-        reverse(acc)
-    } else {
-        let (v, r2) = rngFloat(r);
-        rngListFloatsLoop(r2, n - 1, Cons(v, acc))
-    }
-}
+DEFINE FUNCTION rngBool TAKING r AS Rng GIVING (Bool, Rng).
+    LET (v, r2) BE rngNext(r).
+    GIVE (v MODULO 2 IS EQUAL TO 0, r2).
+END FUNCTION.
 
-fn rngListFloats(n: Int, seed: Int) -> List<Float> {
-    rngListFloatsLoop(rngNew(seed), n, Nil)
-}
+DEFINE FUNCTION rngListIntsLoop TAKING r AS Rng AND n AS Int AND lo AS Int AND hi AS Int AND acc AS
+    List<Int> GIVING List<Int>.
+    IF n IS AT MOST 0 THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET (v, r2) BE rngInt(r, lo, hi).
+        GIVE rngListIntsLoop(r2, n MINUS 1, lo, hi, Cons(v, acc)).
+    END IF.
+END FUNCTION.
 
-fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
-    if i < 0 {
-        None
-    } else {
-        match xs {
-            Nil => None,
-            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
-        }
-    }
-}
+DEFINE FUNCTION rngListInts TAKING n AS Int AND lo AS Int AND hi AS Int AND seed AS Int GIVING List<
+    Int>.
+    GIVE rngListIntsLoop(rngNew(seed), n, lo, hi, Nil).
+END FUNCTION.
 
-fn rngChoice<T>(seed: Int, xs: List<T>) -> Option<T> {
-    let n = length(xs);
-    if n == 0 {
-        None
-    } else {
-        let (i, _) = rngInt(rngNew(seed), 0, n);
-        listGet(xs, i)
-    }
-}
+DEFINE FUNCTION rngListFloatsLoop TAKING r AS Rng AND n AS Int AND acc AS List<Float> GIVING List<
+    Float>.
+    IF n IS AT MOST 0 THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET (v, r2) BE rngFloat(r).
+        GIVE rngListFloatsLoop(r2, n MINUS 1, Cons(v, acc)).
+    END IF.
+END FUNCTION.
 
-fn rngShuffleLoop<T>(r: Rng, pool: List<T>, acc: List<T>) -> List<T> {
-    match pool {
-        Nil => acc,
-        Cons(_, _) => {
-            let (i, r2) = rngInt(r, 0, length(pool));
-            let chosen = match listGet(pool, i) {
-                Some(x) => x,
-                None => error("random: shuffle index out of range"),
-            };
-            let rest = removeAt(pool, i);
-            rngShuffleLoop(r2, rest, Cons(chosen, acc))
-        },
-    }
-}
+DEFINE FUNCTION rngListFloats TAKING n AS Int AND seed AS Int GIVING List<Float>.
+    GIVE rngListFloatsLoop(rngNew(seed), n, Nil).
+END FUNCTION.
 
-fn removeAt<T>(xs: List<T>, i: Int) -> List<T> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => if i == 0 {
-            rest
-        } else {
-            Cons(x, removeAt(rest, i - 1))
-        },
-    }
-}
+DEFINE FUNCTION listGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+    IF i IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE None.
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE Some(x).
+                OTHERWISE
+                    GIVE listGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn rngShuffle<T>(seed: Int, xs: List<T>) -> List<T> {
-    reverse(rngShuffleLoop(rngNew(seed), xs, Nil))
-}
+DEFINE FUNCTION rngChoice<T> TAKING seed AS Int AND xs AS List<T> GIVING Option<T>.
+    LET n BE length(xs).
+    IF n IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET (i, ANY) BE rngInt(rngNew(seed), 0, n).
+        GIVE listGet(xs, i).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION rngShuffleLoop<T> TAKING r AS Rng AND pool AS List<T> AND acc AS List<T> GIVING
+    List<T>.
+    CONSIDER pool
+        WHEN []
+            GIVE acc.
+        WHEN Cons(ANY, ANY)
+            LET (i, r2) BE rngInt(r, 0, length(pool)).
+            LET chosen BE CONSIDER listGet(pool, i) WHEN Some(x) GIVE x WHEN None GIVE error(
+                "random: shuffle index out of range") END CONSIDER.
+            LET rest BE removeAt(pool, i).
+            GIVE rngShuffleLoop(r2, rest, Cons(chosen, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION removeAt<T> TAKING xs AS List<T> AND i AS Int GIVING List<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE rest.
+            OTHERWISE
+                GIVE Cons(x, removeAt(rest, i MINUS 1)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION rngShuffle<T> TAKING seed AS Int AND xs AS List<T> GIVING List<T>.
+    GIVE reverse(rngShuffleLoop(rngNew(seed), xs, Nil)).
+END FUNCTION.

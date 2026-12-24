@@ -2,163 +2,197 @@
 //
 // regex - tiny regex engine written in Frottle (literals, ., *, +, ?, ^, $).
 
-enum Re {
-    REmpty,
-    REnd,
-    RLit(String),
-    RDot,
-    RStar(Re),
-    RPlus(Re),
-    ROpt(Re),
-    RSeq(Re, Re),
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. regex.
 
-fn flatMapList<T, U>(f: fn(T) -> List<U>, xs: List<T>) -> List<U> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => append(f(x), flatMapList(f, rest)),
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn parseReChars(cs: List<String>) -> (Re, List<String>) {
-    parseReSeq(cs)
-}
+DEFINE TYPE Re IS ONE OF
+    REmpty
+    OR REnd
+    OR RLit OF String
+    OR RDot
+    OR RStar OF Re
+    OR RPlus OF Re
+    OR ROpt OF Re
+    OR RSeq OF Re AND Re
+END TYPE.
 
-fn parseReSeq(cs: List<String>) -> (Re, List<String>) {
-    match cs {
-        Nil => (REmpty, Nil),
-        Cons(c, rest) => {
-            if c == "$" {
-                match rest {
-                    Nil => (REnd, Nil),
-                    _ => {
-                        let (tail, _) = parseReSeq(rest);
-                        (RSeq(REnd, tail), Nil)
-                    },
-                }
-            } else {
-                let (atom, r1) = parseReAtom(c, rest);
-                match r1 {
-                    Nil => (atom, Nil),
-                    Cons(_, _) => {
-                        let (tail, r2) = parseReSeq(r1);
-                        (RSeq(atom, tail), r2)
-                    },
-                }
-            }
-        },
-    }
-}
+PROCEDURE DIVISION.
 
-fn parseReAtom(c: String, rest: List<String>) -> (Re, List<String>) {
-    let base = if c == "." { RDot } else { RLit(c) };
-    match rest {
-        Nil => (base, Nil),
-        Cons(q, r2) => if q == "*" {
-            (RStar(base), r2)
-        } else if q == "+" {
-            (RPlus(base), r2)
-        } else if q == "?" {
-            (ROpt(base), r2)
-        } else {
-            (base, rest)
-        },
-    }
-}
+DEFINE FUNCTION flatMapList<T, U> TAKING f AS FUNCTION TAKING T GIVING List<U> AND xs AS List<T>
+    GIVING List<U>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            GIVE append(f(x), flatMapList(f, rest)).
+    END CONSIDER.
+END FUNCTION.
 
-fn parseRegex(pattern: String) -> Re {
-    let cs = strChars(pattern);
-    let cs2 = match cs {
-        Cons(c, rest) => if c == "^" { rest } else { cs },
-        Nil => Nil,
-    };
-    let (re, _) = parseReChars(cs2);
-    re
-}
+DEFINE FUNCTION parseReChars TAKING cs AS List<String> GIVING (Re, List<String>).
+    GIVE parseReSeq(cs).
+END FUNCTION.
 
-fn matchLit(c: String, txt: List<String>) -> List<List<String>> {
-    match txt {
-        Nil => Nil,
-        Cons(t, rest) => if t == c { [rest] } else { Nil },
-    }
-}
+DEFINE FUNCTION parseReSeq TAKING cs AS List<String> GIVING (Re, List<String>).
+    CONSIDER cs
+        WHEN []
+            GIVE (REmpty, Nil).
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "$" THEN
+                CONSIDER rest
+                    WHEN []
+                        GIVE (REnd, Nil).
+                    WHEN ANY
+                        LET (tail, ANY) BE parseReSeq(rest).
+                        GIVE (RSeq(REnd, tail), Nil).
+                END CONSIDER.
+            OTHERWISE
+                LET (atom, r1) BE parseReAtom(c, rest).
+                CONSIDER r1
+                    WHEN []
+                        GIVE (atom, Nil).
+                    WHEN Cons(ANY, ANY)
+                        LET (tail, r2) BE parseReSeq(r1).
+                        GIVE (RSeq(atom, tail), r2).
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn matchDot(txt: List<String>) -> List<List<String>> {
-    match txt {
-        Nil => Nil,
-        Cons(_, rest) => [rest],
-    }
-}
+DEFINE FUNCTION parseReAtom TAKING c AS String AND rest AS List<String> GIVING (Re, List<String>).
+    LET base BE IF c IS EQUAL TO "." THEN DO GIVE RDot. END DO OTHERWISE DO GIVE RLit(c). END DO END
+        IF.
+    CONSIDER rest
+        WHEN []
+            GIVE (base, Nil).
+        WHEN Cons(q, r2)
+            IF q IS EQUAL TO "*" THEN
+                GIVE (RStar(base), r2).
+            OTHERWISE
+            IF q IS EQUAL TO "+" THEN
+                GIVE (RPlus(base), r2).
+            OTHERWISE
+            IF q IS EQUAL TO "?" THEN
+                GIVE (ROpt(base), r2).
+            OTHERWISE
+                GIVE (base, rest).
+            END IF.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn matchEnd(txt: List<String>) -> List<List<String>> {
-    match txt {
-        Nil => [Nil],
-        _ => Nil,
-    }
-}
+DEFINE FUNCTION parseRegex TAKING pattern AS String GIVING Re.
+    LET cs BE strChars(pattern).
+    LET cs2 BE CONSIDER cs WHEN Cons(c, rest) GIVE IF c IS EQUAL TO "^" THEN DO GIVE rest. END DO
+        OTHERWISE DO GIVE cs. END DO END IF WHEN [] GIVE Nil END CONSIDER.
+    LET (re, ANY) BE parseReChars(cs2).
+    GIVE re.
+END FUNCTION.
 
-fn matchRe(re: Re, txt: List<String>) -> List<List<String>> {
-    match re {
-        REmpty => [txt],
-        REnd => matchEnd(txt),
-        RLit(c) => matchLit(c, txt),
-        RDot => matchDot(txt),
-        _ => matchCompound(re, txt),
-    }
-}
+DEFINE FUNCTION matchLit TAKING c AS String AND txt AS List<String> GIVING List<List<String>>.
+    CONSIDER txt
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(t, rest)
+            IF t IS EQUAL TO c THEN
+                GIVE [rest].
+            OTHERWISE
+                GIVE Nil.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn matchCompound(re: Re, txt: List<String>) -> List<List<String>> {
-    match re {
-        RSeq(a, b) => {
-            let mids = matchRe(a, txt);
-            flatMapList(|mid: List<String>| matchRe(b, mid), mids)
-        },
-        ROpt(a) => append([txt], matchRe(a, txt)),
-        RPlus(a) => matchRe(RSeq(a, RStar(a)), txt),
-        RStar(a) => starResults(a, txt, length(txt)),
-        _ => Nil,
-    }
-}
+DEFINE FUNCTION matchDot TAKING txt AS List<String> GIVING List<List<String>>.
+    CONSIDER txt
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(ANY, rest)
+            GIVE [rest].
+    END CONSIDER.
+END FUNCTION.
 
-fn starResults(a: Re, txt: List<String>, limit: Int) -> List<List<String>> {
-    let one = matchRe(a, txt);
-    let deeper = filter(
-        |rem: List<String>| length(rem) < limit,
-        one
-    );
-    let more = flatMapList(|rem: List<String>| starResults(a, rem, length(rem)), deeper);
-    append([txt], more)
-}
+DEFINE FUNCTION matchEnd TAKING txt AS List<String> GIVING List<List<String>>.
+    CONSIDER txt
+        WHEN []
+            GIVE [Nil].
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
 
-fn isFullMatch(re: Re, txt: List<String>) -> Bool {
-    let rems = matchRe(re, txt);
-    any(|rem: List<String>| length(rem) == 0, rems)
-}
+DEFINE FUNCTION matchRe TAKING re AS Re AND txt AS List<String> GIVING List<List<String>>.
+    CONSIDER re
+        WHEN REmpty
+            GIVE [txt].
+        WHEN REnd
+            GIVE matchEnd(txt).
+        WHEN RLit(c)
+            GIVE matchLit(c, txt).
+        WHEN RDot
+            GIVE matchDot(txt).
+        WHEN ANY
+            GIVE matchCompound(re, txt).
+    END CONSIDER.
+END FUNCTION.
 
-fn isPrefixMatch(re: Re, txt: List<String>) -> Bool {
-    let rems = matchRe(re, txt);
-    length(rems) > 0
-}
+DEFINE FUNCTION matchCompound TAKING re AS Re AND txt AS List<String> GIVING List<List<String>>.
+    CONSIDER re
+        WHEN RSeq(a, b)
+            LET mids BE matchRe(a, txt).
+            GIVE flatMapList(WITH mid AS List<String> GIVE matchRe(b, mid), mids).
+        WHEN ROpt(a)
+            GIVE append([txt], matchRe(a, txt)).
+        WHEN RPlus(a)
+            GIVE matchRe(RSeq(a, RStar(a)), txt).
+        WHEN RStar(a)
+            GIVE starResults(a, txt, length(txt)).
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
 
-fn suffixes(cs: List<String>) -> List<List<String>> {
-    match cs {
-        Nil => [Nil],
-        Cons(_, rest) => Cons(cs, suffixes(rest)),
-    }
-}
+DEFINE FUNCTION starResults TAKING a AS Re AND txt AS List<String> AND limit AS Int GIVING List<
+    List<String>>.
+    LET one BE matchRe(a, txt).
+    LET deeper BE filter(WITH rem AS List<String> GIVE length(rem) IS LESS THAN limit, one).
+    LET more BE flatMapList(WITH rem AS List<String> GIVE starResults(a, rem, length(rem)), deeper).
+    GIVE append([txt], more).
+END FUNCTION.
 
-fn regexMatch(pattern: String, text: String) -> Bool {
-    let re = parseRegex(pattern);
-    isFullMatch(re, strChars(text))
-}
+DEFINE FUNCTION isFullMatch TAKING re AS Re AND txt AS List<String> GIVING Bool.
+    LET rems BE matchRe(re, txt).
+    GIVE any(WITH rem AS List<String> GIVE length(rem) IS EQUAL TO 0, rems).
+END FUNCTION.
 
-fn regexSearch(pattern: String, text: String) -> Bool {
-    let anchored = strStartsWith(pattern, "^");
-    let re = parseRegex(pattern);
-    let cs = strChars(text);
-    if anchored {
-        isPrefixMatch(re, cs)
-    } else {
-        any(|suf: List<String>| isPrefixMatch(re, suf), suffixes(cs))
-    }
-}
+DEFINE FUNCTION isPrefixMatch TAKING re AS Re AND txt AS List<String> GIVING Bool.
+    LET rems BE matchRe(re, txt).
+    GIVE length(rems) IS GREATER THAN 0.
+END FUNCTION.
+
+DEFINE FUNCTION suffixes TAKING cs AS List<String> GIVING List<List<String>>.
+    CONSIDER cs
+        WHEN []
+            GIVE [Nil].
+        WHEN Cons(ANY, rest)
+            GIVE Cons(cs, suffixes(rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION regexMatch TAKING pattern AS String AND text AS String GIVING Bool.
+    LET re BE parseRegex(pattern).
+    GIVE isFullMatch(re, strChars(text)).
+END FUNCTION.
+
+DEFINE FUNCTION regexSearch TAKING pattern AS String AND text AS String GIVING Bool.
+    LET anchored BE strStartsWith(pattern, "^").
+    LET re BE parseRegex(pattern).
+    LET cs BE strChars(text).
+    IF anchored THEN
+        GIVE isPrefixMatch(re, cs).
+    OTHERWISE
+        GIVE any(WITH suf AS List<String> GIVE isPrefixMatch(re, suf), suffixes(cs)).
+    END IF.
+END FUNCTION.

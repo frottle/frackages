@@ -2,64 +2,75 @@
 //
 // sets - persistent set operations written in Frottle.
 
-fn setFromList<T>(xs: List<T>) -> List<T> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => if elem(x, rest) {
-            setFromList(rest)
-        } else {
-            Cons(x, setFromList(rest))
-        },
-    }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. sets.
 
-fn setInsert<T>(s: List<T>, x: T) -> List<T> {
-    if elem(x, s) { s } else { Cons(x, s) }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn setContains<T>(s: List<T>, x: T) -> Bool {
-    elem(x, s)
-}
+PROCEDURE DIVISION.
 
-fn setRemove<T>(s: List<T>, x: T) -> List<T> {
-    filter(|y: T| y != x, s)
-}
+DEFINE FUNCTION setFromList<T> TAKING xs AS List<T> GIVING List<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF elem(x, rest) THEN
+                GIVE setFromList(rest).
+            OTHERWISE
+                GIVE Cons(x, setFromList(rest)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-fn setUnion<T>(a: List<T>, b: List<T>) -> List<T> {
-    foldl(|acc: List<T>, x: T| setInsert(acc, x), a, b)
-}
+DEFINE FUNCTION setInsert<T> TAKING s AS List<T> AND x AS T GIVING List<T>.
+    IF elem(x, s) THEN
+        GIVE s.
+    OTHERWISE
+        GIVE Cons(x, s).
+    END IF.
+END FUNCTION.
 
-fn setIntersection<T>(a: List<T>, b: List<T>) -> List<T> {
-    filter(|x: T| elem(x, b), a)
-}
+DEFINE FUNCTION setContains<T> TAKING s AS List<T> AND x AS T GIVING Bool.
+    GIVE elem(x, s).
+END FUNCTION.
 
-fn setDifference<T>(a: List<T>, b: List<T>) -> List<T> {
-    filter(|x: T| !elem(x, b), a)
-}
+DEFINE FUNCTION setRemove<T> TAKING s AS List<T> AND x AS T GIVING List<T>.
+    GIVE filter(WITH y AS T GIVE y IS NOT EQUAL TO x, s).
+END FUNCTION.
 
-fn setSymmetricDifference<T>(a: List<T>, b: List<T>) -> List<T> {
-    append(
-        setDifference(a, b),
-        setDifference(b, a)
-    )
-}
+DEFINE FUNCTION setUnion<T> TAKING a AS List<T> AND b AS List<T> GIVING List<T>.
+    GIVE foldl(WITH acc AS List<T> AND x AS T GIVE setInsert(acc, x), a, b).
+END FUNCTION.
 
-fn setSubset<T>(a: List<T>, b: List<T>) -> Bool {
-    all(|x: T| elem(x, b), a)
-}
+DEFINE FUNCTION setIntersection<T> TAKING a AS List<T> AND b AS List<T> GIVING List<T>.
+    GIVE filter(WITH x AS T GIVE elem(x, b), a).
+END FUNCTION.
 
-fn setDisjoint<T>(a: List<T>, b: List<T>) -> Bool {
-    !any(|x: T| elem(x, b), a)
-}
+DEFINE FUNCTION setDifference<T> TAKING a AS List<T> AND b AS List<T> GIVING List<T>.
+    GIVE filter(WITH x AS T GIVE NOT elem(x, b), a).
+END FUNCTION.
 
-fn setSize<T>(s: List<T>) -> Int {
-    length(s)
-}
+DEFINE FUNCTION setSymmetricDifference<T> TAKING a AS List<T> AND b AS List<T> GIVING List<T>.
+    GIVE append(setDifference(a, b), setDifference(b, a)).
+END FUNCTION.
 
-fn setToList<T>(s: List<T>) -> List<T> {
-    s
-}
+DEFINE FUNCTION setSubset<T> TAKING a AS List<T> AND b AS List<T> GIVING Bool.
+    GIVE all(WITH x AS T GIVE elem(x, b), a).
+END FUNCTION.
 
-fn setMap<T, U>(f: fn(T) -> U, s: List<T>) -> List<U> {
-    setFromList(map(f, s))
-}
+DEFINE FUNCTION setDisjoint<T> TAKING a AS List<T> AND b AS List<T> GIVING Bool.
+    GIVE NOT any(WITH x AS T GIVE elem(x, b), a).
+END FUNCTION.
+
+DEFINE FUNCTION setSize<T> TAKING s AS List<T> GIVING Int.
+    GIVE length(s).
+END FUNCTION.
+
+DEFINE FUNCTION setToList<T> TAKING s AS List<T> GIVING List<T>.
+    GIVE s.
+END FUNCTION.
+
+DEFINE FUNCTION setMap<T, U> TAKING f AS FUNCTION TAKING T GIVING U AND s AS List<T> GIVING List<U>.
+    GIVE setFromList(map(f, s)).
+END FUNCTION.

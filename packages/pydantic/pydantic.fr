@@ -2,123 +2,148 @@
 //
 // pydantic - schema validation written in Frottle.
 
-enum Schema {
-    SInt,
-    SStr,
-    SBool,
-    SList(Schema),
-    SRecord(List<(String, Schema)>),
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. pydantic.
 
-enum PValue {
-    PInt(Int),
-    PStr(String),
-    PBool(Bool),
-    PList(List<PValue>),
-    PRecord(List<(String, PValue)>),
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn validateInt(value: PValue) -> Bool {
-    match value {
-        PInt(_) => true,
-        _ => false,
-    }
-}
+DEFINE TYPE Schema IS ONE OF
+    SInt
+    OR SStr
+    OR SBool
+    OR SList OF Schema
+    OR SRecord OF List<(String, Schema)>
+END TYPE.
 
-fn validateStr(value: PValue) -> Bool {
-    match value {
-        PStr(_) => true,
-        _ => false,
-    }
-}
+DEFINE TYPE PValue IS ONE OF
+    PInt OF Int
+    OR PStr OF String
+    OR PBool OF Bool
+    OR PList OF List<PValue>
+    OR PRecord OF List<(String, PValue)>
+END TYPE.
 
-fn validateBool(value: PValue) -> Bool {
-    match value {
-        PBool(_) => true,
-        _ => false,
-    }
-}
+PROCEDURE DIVISION.
 
-fn validateList(itemSchema: Schema, value: PValue) -> Bool {
-    match value {
-        PList(items) => all(|item: PValue| validate(itemSchema, item), items),
-        _ => false,
-    }
-}
+DEFINE FUNCTION validateInt TAKING value AS PValue GIVING Bool.
+    CONSIDER value
+        WHEN PInt(ANY)
+            GIVE TRUE.
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
 
-fn validateRecord(fields: List<(String, Schema)>, value: PValue) -> Bool {
-    match value {
-        PRecord(values) => all(
-            |field: (String, Schema)| match lookup(field.0, values) {
-                Some(v) => validate(field.1, v),
-                None => false,
-            },
-            fields
-        ),
-        _ => false,
-    }
-}
+DEFINE FUNCTION validateStr TAKING value AS PValue GIVING Bool.
+    CONSIDER value
+        WHEN PStr(ANY)
+            GIVE TRUE.
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
 
-fn validate(schema: Schema, value: PValue) -> Bool {
-    match schema {
-        SInt => validateInt(value),
-        SStr => validateStr(value),
-        SBool => validateBool(value),
-        SList(itemSchema) => validateList(itemSchema, value),
-        SRecord(fields) => validateRecord(fields, value),
-    }
-}
+DEFINE FUNCTION validateBool TAKING value AS PValue GIVING Bool.
+    CONSIDER value
+        WHEN PBool(ANY)
+            GIVE TRUE.
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
 
-fn fieldNames(fields: List<(String, Schema)>) -> List<String> {
-    map(|f: (String, Schema)| f.0, fields)
-}
+DEFINE FUNCTION validateList TAKING itemSchema AS Schema AND value AS PValue GIVING Bool.
+    CONSIDER value
+        WHEN PList(items)
+            GIVE all(WITH item AS PValue GIVE validate(itemSchema, item), items).
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
 
-fn hasAllFields(value: PValue, required: List<String>) -> Bool {
-    match value {
-        PRecord(values) => all(
-            |name: String| match lookup(name, values) {
-                Some(_) => true,
-                None => false,
-            },
-            required
-        ),
-        _ => false,
-    }
-}
+DEFINE FUNCTION validateRecord TAKING fields AS List<(String, Schema)> AND value AS PValue GIVING
+    Bool.
+    CONSIDER value
+        WHEN PRecord(values)
+            GIVE all(WITH field AS (String, Schema) GIVE CONSIDER lookup(ITEM 0 OF field, values)
+                WHEN Some(v) GIVE validate(ITEM 1 OF field, v) WHEN None GIVE FALSE END CONSIDER,
+                fields).
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
 
-fn strictValidate(schema: Schema, value: PValue) -> Bool {
-    match schema {
-        SRecord(fields) => match value {
-            PRecord(values) => {
-                let required = fieldNames(fields);
-                hasAllFields(value, required) && validate(schema, value)
-                    && all(
-                        |entry: (String, PValue)| elem(entry.0, required),
-                        values
-                    )
-            },
-            _ => false,
-        },
-        _ => validate(schema, value),
-    }
-}
+DEFINE FUNCTION validate TAKING schema AS Schema AND value AS PValue GIVING Bool.
+    CONSIDER schema
+        WHEN SInt
+            GIVE validateInt(value).
+        WHEN SStr
+            GIVE validateStr(value).
+        WHEN SBool
+            GIVE validateBool(value).
+        WHEN SList(itemSchema)
+            GIVE validateList(itemSchema, value).
+        WHEN SRecord(fields)
+            GIVE validateRecord(fields, value).
+    END CONSIDER.
+END FUNCTION.
 
-fn describeSchema(schema: Schema) -> String {
-    match schema {
-        SInt => "Int",
-        SStr => "String",
-        SBool => "Bool",
-        SList(item) => "List<" ++ describeSchema(item) ++ ">",
-        SRecord(fields) => "Record(" ++ joinFieldNames(fieldNames(fields)) ++ ")",
-    }
-}
+DEFINE FUNCTION fieldNames TAKING fields AS List<(String, Schema)> GIVING List<String>.
+    GIVE map(WITH f AS (String, Schema) GIVE ITEM 0 OF f, fields).
+END FUNCTION.
 
-fn joinFieldNames(names: List<String>) -> String {
-    match names {
-        Nil => "",
-        Cons(n, rest) => match rest {
-            Nil => n,
-            _ => n ++ ", " ++ joinFieldNames(rest),
-        },
-    }
-}
+DEFINE FUNCTION hasAllFields TAKING value AS PValue AND required AS List<String> GIVING Bool.
+    CONSIDER value
+        WHEN PRecord(values)
+            GIVE all(WITH name AS String GIVE CONSIDER lookup(name, values) WHEN Some(ANY) GIVE TRUE
+                WHEN None GIVE FALSE END CONSIDER, required).
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION strictValidate TAKING schema AS Schema AND value AS PValue GIVING Bool.
+    CONSIDER schema
+        WHEN SRecord(fields)
+            CONSIDER value
+                WHEN PRecord(values)
+                    LET required BE fieldNames(fields).
+                    GIVE hasAllFields(value, required) AND validate(schema, value) AND all(WITH
+                        entry AS (String, PValue) GIVE elem(ITEM 0 OF entry, required), values).
+                WHEN ANY
+                    GIVE FALSE.
+            END CONSIDER.
+        WHEN ANY
+            GIVE validate(schema, value).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION describeSchema TAKING schema AS Schema GIVING String.
+    CONSIDER schema
+        WHEN SInt
+            GIVE "Int".
+        WHEN SStr
+            GIVE "String".
+        WHEN SBool
+            GIVE "Bool".
+        WHEN SList(item)
+            GIVE "List<" JOINED WITH describeSchema(item) JOINED WITH ">".
+        WHEN SRecord(fields)
+            GIVE "Record(" JOINED WITH joinFieldNames(fieldNames(fields)) JOINED WITH ")".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION joinFieldNames TAKING names AS List<String> GIVING String.
+    CONSIDER names
+        WHEN []
+            GIVE "".
+        WHEN Cons(n, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE n.
+                WHEN ANY
+                    GIVE n JOINED WITH ", " JOINED WITH joinFieldNames(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.

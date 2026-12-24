@@ -2,149 +2,171 @@
 //
 // statistics - descriptive statistics written in Frottle.
 
-fn sumFloatList(xs: List<Float>) -> Float {
-    foldl(|acc: Float, x: Float| acc + x, 0.0, xs)
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. statistics.
 
-fn mean(xs: List<Float>) -> Float {
-    let n = length(xs);
-    if n == 0 { 0.0 } else { sumFloatList(xs) / intToFloat(n) }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn mergeFloats(a: List<Float>, b: List<Float>) -> List<Float> {
-    match a {
-        Nil => b,
-        Cons(x, xr) => match b {
-            Nil => a,
-            Cons(y, yr) => if x <= y {
-                Cons(x, mergeFloats(xr, b))
-            } else {
-                Cons(y, mergeFloats(a, yr))
-            },
-        },
-    }
-}
+PROCEDURE DIVISION.
 
-fn takeN<T>(n: Int, xs: List<T>) -> List<T> {
-    if n <= 0 {
-        Nil
-    } else {
-        match xs {
-            Nil => Nil,
-            Cons(x, rest) => Cons(x, takeN(n - 1, rest)),
-        }
-    }
-}
+DEFINE FUNCTION sumFloatList TAKING xs AS List<Float> GIVING Float.
+    GIVE foldl(WITH acc AS Float AND x AS Float GIVE acc PLUS x, 0.0, xs).
+END FUNCTION.
 
-fn dropN<T>(n: Int, xs: List<T>) -> List<T> {
-    if n <= 0 {
-        xs
-    } else {
-        match xs {
-            Nil => Nil,
-            Cons(_, rest) => dropN(n - 1, rest),
-        }
-    }
-}
+DEFINE FUNCTION mean TAKING xs AS List<Float> GIVING Float.
+    LET n BE length(xs).
+    IF n IS EQUAL TO 0 THEN
+        GIVE 0.0.
+    OTHERWISE
+        GIVE sumFloatList(xs) DIVIDED BY intToFloat(n).
+    END IF.
+END FUNCTION.
 
-fn sortFloats(xs: List<Float>) -> List<Float> {
-    let n = length(xs);
-    if n <= 1 {
-        xs
-    } else {
-        let half = n / 2;
-        mergeFloats(sortFloats(takeN(half, xs)), sortFloats(dropN(half, xs)))
-    }
-}
+DEFINE FUNCTION mergeFloats TAKING a AS List<Float> AND b AS List<Float> GIVING List<Float>.
+    CONSIDER a
+        WHEN []
+            GIVE b.
+        WHEN Cons(x, xr)
+            CONSIDER b
+                WHEN []
+                    GIVE a.
+                WHEN Cons(y, yr)
+                    IF x IS AT MOST y THEN
+                        GIVE Cons(x, mergeFloats(xr, b)).
+                    OTHERWISE
+                        GIVE Cons(y, mergeFloats(a, yr)).
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
-    if i < 0 {
-        None
-    } else {
-        match xs {
-            Nil => None,
-            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
-        }
-    }
-}
+DEFINE FUNCTION takeN<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, takeN(n MINUS 1, rest)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn median(xs: List<Float>) -> Float {
-    let n = length(xs);
-    if n == 0 {
-        0.0
-    } else {
-        let s = sortFloats(xs);
-        if n % 2 == 1 {
-            match listGet(s, n / 2) {
-                Some(x) => x,
-                None => 0.0,
-            }
-        } else {
-            let a = match listGet(s, n / 2 - 1) {
-                Some(x) => x,
-                None => 0.0,
-            };
-            let b = match listGet(s, n / 2) {
-                Some(x) => x,
-                None => 0.0,
-            };
-            (a + b) / 2.0
-        }
-    }
-}
+DEFINE FUNCTION dropN<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE xs.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(ANY, rest)
+                GIVE dropN(n MINUS 1, rest).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn variance(xs: List<Float>) -> Float {
-    let n = length(xs);
-    if n == 0 {
-        0.0
-    } else {
-        let m = mean(xs);
-        let sq = map(|x: Float| {
-            let d = x - m;
-            d * d
-        }, xs);
-        sumFloatList(sq) / intToFloat(n)
-    }
-}
+DEFINE FUNCTION sortFloats TAKING xs AS List<Float> GIVING List<Float>.
+    LET n BE length(xs).
+    IF n IS AT MOST 1 THEN
+        GIVE xs.
+    OTHERWISE
+        LET half BE n DIVIDED BY 2.
+        GIVE mergeFloats(sortFloats(takeN(half, xs)), sortFloats(dropN(half, xs))).
+    END IF.
+END FUNCTION.
 
-fn stddev(xs: List<Float>) -> Float {
-    floatSqrt(variance(xs))
-}
+DEFINE FUNCTION listGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+    IF i IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE None.
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE Some(x).
+                OTHERWISE
+                    GIVE listGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn percentile(xs: List<Float>, p: Float) -> Float {
-    let n = length(xs);
-    if p != p || p < 0.0 || p > 100.0 {
-        error("statistics: percentile must be between 0 and 100")
-    } else if n == 0 {
-        0.0
-    } else {
-        let s = sortFloats(xs);
-        let idx = (p / 100.0) * intToFloat(n - 1);
-        let lo = floatToInt(idx);
-        let hi = if lo + 1 < n { lo + 1 } else { lo };
-        let frac = idx - intToFloat(lo);
-        let a = match listGet(s, lo) {
-            Some(x) => x,
-            None => 0.0,
-        };
-        let b = match listGet(s, hi) {
-            Some(x) => x,
-            None => a,
-        };
-        a + (b - a) * frac
-    }
-}
+DEFINE FUNCTION median TAKING xs AS List<Float> GIVING Float.
+    LET n BE length(xs).
+    IF n IS EQUAL TO 0 THEN
+        GIVE 0.0.
+    OTHERWISE
+        LET s BE sortFloats(xs).
+        IF n MODULO 2 IS EQUAL TO 1 THEN
+            CONSIDER listGet(s, n DIVIDED BY 2)
+                WHEN Some(x)
+                    GIVE x.
+                WHEN None
+                    GIVE 0.0.
+            END CONSIDER.
+        OTHERWISE
+            LET a BE CONSIDER listGet(s, n DIVIDED BY 2 MINUS 1) WHEN Some(x) GIVE x WHEN None GIVE
+                0.0 END CONSIDER.
+            LET b BE CONSIDER listGet(s, n DIVIDED BY 2) WHEN Some(x) GIVE x WHEN None GIVE 0.0 END
+                CONSIDER.
+            GIVE (a PLUS b) DIVIDED BY 2.0.
+        END IF.
+    END IF.
+END FUNCTION.
 
-fn countInt(x: Int, xs: List<Int>) -> Int {
-    length(filter(|y: Int| y == x, xs))
-}
+DEFINE FUNCTION variance TAKING xs AS List<Float> GIVING Float.
+    LET n BE length(xs).
+    IF n IS EQUAL TO 0 THEN
+        GIVE 0.0.
+    OTHERWISE
+        LET m BE mean(xs).
+        LET sq BE map(WITH x AS Float DO LET d BE x MINUS m. GIVE d TIMES d. END WITH, xs).
+        GIVE sumFloatList(sq) DIVIDED BY intToFloat(n).
+    END IF.
+END FUNCTION.
 
-fn modeInt(xs: List<Int>) -> Int {
-    match xs {
-        Nil => 0,
-        Cons(x, rest) => {
-            let best = modeInt(rest);
-            if countInt(x, xs) >= countInt(best, xs) { x } else { best }
-        },
-    }
-}
+DEFINE FUNCTION stddev TAKING xs AS List<Float> GIVING Float.
+    GIVE floatSqrt(variance(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION percentile TAKING xs AS List<Float> AND p AS Float GIVING Float.
+    LET n BE length(xs).
+    IF p IS NOT EQUAL TO p OR p IS LESS THAN 0.0 OR p IS GREATER THAN 100.0 THEN
+        GIVE error("statistics: percentile must be between 0 and 100").
+    OTHERWISE
+    IF n IS EQUAL TO 0 THEN
+        GIVE 0.0.
+    OTHERWISE
+        LET s BE sortFloats(xs).
+        LET idx BE p DIVIDED BY 100.0 TIMES intToFloat(n MINUS 1).
+        LET lo BE floatToInt(idx).
+        LET hi BE IF lo PLUS 1 IS LESS THAN n THEN DO GIVE lo PLUS 1. END DO OTHERWISE DO GIVE lo.
+            END DO END IF.
+        LET frac BE idx MINUS intToFloat(lo).
+        LET a BE CONSIDER listGet(s, lo) WHEN Some(x) GIVE x WHEN None GIVE 0.0 END CONSIDER.
+        LET b BE CONSIDER listGet(s, hi) WHEN Some(x) GIVE x WHEN None GIVE a END CONSIDER.
+        GIVE a PLUS (b MINUS a) TIMES frac.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION countInt TAKING x AS Int AND xs AS List<Int> GIVING Int.
+    GIVE length(filter(WITH y AS Int GIVE y IS EQUAL TO x, xs)).
+END FUNCTION.
+
+DEFINE FUNCTION modeInt TAKING xs AS List<Int> GIVING Int.
+    CONSIDER xs
+        WHEN []
+            GIVE 0.
+        WHEN Cons(x, rest)
+            LET best BE modeInt(rest).
+            IF countInt(x, xs) IS AT LEAST countInt(best, xs) THEN
+                GIVE x.
+            OTHERWISE
+                GIVE best.
+            END IF.
+    END CONSIDER.
+END FUNCTION.

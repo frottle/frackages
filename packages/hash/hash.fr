@@ -2,74 +2,58 @@
 //
 // hash - string hashing (FNV-1a and djb2) written in Frottle.
 
-#[unconfined]
-fn fnv1a32(s: String) -> Int {
-    foldl(
-        |acc: Int, c: String| {
-            let mixed = bitXor32(acc, charCode(c));
-            (mixed * 16777619) % 4294967296
-        },
-        2166136261,
-        strChars(s)
-    )
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. hash.
 
-#[unconfined]
-fn bitXor32(a: Int, b: Int) -> Int {
-    let mult = spaceNew(1);
-    let acc = spaceNew(0);
-    let x = spaceNew(a);
-    let y = spaceNew(b);
-    whileLoop(
-        || spaceRead(x) > 0 || spaceRead(y) > 0,
-        || {
-            let xb = spaceRead(x) % 2;
-            let yb = spaceRead(y) % 2;
-            if xb != yb {
-                spaceUpdate(acc, spaceRead(acc) + spaceRead(mult))
-            } else {
-                ()
-            };
-            spaceUpdate(mult, spaceRead(mult) * 2);
-            spaceUpdate(x, spaceRead(x) / 2);
-            spaceUpdate(y, spaceRead(y) / 2)
-        }
-    );
-    spaceRead(acc)
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn djb2(s: String) -> Int {
-    foldl(
-        |acc: Int, c: String| (acc * 33 + charCode(c)) % 4294967296,
-        5381,
-        strChars(s)
-    )
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn hashString(s: String) -> Int {
-    fnv1a32(s)
-}
+DEFINE UNCONFINED FUNCTION fnv1a32 TAKING s AS String GIVING Int.
+    GIVE foldl(WITH acc AS Int AND c AS String DO LET mixed BE bitXor32(acc, charCode(c)). GIVE
+        mixed TIMES 16777619 MODULO 4294967296. END WITH, 2166136261, strChars(s)).
+END FUNCTION.
 
-#[unconfined]
-fn hashToHex(n: Int) -> String {
-    let digits = "0123456789abcdef";
-    let v = n % 4294967296;
-    let out = spaceNew("");
-    let i = spaceNew(7);
-    whileLoop(
-        || spaceRead(i) >= 0,
-        || {
-            let shift = pow2(spaceRead(i) * 4);
-            let nibble = (v / shift) % 16;
-            spaceUpdate(out, spaceRead(out)
-                ++ strSlice(digits, nibble, nibble + 1));
-            spaceUpdate(i, spaceRead(i) - 1)
-        }
-    );
-    spaceRead(out)
-}
+DEFINE UNCONFINED FUNCTION bitXor32 TAKING a AS Int AND b AS Int GIVING Int.
+    LET mult BE spaceNew(1).
+    LET acc BE spaceNew(0).
+    LET x BE spaceNew(a).
+    LET y BE spaceNew(b).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(x) IS GREATER THAN 0 OR spaceRead(y)
+        IS GREATER THAN 0, WITH NOTHING DO LET xb BE spaceRead(x) MODULO 2. LET yb BE spaceRead(y)
+        MODULO 2. PERFORM IF xb IS NOT EQUAL TO yb THEN DO GIVE spaceUpdate(acc, spaceRead(acc) PLUS
+        spaceRead(mult)). END DO OTHERWISE DO GIVE(). END DO END IF. PERFORM spaceUpdate(mult,
+        spaceRead(mult) TIMES 2). PERFORM spaceUpdate(x, spaceRead(x) DIVIDED BY 2). GIVE
+        spaceUpdate(y, spaceRead(y) DIVIDED BY 2). END WITH).
+    GIVE spaceRead(acc).
+END FUNCTION.
 
-fn pow2(n: Int) -> Int {
-    if n <= 0 { 1 } else { 2 * pow2(n - 1) }
-}
+DEFINE FUNCTION djb2 TAKING s AS String GIVING Int.
+    GIVE foldl(WITH acc AS Int AND c AS String GIVE (acc TIMES 33 PLUS charCode(c)) MODULO
+        4294967296, 5381, strChars(s)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION hashString TAKING s AS String GIVING Int.
+    GIVE fnv1a32(s).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION hashToHex TAKING n AS Int GIVING String.
+    LET digits BE "0123456789abcdef".
+    LET v BE n MODULO 4294967296.
+    LET out BE spaceNew("").
+    LET i BE spaceNew(7).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(i) IS AT LEAST 0, WITH NOTHING DO LET shift BE
+        pow2(spaceRead(i) TIMES 4). LET nibble BE v DIVIDED BY shift MODULO 16. PERFORM spaceUpdate(
+        out, spaceRead(out) JOINED WITH strSlice(digits, nibble, nibble PLUS 1)). GIVE spaceUpdate(
+        i, spaceRead(i) MINUS 1). END WITH).
+    GIVE spaceRead(out).
+END FUNCTION.
+
+DEFINE FUNCTION pow2 TAKING n AS Int GIVING Int.
+    IF n IS AT MOST 0 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE 2 TIMES pow2(n MINUS 1).
+    END IF.
+END FUNCTION.

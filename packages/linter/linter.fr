@@ -21,417 +21,359 @@
 
 // frinter-allow: normal-space
 
-struct LintState {
-    files: Int,
-    issues: Int,
-    bytes: Int,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. linter.
 
-#[unconfined]
-fn forEach<T>(f: fn(T) -> Unit, xs: List<T>) -> Unit {
-    match xs {
-        Nil => (),
-        Cons(x, rest) => {
-            f(x);
-            forEach(f, rest)
-        },
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
-    if i < 0 {
-        None
-    } else {
-        match xs {
-            Nil => None,
-            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
-        }
-    }
-}
+DEFINE RECORD LintState WITH
+    files AS Int,
+    issues AS Int,
+    bytes AS Int
+END RECORD.
 
-#[unconfined]
-fn collectArgs(i: Int, n: Int) -> List<String> {
-    if i >= n {
-        Nil
-    } else {
-        Cons(argAt(i), collectArgs(i + 1, n))
-    }
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn addIssue(state: Space<LintState>, path: String, line: Int, code: String, msg: String) -> Unit {
-    println(path ++ ":" ++ intToStr(line) ++ ": " ++ code ++ " " ++ msg);
-    let cur = spaceRead(state);
-    spaceUpdate(state, LintState {
-        files: cur.files,
-        issues: cur.issues + 1,
-        bytes: cur.bytes,
-    })
-}
+DEFINE UNCONFINED FUNCTION forEach<T> TAKING f AS FUNCTION TAKING T GIVING Unit AND xs AS List<T>
+    GIVING Unit.
+    CONSIDER xs
+        WHEN []
+            GIVE().
+        WHEN Cons(x, rest)
+            PERFORM f(x).
+            GIVE forEach(f, rest).
+    END CONSIDER.
+END FUNCTION.
 
-fn trimLeft(s: String) -> String {
-    if strLength(s) == 0 {
-        s
-    } else if strSlice(s, 0, 1) == " " {
-        trimLeft(strSlice(s, 1, strLength(s)))
-    } else {
-        s
-    }
-}
+DEFINE FUNCTION listGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+    IF i IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE None.
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE Some(x).
+                OTHERWISE
+                    GIVE listGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-fn isFnLine(line: String) -> Bool {
-    let t = trimLeft(line);
-    strStartsWith(t, "fn ") || strStartsWith(t, "pub fn ")
-}
+DEFINE UNCONFINED FUNCTION collectArgs TAKING i AS Int AND n AS Int GIVING List<String>.
+    IF i IS AT LEAST n THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(argAt(i), collectArgs(i PLUS 1, n)).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn checkLine(
-    path: String,
-    line: String,
-    lineNo: Int,
-    prevBlank: Bool,
-    allowNormal: Bool,
-    allowBanned: Bool,
-    state: Space<LintState>,
-) -> Bool {
-    let len = strLength(line);
-    if len > 0 {
-        let last = strSlice(line, len - 1, len);
-        if last == " " || last == "\t" {
-            addIssue(state, path, lineNo, "FR0005", "trailing whitespace")
-        } else {
-            ()
-        }
-    } else {
-        ()
-    };
-    if strContains(line, "\t") {
-        addIssue(state, path, lineNo, "FR0006", "tab character (use spaces)")
-    } else {
-        ()
-    };
-    if len > 100 {
-        addIssue(state, path, lineNo, "FR0007", "line is " ++ intToStr(len) ++ " chars (max 100)")
-    } else {
-        ()
-    };
-    if !strIsAscii(line) {
-        addIssue(state, path, lineNo, "FR0003", "non-ASCII character in source")
-    } else {
-        ()
-    };
-    if strContains(line, "TO" ++ "DO") || strContains(line, "FIX" ++ "ME")
-        || strContains(line, "HA" ++ "CK") || strContains(line, "XX" ++ "X") {
-        addIssue(state, path, lineNo, "FR0008", "banned marker comment")
-    } else {
-        ()
-    };
-    if line == "" && prevBlank {
-        addIssue(state, path, lineNo, "FR0009", "consecutive blank lines")
-    } else {
-        ()
-    };
-    if isFnLine(line) && strContains(line, "{") && !strContains(line, "->") {
-        addIssue(state, path, lineNo, "FR0010", "function needs explicit -> return type")
-    } else {
-        ()
-    };
-    if !allowNormal && strContains(line, "spaceUpdate" ++ "Normal") {
-        addIssue(state, path, lineNo, "FR0011", "spaceUpdateNormal is banned; use diff updates")
-    } else {
-        ()
-    };
-    if !allowBanned && (strContains(line, "uns" ++ "afe")
-        || strContains(line, "#[all" ++ "ow(")) {
-        addIssue(state, path, lineNo, "FR0012", "banned escape hatch")
-    } else {
-        ()
-    };
-    if !allowBanned && strContains(line, "run" ++ "Command") {
-        addIssue(state, path, lineNo, "FR0014", "runCommand is banned in frackages")
-    } else {
-        ()
-    };
-    line == ""
-}
+DEFINE UNCONFINED FUNCTION addIssue TAKING state AS Space<LintState> AND path AS String AND line AS
+    Int AND code AS String AND msg AS String GIVING Unit.
+    PERFORM println(path JOINED WITH ":" JOINED WITH intToStr(line) JOINED WITH ": " JOINED WITH
+        code JOINED WITH " " JOINED WITH msg).
+    LET cur BE spaceRead(state).
+    GIVE spaceUpdate(state, LintState WITH files AS files OF cur, issues AS issues OF cur PLUS 1,
+        bytes AS bytes OF cur END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn lintLines(
-    path: String,
-    lines: List<String>,
-    startLine: Int,
-    allowNormal: Bool,
-    allowBanned: Bool,
-    state: Space<LintState>,
-) -> Unit {
-    let remaining = spaceNew(lines);
-    let lineNo = spaceNew(startLine);
-    let prevBlank = spaceNew(false);
-    whileLoop(
-        || match spaceRead(remaining) {
-            Nil => false,
-            _ => true,
-        },
-        || match spaceRead(remaining) {
-            Nil => (),
-            Cons(line, rest) => {
-                let blank = checkLine(
-                    path,
-                    line,
-                    spaceRead(lineNo),
-                    spaceRead(prevBlank),
-                    allowNormal,
-                    allowBanned,
-                    state
-                );
-                spaceUpdateNormal(remaining, rest);
-                spaceUpdateNormal(lineNo, spaceRead(lineNo) + 1);
-                spaceUpdateNormal(prevBlank, blank)
-            },
-        }
-    )
-}
+DEFINE FUNCTION trimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE s.
+    OTHERWISE
+    IF strSlice(s, 0, 1) IS EQUAL TO " " THEN
+        GIVE trimLeft(strSlice(s, 1, strLength(s))).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn countCharFrom(s: String, ch: String, i: Int, acc: Int) -> Int {
-    if i >= strLength(s) {
-        acc
-    } else if strSlice(s, i, i + 1) == ch {
-        countCharFrom(s, ch, i + 1, acc + 1)
-    } else {
-        countCharFrom(s, ch, i + 1, acc)
-    }
-}
+DEFINE FUNCTION isFnLine TAKING line AS String GIVING Bool.
+    LET t BE trimLeft(line).
+    GIVE strStartsWith(t, "fn ") OR strStartsWith(t, "pub fn ").
+END FUNCTION.
 
-fn countChar(s: String, ch: String) -> Int {
-    countCharFrom(s, ch, 0, 0)
-}
+DEFINE UNCONFINED FUNCTION checkLine TAKING path AS String AND line AS String AND lineNo AS Int AND
+    prevBlank AS Bool AND allowNormal AS Bool AND allowBanned AS Bool AND state AS Space<LintState>
+    GIVING Bool.
+    LET len BE strLength(line).
+    IF len IS GREATER THAN 0 THEN
+        LET last BE strSlice(line, len MINUS 1, len).
+        IF last IS EQUAL TO " " OR last IS EQUAL TO "\t" THEN
+            GIVE addIssue(state, path, lineNo, "FR0005", "trailing whitespace").
+        OTHERWISE
+            GIVE().
+        END IF.
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF strContains(line, "\t") THEN
+        GIVE addIssue(state, path, lineNo, "FR0006", "tab character (use spaces)").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF len IS GREATER THAN 100 THEN
+        GIVE addIssue(state, path, lineNo, "FR0007", "line is " JOINED WITH intToStr(len)
+            JOINED WITH " chars (max 100)").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF NOT strIsAscii(line) THEN
+        GIVE addIssue(state, path, lineNo, "FR0003", "non-ASCII character in source").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF strContains(line, "TO" JOINED WITH "DO") OR strContains(line, "FIX" JOINED WITH "ME") OR
+        strContains(line, "HA" JOINED WITH "CK") OR strContains(line, "XX" JOINED WITH "X") THEN
+        GIVE addIssue(state, path, lineNo, "FR0008", "banned marker comment").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF line IS EQUAL TO "" AND prevBlank THEN
+        GIVE addIssue(state, path, lineNo, "FR0009", "consecutive blank lines").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF isFnLine(line) AND strContains(line, "{") AND NOT strContains(line, "->") THEN
+        GIVE addIssue(state, path, lineNo, "FR0010", "function needs explicit -> return type").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF NOT allowNormal AND strContains(line, "spaceUpdate" JOINED WITH "Normal") THEN
+        GIVE addIssue(state, path, lineNo, "FR0011",
+            "spaceUpdateNormal is banned; use diff updates").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF NOT allowBanned AND (strContains(line, "uns" JOINED WITH "afe") OR strContains(line, "#[all"
+        JOINED WITH "ow(")) THEN
+        GIVE addIssue(state, path, lineNo, "FR0012", "banned escape hatch").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF NOT allowBanned AND strContains(line, "run" JOINED WITH "Command") THEN
+        GIVE addIssue(state, path, lineNo, "FR0014", "runCommand is banned in frackages").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE line IS EQUAL TO "".
+END FUNCTION.
 
-fn countSubFrom(s: String, needle: String, i: Int, acc: Int) -> Int {
-    let n = strLength(s);
-    let m = strLength(needle);
-    if i + m > n {
-        acc
-    } else if strSlice(s, i, i + m) == needle {
-        countSubFrom(s, needle, i + m, acc + 1)
-    } else {
-        countSubFrom(s, needle, i + 1, acc)
-    }
-}
+DEFINE UNCONFINED FUNCTION lintLines TAKING path AS String AND lines AS List<String> AND startLine
+    AS Int AND allowNormal AS Bool AND allowBanned AS Bool AND state AS Space<LintState> GIVING
+    Unit.
+    LET remaining BE spaceNew(lines).
+    LET lineNo BE spaceNew(startLine).
+    LET prevBlank BE spaceNew(FALSE).
+    GIVE whileLoop(WITH NOTHING GIVE CONSIDER spaceRead(remaining) WHEN [] GIVE FALSE WHEN ANY GIVE
+        TRUE END CONSIDER, WITH NOTHING GIVE CONSIDER spaceRead(remaining) WHEN [] GIVE() WHEN Cons(
+        line, rest) GIVE DO LET blank BE checkLine(path, line, spaceRead(lineNo), spaceRead(
+        prevBlank), allowNormal, allowBanned, state). PERFORM spaceUpdateNormal(remaining, rest).
+        PERFORM spaceUpdateNormal(lineNo, spaceRead(lineNo) PLUS 1). GIVE spaceUpdateNormal(
+        prevBlank, blank). END DO END CONSIDER).
+END FUNCTION.
 
-fn countSub(s: String, needle: String) -> Int {
-    countSubFrom(s, needle, 0, 0)
-}
+DEFINE FUNCTION countCharFrom TAKING s AS String AND ch AS String AND i AS Int AND acc AS Int GIVING
+    Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE countCharFrom(s, ch, i PLUS 1, acc PLUS 1).
+    OTHERWISE
+        GIVE countCharFrom(s, ch, i PLUS 1, acc).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn lineComplexity(line: String) -> Int {
-    countSub(line, "if ") + countSub(line, "&&") + countSub(line, "||")
-        + countSub(line, "=>")
-}
+DEFINE FUNCTION countChar TAKING s AS String AND ch AS String GIVING Int.
+    GIVE countCharFrom(s, ch, 0, 0).
+END FUNCTION.
 
-fn isFnDeclLine(line: String) -> Bool {
-    let t = trimLeft(line);
-    strStartsWith(t, "fn ") || strStartsWith(t, "pub fn ")
-}
+DEFINE FUNCTION countSubFrom TAKING s AS String AND needle AS String AND i AS Int AND acc AS Int
+    GIVING Int.
+    LET n BE strLength(s).
+    LET m BE strLength(needle).
+    IF i PLUS m IS GREATER THAN n THEN
+        GIVE acc.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS m) IS EQUAL TO needle THEN
+        GIVE countSubFrom(s, needle, i PLUS m, acc PLUS 1).
+    OTHERWISE
+        GIVE countSubFrom(s, needle, i PLUS 1, acc).
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn fnDeclName(line: String) -> String {
-    let t = trimLeft(line);
-    let after = if strStartsWith(t, "pub fn ") {
-        strSlice(t, 7, strLength(t))
-    } else {
-        strSlice(t, 3, strLength(t))
-    };
-    let n = strLength(after);
-    let i = spaceNew(0);
-    let stop = spaceNew(n);
-    whileLoop(
-        || spaceRead(i) < n && spaceRead(stop) == n,
-        || {
-            let c = strSlice(after, spaceRead(i), spaceRead(i) + 1);
-            if c == "(" || c == "<" || c == " " {
-                spaceUpdate(stop, spaceRead(i))
-            } else {
-                spaceUpdate(i, spaceRead(i) + 1)
-            }
-        }
-    );
-    strSlice(after, 0, spaceRead(stop))
-}
+DEFINE FUNCTION countSub TAKING s AS String AND needle AS String GIVING Int.
+    GIVE countSubFrom(s, needle, 0, 0).
+END FUNCTION.
 
-#[unconfined]
-fn checkComplexity(
-    path: String,
-    lines: List<String>,
-    startLineNo: Int,
-    state: Space<LintState>,
-) -> Unit {
-    let remaining = spaceNew(lines);
-    let lineNo = spaceNew(startLineNo);
-    let inFn = spaceNew(false);
-    let fnName = spaceNew("");
-    let fnStart = spaceNew(0);
-    let depth = spaceNew(0);
-    let seenBrace = spaceNew(false);
-    let complexity = spaceNew(0);
-    whileLoop(
-        || match spaceRead(remaining) {
-            Nil => false,
-            _ => true,
-        },
-        || match spaceRead(remaining) {
-            Nil => (),
-            Cons(line, rest) => {
-                let opens = countChar(line, "{");
-                let closes = countChar(line, "}");
-                let delta = opens - closes;
-                if !spaceRead(inFn) && isFnDeclLine(line) {
-                    let name = fnDeclName(line);
-                    let comp = 1 + lineComplexity(line);
-                    let nextDepth = delta;
-                    if opens > 0 && nextDepth <= 0 {
-                        if comp > 15 {
-                            addIssue(state, path, spaceRead(lineNo), "FR0015",
-                                "function `" ++ name ++ "` complexity "
-                                ++ intToStr(comp) ++ " exceeds 15")
-                        } else {
-                            ()
-                        };
-                        spaceUpdateNormal(inFn, false)
-                    } else {
-                        spaceUpdateNormal(inFn, true);
-                        spaceUpdateNormal(fnName, name);
-                        spaceUpdateNormal(fnStart, spaceRead(lineNo));
-                        spaceUpdateNormal(depth, nextDepth);
-                        spaceUpdateNormal(seenBrace, opens > 0);
-                        spaceUpdateNormal(complexity, comp)
-                    }
-                } else if spaceRead(inFn) {
-                    let comp = spaceRead(complexity) + lineComplexity(line);
-                    let nextDepth = spaceRead(depth) + delta;
-                    let seen = spaceRead(seenBrace) || opens > 0;
-                    if seen && nextDepth <= 0 {
-                        if comp > 15 {
-                            addIssue(state, path, spaceRead(fnStart), "FR0015",
-                                "function `" ++ spaceRead(fnName)
-                                ++ "` complexity " ++ intToStr(comp)
-                                ++ " exceeds 15")
-                        } else {
-                            ()
-                        };
-                        spaceUpdateNormal(inFn, false)
-                    } else {
-                        spaceUpdateNormal(depth, nextDepth);
-                        spaceUpdateNormal(seenBrace, seen);
-                        spaceUpdateNormal(complexity, comp)
-                    }
-                } else {
-                    ()
-                };
-                spaceUpdateNormal(remaining, rest);
-                spaceUpdateNormal(lineNo, spaceRead(lineNo) + 1)
-            },
-        }
-    )
-}
+DEFINE FUNCTION lineComplexity TAKING line AS String GIVING Int.
+    GIVE countSub(line, "if ") PLUS countSub(line, "&&") PLUS countSub(line, "||") PLUS countSub(
+        line, "=>").
+END FUNCTION.
 
-#[unconfined]
-fn lintFile(path: String, state: Space<LintState>) -> Unit {
-    let src = readFile(path);
-    let lines = splitLines(src);
-    let cur = spaceRead(state);
-    spaceUpdate(state, LintState {
-        files: cur.files + 1,
-        issues: cur.issues,
-        bytes: cur.bytes + strLength(src),
-    });
-    if !strStartsWith(src, "// SPDX-License-Identifier: AGPL-3.0-or-later") {
-        addIssue(state, path, 1, "FR0001", "missing AGPL SPDX header on line 1")
-    } else {
-        ()
-    };
-    if strContains(src, "\r") {
-        addIssue(state, path, 1, "FR0002", "CRLF line endings are banned")
-    } else {
-        ()
-    };
-    match listGet(lines, 2) {
-        Some(third) => if strStartsWith(third, "// ") && strLength(third) > 3 {
-            ()
-        } else {
-            addIssue(state, path, 3, "FR0004", "module doc comment required on line 3")
-        },
-        None => addIssue(state, path, 3, "FR0004", "module doc comment required on line 3"),
-    };
-    let n = strLength(src);
-    if n == 0 || strSlice(src, n - 1, n) != "\n" {
-        addIssue(state, path, 1, "FR0013", "file must end with a newline")
-    } else {
-        ()
-    };
-    let allowNormal = strContains(src, "// frinter-allow: normal-space");
-    let allowBanned = strContains(src, "// frinter-allow: banned-tokens");
-    lintLines(path, lines, 1, allowNormal, allowBanned, state);
-    if strContains(src, "// frinter-allow: complexity") {
-        ()
-    } else {
-        checkComplexity(path, lines, 1, state)
-    }
-}
+DEFINE FUNCTION isFnDeclLine TAKING line AS String GIVING Bool.
+    LET t BE trimLeft(line).
+    GIVE strStartsWith(t, "fn ") OR strStartsWith(t, "pub fn ").
+END FUNCTION.
 
-#[unconfined]
-fn printUsage() -> Unit {
-    println("frinter 0.1.0 - radical Frottle linter");
-    println("usage: frottle run linter.fr [--rules] [--version] <file.fr>...");
-}
+DEFINE UNCONFINED FUNCTION fnDeclName TAKING line AS String GIVING String.
+    LET t BE trimLeft(line).
+    LET after BE IF strStartsWith(t, "pub fn ") THEN DO GIVE strSlice(t, 7, strLength(t)). END DO
+        OTHERWISE DO GIVE strSlice(t, 3, strLength(t)). END DO END IF.
+    LET n BE strLength(after).
+    LET i BE spaceNew(0).
+    LET stop BE spaceNew(n).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(i) IS LESS THAN n AND spaceRead(stop) IS EQUAL TO
+        n, WITH NOTHING DO LET c BE strSlice(after, spaceRead(i), spaceRead(i) PLUS 1). GIVE IF c
+        IS EQUAL TO "(" OR c IS EQUAL TO "<" OR c IS EQUAL TO " " THEN DO GIVE spaceUpdate(stop,
+        spaceRead(i)). END DO OTHERWISE DO GIVE spaceUpdate(i, spaceRead(i) PLUS 1). END DO END IF.
+        END WITH).
+    GIVE strSlice(after, 0, spaceRead(stop)).
+END FUNCTION.
 
-#[unconfined]
-fn printRules() -> Unit {
-    println("FR0001 SPDX AGPL header");
-    println("FR0002 CRLF line endings");
-    println("FR0003 non-ASCII source");
-    println("FR0004 module doc comment");
-    println("FR0005 trailing whitespace");
-    println("FR0006 tab characters");
-    println("FR0007 line length > 100");
-    println("FR0008 banned marker comments");
-    println("FR0009 consecutive blank lines");
-    println("FR0010 missing -> return type on fn declarations");
-    println("FR0011 spaceUpdateNormal without allow directive");
-    println("FR0012 banned escape hatches");
-    println("FR0014 runCommand banned in frackages");
-    println("FR0015 cyclomatic complexity exceeds 15");
-    println("FR0013 missing final newline");
-}
+DEFINE UNCONFINED FUNCTION checkComplexity TAKING path AS String AND lines AS List<String> AND
+    startLineNo AS Int AND state AS Space<LintState> GIVING Unit.
+    LET remaining BE spaceNew(lines).
+    LET lineNo BE spaceNew(startLineNo).
+    LET inFn BE spaceNew(FALSE).
+    LET fnName BE spaceNew("").
+    LET fnStart BE spaceNew(0).
+    LET depth BE spaceNew(0).
+    LET seenBrace BE spaceNew(FALSE).
+    LET complexity BE spaceNew(0).
+    GIVE whileLoop(WITH NOTHING GIVE CONSIDER spaceRead(remaining) WHEN [] GIVE FALSE WHEN ANY GIVE
+        TRUE END CONSIDER, WITH NOTHING GIVE CONSIDER spaceRead(remaining) WHEN [] GIVE() WHEN Cons(
+        line, rest) GIVE DO LET opens BE countChar(line, "{"). LET closes BE countChar(line, "}").
+        LET delta BE opens MINUS closes. PERFORM IF NOT spaceRead(inFn) AND isFnDeclLine(line) THEN
+        DO LET name BE fnDeclName(line). LET comp BE 1 PLUS lineComplexity(line). LET nextDepth BE
+        delta. GIVE IF opens IS GREATER THAN 0 AND nextDepth IS AT MOST 0 THEN DO PERFORM IF comp
+        IS GREATER THAN 15 THEN DO GIVE addIssue(state, path, spaceRead(lineNo), "FR0015",
+        "function `" JOINED WITH name JOINED WITH "` complexity " JOINED WITH intToStr(comp)
+        JOINED WITH " exceeds 15"). END DO OTHERWISE DO GIVE(). END DO END IF. GIVE
+        spaceUpdateNormal(inFn, FALSE). END DO OTHERWISE DO PERFORM spaceUpdateNormal(inFn, TRUE).
+        PERFORM spaceUpdateNormal(fnName, name). PERFORM spaceUpdateNormal(fnStart, spaceRead(
+        lineNo)). PERFORM spaceUpdateNormal(depth, nextDepth). PERFORM spaceUpdateNormal(seenBrace,
+        opens IS GREATER THAN 0). GIVE spaceUpdateNormal(complexity, comp). END DO END IF. END DO
+        OTHERWISE IF spaceRead(inFn) THEN DO LET comp BE spaceRead(complexity) PLUS lineComplexity(
+        line). LET nextDepth BE spaceRead(depth) PLUS delta. LET seen BE spaceRead(seenBrace) OR
+        opens IS GREATER THAN 0. GIVE IF seen AND nextDepth IS AT MOST 0 THEN DO PERFORM IF comp
+        IS GREATER THAN 15 THEN DO GIVE addIssue(state, path, spaceRead(fnStart), "FR0015",
+        "function `" JOINED WITH spaceRead(fnName) JOINED WITH "` complexity " JOINED WITH intToStr(
+        comp) JOINED WITH " exceeds 15"). END DO OTHERWISE DO GIVE(). END DO END IF. GIVE
+        spaceUpdateNormal(inFn, FALSE). END DO OTHERWISE DO PERFORM spaceUpdateNormal(depth,
+        nextDepth). PERFORM spaceUpdateNormal(seenBrace, seen). GIVE spaceUpdateNormal(complexity,
+        comp). END DO END IF. END DO OTHERWISE DO GIVE(). END DO END IF END IF. PERFORM
+        spaceUpdateNormal(remaining, rest). GIVE spaceUpdateNormal(lineNo, spaceRead(lineNo) PLUS
+        1). END DO END CONSIDER).
+END FUNCTION.
 
-#[unconfined]
-fn main() -> Unit {
-    let state = spaceNew(LintState { files: 0, issues: 0, bytes: 0 });
-    let n = argCount(());
-    if n == 0 {
-        printUsage()
-    } else {
-        let first = argAt(0);
-        if first == "--help" || first == "-h" {
-            printUsage()
-        } else if first == "--version" {
-            println("frinter 0.1.0")
-        } else if first == "--rules" {
-            printRules()
-        } else {
-            let files = collectArgs(0, n);
-            forEach(|f: String| lintFile(f, state), files);
-            let s = spaceRead(state);
-            if strLength(envVar("FRINTER_STATS")) > 0 {
-                println(show(s));
-                println(memoryStats(()))
-            } else {
-                ()
-            };
-            if s.issues > 0 {
-                error("frinter: " ++ intToStr(s.issues) ++ " issue(s) in "
-                    ++ intToStr(s.files) ++ " file(s)")
-            } else {
-                println("frinter: clean (" ++ intToStr(s.files) ++ " file(s))")
-            }
-        }
-    }
-}
+DEFINE UNCONFINED FUNCTION lintFile TAKING path AS String AND state AS Space<LintState> GIVING Unit.
+    LET src BE readFile(path).
+    LET lines BE splitLines(src).
+    LET canonLines BE splitLines(normalizeSource(src)).
+    LET cur BE spaceRead(state).
+    PERFORM spaceUpdate(state, LintState WITH files AS files OF cur PLUS 1, issues AS issues OF cur,
+        bytes AS bytes OF cur PLUS strLength(src) END WITH).
+    IF NOT strStartsWith(src, "// SPDX-License-Identifier: AGPL-3.0-or-later") THEN
+        GIVE addIssue(state, path, 1, "FR0001", "missing AGPL SPDX header on line 1").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF strContains(src, "\r") THEN
+        GIVE addIssue(state, path, 1, "FR0002", "CRLF line endings are banned").
+    OTHERWISE
+        GIVE().
+    END IF.
+    CONSIDER listGet(lines, 2)
+        WHEN Some(third)
+            IF strStartsWith(third, "// ") AND strLength(third) IS GREATER THAN 3 THEN
+                GIVE().
+            OTHERWISE
+                GIVE addIssue(state, path, 3, "FR0004", "module doc comment required on line 3").
+            END IF.
+        WHEN None
+            GIVE addIssue(state, path, 3, "FR0004", "module doc comment required on line 3").
+    END CONSIDER.
+    LET n BE strLength(src).
+    IF n IS EQUAL TO 0 OR strSlice(src, n MINUS 1, n) IS NOT EQUAL TO "\n" THEN
+        GIVE addIssue(state, path, 1, "FR0013", "file must end with a newline").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET allowNormal BE strContains(src, "// frinter-allow: normal-space").
+    LET allowBanned BE strContains(src, "// frinter-allow: banned-tokens").
+    PERFORM lintLines(path, lines, 1, allowNormal, allowBanned, state).
+    IF strContains(src, "// frinter-allow: complexity") THEN
+        GIVE().
+    OTHERWISE
+        GIVE checkComplexity(path, canonLines, 1, state).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION printUsage GIVING Unit.
+    PERFORM println("frinter 0.1.0 - radical Frottle linter").
+    PERFORM println("usage: frottle run linter.fr [--rules] [--version] <file.fr>...").
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION printRules GIVING Unit.
+    PERFORM println("FR0001 SPDX AGPL header").
+    PERFORM println("FR0002 CRLF line endings").
+    PERFORM println("FR0003 non-ASCII source").
+    PERFORM println("FR0004 module doc comment").
+    PERFORM println("FR0005 trailing whitespace").
+    PERFORM println("FR0006 tab characters").
+    PERFORM println("FR0007 line length > 100").
+    PERFORM println("FR0008 banned marker comments").
+    PERFORM println("FR0009 consecutive blank lines").
+    PERFORM println("FR0010 missing -> return type on fn declarations").
+    PERFORM println("FR0011 spaceUpdateNormal without allow directive").
+    PERFORM println("FR0012 banned escape hatches").
+    PERFORM println("FR0014 runCommand banned in frackages").
+    PERFORM println("FR0015 cyclomatic complexity exceeds 15").
+    PERFORM println("FR0013 missing final newline").
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET state BE spaceNew(LintState WITH files AS 0, issues AS 0, bytes AS 0 END WITH).
+    LET n BE argCount().
+    IF n IS EQUAL TO 0 THEN
+        GIVE printUsage().
+    OTHERWISE
+        LET first BE argAt(0).
+        IF first IS EQUAL TO "--help" OR first IS EQUAL TO "-h" THEN
+            GIVE printUsage().
+        OTHERWISE
+        IF first IS EQUAL TO "--version" THEN
+            GIVE println("frinter 0.1.0").
+        OTHERWISE
+        IF first IS EQUAL TO "--rules" THEN
+            GIVE printRules().
+        OTHERWISE
+            LET files BE collectArgs(0, n).
+            PERFORM forEach(WITH f AS String GIVE lintFile(f, state), files).
+            LET s BE spaceRead(state).
+            IF strLength(envVar("FRINTER_STATS")) IS GREATER THAN 0 THEN
+                PERFORM println(show(s)).
+                GIVE println(memoryStats()).
+            OTHERWISE
+                GIVE().
+            END IF.
+            IF issues OF s IS GREATER THAN 0 THEN
+                GIVE error("frinter: " JOINED WITH intToStr(issues OF s) JOINED WITH " issue(s) in "
+                    JOINED WITH intToStr(files OF s) JOINED WITH " file(s)").
+            OTHERWISE
+                GIVE println("frinter: clean (" JOINED WITH intToStr(files OF s) JOINED WITH
+                    " file(s))").
+            END IF.
+        END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
