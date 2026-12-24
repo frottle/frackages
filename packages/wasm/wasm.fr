@@ -52,7 +52,8 @@ DEFINE UNCONFINED FUNCTION wBump TAKING p AS WParser GIVING Unit.
     GIVE spaceUpdate(pos OF p, spaceRead(pos OF p) PLUS 1).
 END FUNCTION.
 
-DEFINE UNCONFINED FUNCTION wParseNumber TAKING p AS WParser GIVING WExpr.
+DEFINE UNCONFINED FUNCTION wParseNumberWith TAKING p AS WParser AND limit AS Int AND negate AS Bool
+    GIVING WExpr.
     PERFORM wSkipWs(p).
     LET n BE strLength(src OF p).
     LET value BE spaceNew(0).
@@ -65,12 +66,20 @@ DEFINE UNCONFINED FUNCTION wParseNumber TAKING p AS WParser GIVING WExpr.
     IF spaceRead(count) IS EQUAL TO 0 THEN
         GIVE error("wasm: expected integer literal").
     OTHERWISE
-    IF spaceRead(value) IS GREATER THAN 2147483647 THEN
+    IF spaceRead(value) IS GREATER THAN limit THEN
         GIVE error("wasm: integer literal out of i32 range").
+    OTHERWISE
+    IF negate THEN
+        GIVE WInt(0 MINUS spaceRead(value)).
     OTHERWISE
         GIVE WInt(spaceRead(value)).
     END IF.
     END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION wParseNumber TAKING p AS WParser GIVING WExpr.
+    GIVE wParseNumberWith(p, 2147483647, FALSE).
 END FUNCTION.
 
 DEFINE UNCONFINED FUNCTION wParseFactor TAKING p AS WParser GIVING WExpr.
@@ -90,7 +99,12 @@ DEFINE UNCONFINED FUNCTION wParseFactor TAKING p AS WParser GIVING WExpr.
     OTHERWISE
     IF c IS EQUAL TO "-" THEN
         PERFORM wBump(p).
-        GIVE WSub(WInt(0), wParseFactor(p)).
+        PERFORM wSkipWs(p).
+        IF isDigitChar(wPeek(p)) THEN
+            GIVE wParseNumberWith(p, 2147483648, TRUE).
+        OTHERWISE
+            GIVE WSub(WInt(0), wParseFactor(p)).
+        END IF.
     OTHERWISE
         GIVE wParseNumber(p).
     END IF.
