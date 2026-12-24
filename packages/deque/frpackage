@@ -1,0 +1,5 @@
+name: deque
+license: AGPL-3.0-or-later
+entry: deque.fr
+sources: deque.fr
+description: persistent double-ended queue with amortized O(1) push/pop at both ends

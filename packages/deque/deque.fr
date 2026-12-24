@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// deque - persistent double-ended queue with amortized O(1) ends.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. deque.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD Deque<T> WITH
+    front AS List<T>,
+    back AS List<T>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION dequeNew<T> GIVING Deque<T>.
+    GIVE Deque WITH front AS Nil, back AS Nil END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION dequePushFront<T> TAKING d AS Deque<T> AND x AS T GIVING Deque<T>.
+    GIVE Deque WITH front AS Cons(x, front OF d), back AS back OF d END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION dequePushBack<T> TAKING d AS Deque<T> AND x AS T GIVING Deque<T>.
+    GIVE Deque WITH front AS front OF d, back AS Cons(x, back OF d) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION dequePopFront<T> TAKING d AS Deque<T> GIVING Option<(T, Deque<T>)>.
+    CONSIDER front OF d
+        WHEN Cons(x, rest)
+            GIVE Some((x, Deque WITH front AS rest, back AS back OF d END WITH)).
+        WHEN []
+            CONSIDER back OF d
+                WHEN []
+                    GIVE None.
+                WHEN Cons(ANY, ANY)
+                    LET f BE reverse(back OF d).
+                    CONSIDER f
+                        WHEN Cons(x, rest)
+                            GIVE Some((x, Deque WITH front AS rest, back AS Nil END WITH)).
+                        WHEN []
+                            GIVE None.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dequePopBack<T> TAKING d AS Deque<T> GIVING Option<(T, Deque<T>)>.
+    CONSIDER back OF d
+        WHEN Cons(x, rest)
+            GIVE Some((x, Deque WITH front AS front OF d, back AS rest END WITH)).
+        WHEN []
+            CONSIDER front OF d
+                WHEN []
+                    GIVE None.
+                WHEN Cons(ANY, ANY)
+                    LET b BE reverse(front OF d).
+                    CONSIDER b
+                        WHEN Cons(x, rest)
+                            GIVE Some((x, Deque WITH front AS Nil, back AS rest END WITH)).
+                        WHEN []
+                            GIVE None.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dequePeekFront<T> TAKING d AS Deque<T> GIVING Option<T>.
+    CONSIDER front OF d
+        WHEN Cons(x, rest)
+            GIVE Some(x).
+        WHEN []
+            CONSIDER back OF d
+                WHEN []
+                    GIVE None.
+                WHEN Cons(ANY, ANY)
+                    CONSIDER reverse(back OF d)
+                        WHEN Cons(x, rest)
+                            GIVE Some(x).
+                        WHEN []
+                            GIVE None.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dequePeekBack<T> TAKING d AS Deque<T> GIVING Option<T>.
+    CONSIDER back OF d
+        WHEN Cons(x, rest)
+            GIVE Some(x).
+        WHEN []
+            CONSIDER front OF d
+                WHEN []
+                    GIVE None.
+                WHEN Cons(ANY, ANY)
+                    CONSIDER reverse(front OF d)
+                        WHEN Cons(x, rest)
+                            GIVE Some(x).
+                        WHEN []
+                            GIVE None.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dequeLength<T> TAKING d AS Deque<T> GIVING Int.
+    GIVE length(front OF d) PLUS length(back OF d).
+END FUNCTION.
+
+DEFINE FUNCTION dequeIsEmpty<T> TAKING d AS Deque<T> GIVING Bool.
+    GIVE dequeLength(d) IS EQUAL TO 0.
+END FUNCTION.
+
+DEFINE FUNCTION dequeToList<T> TAKING d AS Deque<T> GIVING List<T>.
+    GIVE append(front OF d, reverse(back OF d)).
+END FUNCTION.
+
+DEFINE FUNCTION dequeFromList<T> TAKING xs AS List<T> GIVING Deque<T>.
+    GIVE Deque WITH front AS xs, back AS Nil END WITH.
+END FUNCTION.

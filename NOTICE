@@ -66,3 +66,5 @@ copied from them:
   `postgres`, and `json` packages
 - heap: inspired by Haskell containers Data.Heap (BSD-3-Clause) and Rust
   BinaryHeap (MIT/Apache-2.0)
+- deque: inspired by Python collections.deque (PSF-2.0) and Haskell containers
+  Data.Sequence (BSD-3-Clause)

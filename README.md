@@ -70,6 +70,7 @@ Container tooling:
 - `graph` - persistent directed graph with BFS, DFS, shortest path, reachability, and topological sort/cycle detection
 - `site` - full-stack Frottle Notes app: HTML UI and JSON CRUD API on `flask` + `postgres`
 - `heap` - persistent skew heap priority queue with push, peek, pop, and sorted drain
+- `deque` - persistent double-ended queue with amortized O(1) operations at both ends
 
 ## Install
 
