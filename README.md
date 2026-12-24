@@ -49,6 +49,10 @@ Container tooling:
 - `csv` - CSV parser/serializer with quoted fields
 - `statistics` - mean, median, variance, stddev, percentile, mode
 - `regex` - tiny regex engine with literals, `.`, `*`, `+`, `?`, `^`, `$`
+- `diffbank` - ledger where deposits/transfers patch only changed fields via
+  Frottle's diff memory; includes stats/compaction/demo
+- `diffkv` - versioned document store showing diff updates, compaction, and
+  diff-memory stats
 
 ## Install
 

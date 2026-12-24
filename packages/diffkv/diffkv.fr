@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// diffkv - versioned document store showcasing Frottle diff memory.
+
+struct Doc {
+    key: String,
+    value: Int,
+    revision: Int,
+    locked: Bool,
+}
+
+#[unconfined]
+fn kvNew(key: String, value: Int) -> Space<Doc> {
+    spaceNew(Doc { key: key, value: value, revision: 0, locked: false })
+}
+
+#[unconfined]
+fn kvRead(s: Space<Doc>) -> (String, Int, Int, Bool) {
+    let d = spaceRead(s);
+    (d.key, d.value, d.revision, d.locked)
+}
+
+#[unconfined]
+fn kvSet(s: Space<Doc>, value: Int) -> Unit {
+    let d = spaceRead(s);
+    if d.locked {
+        error("diffkv: document is locked")
+    } else {
+        ()
+    };
+    spaceUpdate(s, Doc {
+        key: d.key,
+        value: value,
+        revision: d.revision + 1,
+        locked: d.locked,
+    })
+}
+
+#[unconfined]
+fn kvTouchKey(s: Space<Doc>, newKey: String) -> Unit {
+    let d = spaceRead(s);
+    spaceUpdate(s, Doc {
+        key: newKey,
+        value: d.value,
+        revision: d.revision,
+        locked: d.locked,
+    })
+}
+
+#[unconfined]
+fn kvLock(s: Space<Doc>, locked: Bool) -> Unit {
+    let d = spaceRead(s);
+    spaceUpdate(s, Doc {
+        key: d.key,
+        value: d.value,
+        revision: d.revision,
+        locked: locked,
+    })
+}
+
+#[unconfined]
+fn kvBumpLoop(s: Space<Doc>, n: Int) -> Unit {
+    if n <= 0 {
+        ()
+    } else {
+        let d = spaceRead(s);
+        kvSet(s, d.value + 1);
+        kvBumpLoop(s, n - 1)
+    }
+}
+
+#[unconfined]
+fn kvBump(s: Space<Doc>, n: Int) -> Unit {
+    kvBumpLoop(s, n)
+}
+
+#[unconfined]
+fn kvDiffDepth(s: Space<Doc>) -> Int {
+    spaceDiffDepth(s)
+}
+
+#[unconfined]
+fn kvIsDiff(s: Space<Doc>) -> Bool {
+    spaceIsDiff(s)
+}
+
+#[unconfined]
+fn kvCompact(s: Space<Doc>) -> Unit {
+    spaceCompact(s)
+}
+
+#[unconfined]
+fn kvMemoryReport() -> String {
+    memoryStats(())
+}
+
+#[unconfined]
+fn kvResetStats() -> Unit {
+    memoryResetStats(());
+    ()
+}
+
+#[unconfined]
+fn kvShow(s: Space<Doc>) -> String {
+    show(spaceRead(s))
+}
+
+#[unconfined]
+fn kvDemo() -> Unit {
+    kvResetStats(());
+    let d = kvNew("counter", 0);
+    kvBump(d, 10);
+    kvTouchKey(d, "requests");
+    println("diffkv=" ++ kvShow(d));
+    println("diffkv depth=" ++ intToStr(kvDiffDepth(d))
+        ++ " isDiff=" ++ show(kvIsDiff(d)));
+    println(kvMemoryReport())
+}

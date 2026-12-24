@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// diffbank - ledger showcasing Frottle diff-based memory.
+
+struct Ledger {
+    checking: Int,
+    savings: Int,
+    credit: Int,
+    transfers: Int,
+}
+
+#[unconfined]
+fn bankNew(checking: Int, savings: Int, credit: Int) -> Space<Ledger> {
+    spaceNew(Ledger {
+        checking: checking,
+        savings: savings,
+        credit: credit,
+        transfers: 0,
+    })
+}
+
+#[unconfined]
+fn bankRead(s: Space<Ledger>) -> Ledger {
+    spaceRead(s)
+}
+
+#[unconfined]
+fn bankDeposit(s: Space<Ledger>, amount: Int) -> Unit {
+    if amount <= 0 {
+        error("diffbank: deposit must be positive")
+    } else {
+        ()
+    };
+    let cur = spaceRead(s);
+    spaceUpdate(s, Ledger {
+        checking: cur.checking + amount,
+        savings: cur.savings,
+        credit: cur.credit,
+        transfers: cur.transfers,
+    })
+}
+
+#[unconfined]
+fn bankTransfer(s: Space<Ledger>, amount: Int) -> Unit {
+    let cur = spaceRead(s);
+    if amount <= 0 || amount > cur.checking {
+        error("diffbank: invalid transfer")
+    } else {
+        ()
+    };
+    spaceUpdate(s, Ledger {
+        checking: cur.checking - amount,
+        savings: cur.savings + amount,
+        credit: cur.credit,
+        transfers: cur.transfers + 1,
+    })
+}
+
+#[unconfined]
+fn bankCharge(s: Space<Ledger>, amount: Int) -> Unit {
+    let cur = spaceRead(s);
+    spaceUpdate(s, Ledger {
+        checking: cur.checking,
+        savings: cur.savings,
+        credit: cur.credit + amount,
+        transfers: cur.transfers,
+    })
+}
+
+#[unconfined]
+fn bankSettleCredit(s: Space<Ledger>, amount: Int) -> Unit {
+    let cur = spaceRead(s);
+    if amount <= 0 || amount > cur.checking || amount > cur.credit {
+        error("diffbank: invalid settlement")
+    } else {
+        ()
+    };
+    spaceUpdate(s, Ledger {
+        checking: cur.checking - amount,
+        savings: cur.savings,
+        credit: cur.credit - amount,
+        transfers: cur.transfers,
+    })
+}
+
+#[unconfined]
+fn bankDiffDepth(s: Space<Ledger>) -> Int {
+    spaceDiffDepth(s)
+}
+
+#[unconfined]
+fn bankIsDiff(s: Space<Ledger>) -> Bool {
+    spaceIsDiff(s)
+}
+
+#[unconfined]
+fn bankCompact(s: Space<Ledger>) -> Unit {
+    spaceCompact(s)
+}
+
+#[unconfined]
+fn bankMemoryReport() -> String {
+    memoryStats(())
+}
+
+#[unconfined]
+fn bankResetStats() -> Unit {
+    memoryResetStats(());
+    ()
+}
+
+#[unconfined]
+fn bankShow(s: Space<Ledger>) -> String {
+    show(spaceRead(s))
+}
+
+#[unconfined]
+fn bankDemo() -> Unit {
+    bankResetStats(());
+    let s = bankNew(100, 50, 0);
+    bankDeposit(s, 25);
+    bankTransfer(s, 40);
+    bankCharge(s, 10);
+    bankSettleCredit(s, 10);
+    println("diffbank=" ++ bankShow(s));
+    println("diffbank depth=" ++ intToStr(bankDiffDepth(s))
+        ++ " isDiff=" ++ show(bankIsDiff(s)));
+    println(bankMemoryReport())
+}

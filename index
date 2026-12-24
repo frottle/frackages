@@ -23,3 +23,5 @@ postgres
 csv
 statistics
 regex
+diffbank
+diffkv

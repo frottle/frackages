@@ -38,3 +38,6 @@ copied from them:
 - csv: inspired by Python csv (PSF-2.0) and Rust csv (MIT/Unlicense)
 - statistics: inspired by Python statistics (PSF-2.0)
 - regex: inspired by Python re (PSF-2.0) and Rust regex (MIT/Apache-2.0)
+- diffbank: original Frottle diff-memory showcase inspired by DiffMem (MIT)
+- diffkv: original Frottle diff-memory showcase inspired by DiffKV
+  (arXiv:2412.03131) and DiffMem (MIT)
