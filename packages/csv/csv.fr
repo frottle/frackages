@@ -49,8 +49,84 @@ DEFINE FUNCTION parseCsvLine TAKING line AS String GIVING List<String>.
     GIVE parseCsvChars(strChars(line), "", FALSE, Nil).
 END FUNCTION.
 
+DEFINE FUNCTION csvFinishRow TAKING cur AS String AND row AS List<String> AND rows AS
+    List<List<String>> GIVING List<List<String>>.
+    CONSIDER row
+        WHEN []
+            IF strLength(cur) IS EQUAL TO 0 THEN
+                GIVE rows.
+            OTHERWISE
+                GIVE Cons([cur], rows).
+            END IF.
+        WHEN ANY
+            GIVE Cons(append(reverse(row), [cur]), rows).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION csvQuotedStep TAKING c AS String AND rest AS List<String> AND cur AS String AND row
+    AS List<String> AND rows AS List<List<String>> GIVING List<List<String>>.
+    IF c IS NOT EQUAL TO "\"" THEN
+        GIVE csvParseLoop(rest, cur JOINED WITH c, row, rows, TRUE).
+    OTHERWISE
+        CONSIDER rest
+            WHEN []
+                GIVE csvParseLoop(Nil, cur, row, rows, FALSE).
+            WHEN Cons(q, r2)
+                IF q IS EQUAL TO "\"" THEN
+                    GIVE csvParseLoop(r2, cur JOINED WITH "\"", row, rows, TRUE).
+                OTHERWISE
+                    GIVE csvParseLoop(rest, cur, row, rows, FALSE).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION csvPlainStep TAKING c AS String AND rest AS List<String> AND cur AS String AND
+    row AS List<String> AND rows AS List<List<String>> GIVING List<List<String>>.
+    IF c IS EQUAL TO "\"" THEN
+        GIVE csvParseLoop(rest, cur, row, rows, TRUE).
+    OTHERWISE
+    IF c IS EQUAL TO "," THEN
+        GIVE csvParseLoop(rest, "", Cons(cur, row), rows, FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO "\n" THEN
+        GIVE csvParseLoop(rest, "", Nil, csvFinishRow(cur, row, rows), FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO "\r" THEN
+        CONSIDER rest
+            WHEN Cons("\n", r2)
+                GIVE csvParseLoop(r2, "", Nil, csvFinishRow(cur, row, rows), FALSE).
+            WHEN ANY
+                GIVE csvParseLoop(rest, "", Nil, csvFinishRow(cur, row, rows), FALSE).
+        END CONSIDER.
+    OTHERWISE
+        GIVE csvParseLoop(rest, cur JOINED WITH c, row, rows, FALSE).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION csvParseLoop TAKING cs AS List<String> AND cur AS String AND row AS List<String> AND
+    rows AS List<List<String>> AND inQuotes AS Bool GIVING List<List<String>>.
+    CONSIDER cs
+        WHEN []
+            IF inQuotes THEN
+                GIVE error("csv: unterminated quoted field").
+            OTHERWISE
+                GIVE reverse(csvFinishRow(cur, row, rows)).
+            END IF.
+        WHEN Cons(c, rest)
+            IF inQuotes THEN
+                GIVE csvQuotedStep(c, rest, cur, row, rows).
+            OTHERWISE
+                GIVE csvPlainStep(c, rest, cur, row, rows).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
 DEFINE FUNCTION parseCsv TAKING text AS String GIVING List<List<String>>.
-    GIVE map(parseCsvLine, splitLines(text)).
+    GIVE csvParseLoop(strChars(text), "", Nil, Nil, FALSE).
 END FUNCTION.
 
 DEFINE FUNCTION replaceQuotes TAKING cs AS List<String> AND acc AS String GIVING String.
@@ -64,7 +140,8 @@ DEFINE FUNCTION replaceQuotes TAKING cs AS List<String> AND acc AS String GIVING
 END FUNCTION.
 
 DEFINE FUNCTION needsQuote TAKING s AS String GIVING Bool.
-    GIVE strContains(s, ",") OR strContains(s, "\"") OR strContains(s, "\n").
+    GIVE strContains(s, ",") OR strContains(s, "\"") OR strContains(s, "\n") OR strContains(s,
+        "\r").
 END FUNCTION.
 
 DEFINE FUNCTION escapeCsv TAKING s AS String GIVING String.

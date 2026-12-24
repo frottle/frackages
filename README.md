@@ -46,7 +46,7 @@ Container tooling:
   an exported `compute() -> i32` for integer expressions
 - `postgres` - relational database engine with create/insert/select/where/
   update/delete, JSON persistence via imports, and diff-memory database state
-- `csv` - CSV parser/serializer with quoted fields
+- `csv` - RFC 4180 CSV parser/serializer with quoted fields, escaped quotes, embedded newlines, and CRLF support
 - `statistics` - mean, median, variance, stddev, percentile, mode
 - `regex` - tiny regex engine with literals, `.`, `*`, `+`, `?`, `^`, `$`
 - `diffbank` - ledger where deposits/transfers patch only changed fields via
