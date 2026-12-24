@@ -33,6 +33,98 @@ DEFINE FUNCTION skipWs TAKING s AS String AND i AS Int GIVING Int.
     END IF.
 END FUNCTION.
 
+DEFINE FUNCTION hexDigitValue TAKING c AS String GIVING Int.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+        GIVE n MINUS 48.
+    OTHERWISE
+    IF n IS AT LEAST 65 AND n IS AT MOST 70 THEN
+        GIVE n MINUS 55.
+    OTHERWISE
+    IF n IS AT LEAST 97 AND n IS AT MOST 102 THEN
+        GIVE n MINUS 87.
+    OTHERWISE
+        GIVE NEGATIVE 1.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION parseHex4Loop TAKING s AS String AND start AS Int AND k AS Int AND acc AS Int
+    GIVING Int.
+    IF k IS EQUAL TO 4 THEN
+        GIVE acc.
+    OTHERWISE
+        LET idx BE start PLUS k.
+        IF idx IS AT LEAST strLength(s) THEN
+            GIVE error("json: truncated unicode escape").
+        OTHERWISE
+            LET v BE hexDigitValue(strSlice(s, idx, idx PLUS 1)).
+            IF v IS LESS THAN 0 THEN
+                GIVE error("json: invalid unicode escape").
+            OTHERWISE
+                GIVE parseHex4Loop(s, start, k PLUS 1, acc TIMES 16 PLUS v).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION parseHex4 TAKING s AS String AND start AS Int GIVING Int.
+    GIVE parseHex4Loop(s, start, 0, 0).
+END FUNCTION.
+
+DEFINE FUNCTION decodeUnicodeEscape TAKING s AS String AND i AS Int GIVING (String, Int).
+    LET hi BE parseHex4(s, i PLUS 2).
+    IF hi IS AT LEAST 55296 AND hi IS AT MOST 56319 THEN
+        IF i PLUS 8 IS GREATER THAN strLength(s) OR strSlice(s, i PLUS 6, i PLUS 8) IS NOT EQUAL TO
+            "\\u" THEN
+            GIVE error("json: missing low surrogate").
+        OTHERWISE
+            GIVE().
+        END IF.
+        LET lo BE parseHex4(s, i PLUS 8).
+        IF lo IS LESS THAN 56320 OR lo IS GREATER THAN 57343 THEN
+            GIVE error("json: invalid low surrogate").
+        OTHERWISE
+            GIVE().
+        END IF.
+        LET code BE 65536 PLUS (hi MINUS 55296) TIMES 1024 PLUS lo MINUS 56320.
+        GIVE (charFromCode(code), i PLUS 12).
+    OTHERWISE
+    IF hi IS AT LEAST 56320 AND hi IS AT MOST 57343 THEN
+        GIVE error("json: unexpected low surrogate").
+    OTHERWISE
+        GIVE (charFromCode(hi), i PLUS 6).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decodeJsonEscape TAKING s AS String AND i AS Int GIVING (String, Int).
+    LET esc BE strSlice(s, i PLUS 1, i PLUS 2).
+    CONSIDER esc
+        WHEN "\""
+            GIVE ("\"", i PLUS 2).
+        WHEN "\\"
+            GIVE ("\\", i PLUS 2).
+        WHEN "/"
+            GIVE ("/", i PLUS 2).
+        WHEN "n"
+            GIVE ("\n", i PLUS 2).
+        WHEN "t"
+            GIVE ("\t", i PLUS 2).
+        WHEN "r"
+            GIVE ("\r", i PLUS 2).
+        WHEN "b"
+            GIVE (charFromCode(8), i PLUS 2).
+        WHEN "f"
+            GIVE (charFromCode(12), i PLUS 2).
+        WHEN "u"
+            GIVE decodeUnicodeEscape(s, i).
+        WHEN ANY
+            GIVE error("unsupported JSON escape").
+    END CONSIDER.
+END FUNCTION.
+
 DEFINE FUNCTION parseStringRec TAKING s AS String AND i AS Int AND acc AS String GIVING (String,
     Int).
     LET n BE strLength(s).
@@ -44,14 +136,8 @@ DEFINE FUNCTION parseStringRec TAKING s AS String AND i AS Int AND acc AS String
             GIVE (acc, i PLUS 1).
         OTHERWISE
         IF c IS EQUAL TO "\\" THEN
-            LET esc BE strSlice(s, i PLUS 1, i PLUS 2).
-            LET decoded BE IF esc IS EQUAL TO "\"" THEN DO GIVE "\"". END DO OTHERWISE IF esc
-                IS EQUAL TO "\\" THEN DO GIVE "\\". END DO OTHERWISE IF esc IS EQUAL TO "/" THEN DO
-                GIVE "/". END DO OTHERWISE IF esc IS EQUAL TO "n" THEN DO GIVE "\n". END DO
-                OTHERWISE IF esc IS EQUAL TO "t" THEN DO GIVE "\t". END DO OTHERWISE IF esc
-                IS EQUAL TO "r" THEN DO GIVE "\r". END DO OTHERWISE DO GIVE error(
-                "unsupported JSON escape"). END DO END IF END IF END IF END IF END IF END IF.
-            GIVE parseStringRec(s, i PLUS 2, acc JOINED WITH decoded).
+            LET (decoded, next) BE decodeJsonEscape(s, i).
+            GIVE parseStringRec(s, next, acc JOINED WITH decoded).
         OTHERWISE
             GIVE parseStringRec(s, i PLUS 1, acc JOINED WITH c).
         END IF.
@@ -182,17 +268,53 @@ DEFINE FUNCTION parseJson TAKING s AS String GIVING JValue.
     GIVE v.
 END FUNCTION.
 
+DEFINE FUNCTION hexDigit TAKING n AS Int GIVING String.
+    GIVE strSlice("0123456789ABCDEF", n, n PLUS 1).
+END FUNCTION.
+
+DEFINE FUNCTION escapeJsonChar TAKING c AS String GIVING String.
+    LET code BE charCode(c).
+    IF c IS EQUAL TO "\"" THEN
+        GIVE "\\\"".
+    OTHERWISE
+    IF c IS EQUAL TO "\\" THEN
+        GIVE "\\\\".
+    OTHERWISE
+    IF c IS EQUAL TO "\n" THEN
+        GIVE "\\n".
+    OTHERWISE
+    IF c IS EQUAL TO "\t" THEN
+        GIVE "\\t".
+    OTHERWISE
+    IF c IS EQUAL TO "\r" THEN
+        GIVE "\\r".
+    OTHERWISE
+    IF code IS EQUAL TO 8 THEN
+        GIVE "\\b".
+    OTHERWISE
+    IF code IS EQUAL TO 12 THEN
+        GIVE "\\f".
+    OTHERWISE
+    IF code IS LESS THAN 32 THEN
+        GIVE "\\u00" JOINED WITH hexDigit(code DIVIDED BY 16) JOINED WITH hexDigit(code MODULO 16).
+    OTHERWISE
+        GIVE c.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
 DEFINE FUNCTION escapeJsonChars TAKING cs AS List<String> AND acc AS String GIVING String.
     CONSIDER cs
         WHEN []
             GIVE acc.
         WHEN Cons(c, rest)
-            LET piece BE IF c IS EQUAL TO "\"" THEN DO GIVE "\\\"". END DO OTHERWISE IF c
-                IS EQUAL TO "\\" THEN DO GIVE "\\\\". END DO OTHERWISE IF c IS EQUAL TO "\n" THEN DO
-                GIVE "\\n". END DO OTHERWISE IF c IS EQUAL TO "\t" THEN DO GIVE "\\t". END DO
-                OTHERWISE IF c IS EQUAL TO "\r" THEN DO GIVE "\\r". END DO OTHERWISE DO GIVE c. END
-                DO END IF END IF END IF END IF END IF.
-            GIVE escapeJsonChars(rest, acc JOINED WITH piece).
+            GIVE escapeJsonChars(rest, acc JOINED WITH escapeJsonChar(c)).
     END CONSIDER.
 END FUNCTION.
 
