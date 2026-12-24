@@ -118,6 +118,54 @@ DEFINE FUNCTION weekdayName TAKING year AS Int AND month AS Int AND day AS Int G
     END CONSIDER.
 END FUNCTION.
 
+DEFINE FUNCTION floorMod TAKING a AS Int AND b AS Int GIVING Int.
+    LET r BE a MODULO b.
+    IF r IS LESS THAN 0 THEN
+        GIVE r PLUS b.
+    OTHERWISE
+        GIVE r.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION floorDiv TAKING a AS Int AND b AS Int GIVING Int.
+    GIVE (a MINUS floorMod(a, b)) DIVIDED BY b.
+END FUNCTION.
+
+DEFINE FUNCTION civilFromDays TAKING days AS Int GIVING (Int, Int, Int).
+    LET z BE days PLUS 719468.
+    LET era BE floorDiv(z, 146097).
+    LET doe BE z MINUS era TIMES 146097.
+    LET yoe BE (doe MINUS doe DIVIDED BY 1460 PLUS doe DIVIDED BY 36524 MINUS doe DIVIDED BY
+        146096) DIVIDED BY 365.
+    LET y0 BE yoe PLUS era TIMES 400.
+    LET doy BE doe MINUS (365 TIMES yoe PLUS yoe DIVIDED BY 4 MINUS yoe DIVIDED BY 100).
+    LET mp BE (5 TIMES doy PLUS 2) DIVIDED BY 153.
+    LET d BE doy MINUS (153 TIMES mp PLUS 2) DIVIDED BY 5 PLUS 1.
+    LET m0 BE mp PLUS IF mp IS LESS THAN 10 THEN 3 OTHERWISE NEGATIVE 9 END IF.
+    LET y BE y0 PLUS IF m0 IS AT MOST 2 THEN 1 OTHERWISE 0 END IF.
+    GIVE (y, m0, d).
+END FUNCTION.
+
+DEFINE FUNCTION unixDateTime TAKING seconds AS Int GIVING (Int, Int, Int, Int, Int, Int).
+    LET days BE floorDiv(seconds, 86400).
+    LET rem BE floorMod(seconds, 86400).
+    LET (y, m, d) BE civilFromDays(days).
+    LET hour BE rem DIVIDED BY 3600.
+    LET minute BE (rem MODULO 3600) DIVIDED BY 60.
+    LET second BE rem MODULO 60.
+    GIVE (y, m, d, hour, minute, second).
+END FUNCTION.
+
+DEFINE FUNCTION formatUnixIso TAKING seconds AS Int GIVING String.
+    LET (y, m, d, hh, mm, ss) BE unixDateTime(seconds).
+    GIVE formatDateTime(y, m, d, hh, mm, ss) JOINED WITH "Z".
+END FUNCTION.
+
+DEFINE FUNCTION formatUnixDate TAKING seconds AS Int GIVING String.
+    LET (y, m, d, ANY, ANY, ANY) BE unixDateTime(seconds).
+    GIVE formatDate(y, m, d).
+END FUNCTION.
+
 DEFINE UNCONFINED FUNCTION unixMillis GIVING Int.
     GIVE nowNanos() DIVIDED BY 1000000.
 END FUNCTION.

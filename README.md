@@ -54,7 +54,7 @@ Container tooling:
 - `diffkv` - versioned document store showing diff updates, compaction, and
   diff-memory stats
 - `datetime` - leap years, days-in-month, weekday, date/time formatting,
-  unix timestamps
+  unix timestamps, UTC conversion and ISO formatting
 - `random` - deterministic PRNG (ints, floats, bools, choices, shuffle)
 - `logging` - leveled logger with prefixes and key=value fields
 - `sets` - persistent set operations (union, intersection, difference, subset)
