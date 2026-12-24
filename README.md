@@ -56,6 +56,7 @@ Container tooling:
 - `datetime` - leap years, days-in-month, weekday, date/time formatting,
   unix timestamps
 - `random` - deterministic PRNG (ints, floats, bools, choices, shuffle)
+- `logging` - leveled logger with prefixes and key=value fields
 
 ## Install
 

@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// logging - structured logging written in Frottle.
+
+enum LogLevel {
+    LDebug,
+    LInfo,
+    LWarn,
+    LError,
+}
+
+struct Logger {
+    name: String,
+    level: LogLevel,
+}
+
+fn levelRank(level: LogLevel) -> Int {
+    match level {
+        LDebug => 0,
+        LInfo => 1,
+        LWarn => 2,
+        LError => 3,
+    }
+}
+
+fn levelName(level: LogLevel) -> String {
+    match level {
+        LDebug => "DEBUG",
+        LInfo => "INFO",
+        LWarn => "WARN",
+        LError => "ERROR",
+    }
+}
+
+fn loggerNew(name: String, level: LogLevel) -> Logger {
+    Logger { name: name, level: level }
+}
+
+#[unconfined]
+fn logMessage(logger: Logger, level: LogLevel, message: String) -> Unit {
+    if levelRank(level) >= levelRank(logger.level) {
+        println("[" ++ levelName(level) ++ "] " ++ logger.name ++ ": " ++ message)
+    } else {
+        ()
+    }
+}
+
+#[unconfined]
+fn logDebug(logger: Logger, message: String) -> Unit {
+    logMessage(logger, LDebug, message)
+}
+
+#[unconfined]
+fn logInfo(logger: Logger, message: String) -> Unit {
+    logMessage(logger, LInfo, message)
+}
+
+#[unconfined]
+fn logWarn(logger: Logger, message: String) -> Unit {
+    logMessage(logger, LWarn, message)
+}
+
+#[unconfined]
+fn logError(logger: Logger, message: String) -> Unit {
+    logMessage(logger, LError, message)
+}
+
+#[unconfined]
+fn logWithFields(
+    logger: Logger,
+    level: LogLevel,
+    message: String,
+    fields: List<(String, String)>,
+) -> Unit {
+    if levelRank(level) >= levelRank(logger.level) {
+        let suffix = match fields {
+            Nil => "",
+            _ => " " ++ renderFields(fields),
+        };
+        println("[" ++ levelName(level) ++ "] " ++ logger.name ++ ": "
+            ++ message ++ suffix)
+    } else {
+        ()
+    }
+}
+
+fn renderFields(fields: List<(String, String)>) -> String {
+    match fields {
+        Nil => "",
+        Cons((k, v), rest) => match rest {
+            Nil => k ++ "=" ++ v,
+            _ => k ++ "=" ++ v ++ " " ++ renderFields(rest),
+        },
+    }
+}

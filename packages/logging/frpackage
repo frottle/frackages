@@ -1,0 +1,5 @@
+name: logging
+license: AGPL-3.0-or-later
+entry: logging.fr
+sources: logging.fr
+description: structured logging written in Frottle
