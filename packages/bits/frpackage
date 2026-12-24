@@ -1,0 +1,5 @@
+name: bits
+license: AGPL-3.0-or-later
+entry: bits.fr
+sources: bits.fr
+description: bitwise operations on non-negative Ints written in Frottle

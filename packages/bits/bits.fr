@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// bits - bitwise operations on non-negative Ints written in Frottle.
+
+fn checkNonNeg(n: Int) -> Unit {
+    if n < 0 { error("bits: negative integers are not supported") } else { () }
+}
+
+fn bitAndLoop(a: Int, b: Int, mult: Int, acc: Int) -> Int {
+    if a == 0 || b == 0 {
+        acc
+    } else {
+        let bit = if a % 2 == 1 && b % 2 == 1 { mult } else { 0 };
+        bitAndLoop(a / 2, b / 2, mult * 2, acc + bit)
+    }
+}
+
+fn bitAnd(a: Int, b: Int) -> Int {
+    checkNonNeg(a);
+    checkNonNeg(b);
+    bitAndLoop(a, b, 1, 0)
+}
+
+fn bitOrLoop(a: Int, b: Int, mult: Int, acc: Int) -> Int {
+    if a == 0 && b == 0 {
+        acc
+    } else {
+        let bit = if a % 2 == 1 || b % 2 == 1 { mult } else { 0 };
+        bitOrLoop(a / 2, b / 2, mult * 2, acc + bit)
+    }
+}
+
+fn bitOr(a: Int, b: Int) -> Int {
+    checkNonNeg(a);
+    checkNonNeg(b);
+    bitOrLoop(a, b, 1, 0)
+}
+
+fn bitXorLoop(a: Int, b: Int, mult: Int, acc: Int) -> Int {
+    if a == 0 && b == 0 {
+        acc
+    } else {
+        let bit = if (a % 2) != (b % 2) { mult } else { 0 };
+        bitXorLoop(a / 2, b / 2, mult * 2, acc + bit)
+    }
+}
+
+fn bitXor(a: Int, b: Int) -> Int {
+    checkNonNeg(a);
+    checkNonNeg(b);
+    bitXorLoop(a, b, 1, 0)
+}
+
+fn pow2(n: Int) -> Int {
+    if n <= 0 { 1 } else { 2 * pow2(n - 1) }
+}
+
+fn bitNot(a: Int, width: Int) -> Int {
+    checkNonNeg(a);
+    if width <= 0 { error("bits: width must be positive") } else { () };
+    let mask = pow2(width) - 1;
+    bitXor(a, mask)
+}
+
+fn shiftLeft(a: Int, n: Int) -> Int {
+    checkNonNeg(a);
+    if n < 0 { error("bits: shift count must be non-negative") } else { () };
+    a * pow2(n)
+}
+
+fn shiftRight(a: Int, n: Int) -> Int {
+    checkNonNeg(a);
+    if n < 0 { error("bits: shift count must be non-negative") } else { () };
+    a / pow2(n)
+}
+
+fn bitCountLoop(a: Int, acc: Int) -> Int {
+    if a == 0 {
+        acc
+    } else {
+        bitCountLoop(a / 2, acc + (a % 2))
+    }
+}
+
+fn bitCount(a: Int) -> Int {
+    checkNonNeg(a);
+    bitCountLoop(a, 0)
+}
+
+fn isPowerOfTwo(a: Int) -> Bool {
+    checkNonNeg(a);
+    a > 0 && bitCount(a) == 1
+}

@@ -51,3 +51,5 @@ copied from them:
 - toml: inspired by Python tomllib (PSF-2.0) and Rust toml (MIT/Apache-2.0)
 - frfmt: inspired by gofmt (BSD-3-Clause) and rustfmt (MIT/Apache-2.0)
 - yaml: inspired by Python PyYAML (MIT) and Rust serde_yaml (MIT/Apache-2.0)
+- bits: inspired by Rust std bitops (MIT/Apache-2.0) and Go math/bits
+  (BSD-3-Clause)
