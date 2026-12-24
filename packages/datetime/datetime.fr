@@ -48,8 +48,8 @@ DEFINE FUNCTION dayOfWeek TAKING year AS Int AND month AS Int AND day AS Int GIV
     LET offsets BE [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4].
     LET y BE IF month IS LESS THAN 3 THEN DO GIVE year MINUS 1. END DO OTHERWISE DO GIVE year. END
         DO END IF.
-    LET idx BE CONSIDER listGet(offsets, month MINUS 1) WHEN Some(v) GIVE v WHEN None GIVE error(
-        "datetime: month must be 1..12") END CONSIDER.
+    LET idx BE CONSIDER datetimeListGet(offsets, month MINUS 1) WHEN Some(v) GIVE v WHEN None GIVE
+        error("datetime: month must be 1..12") END CONSIDER.
     LET d BE (y PLUS y DIVIDED BY 4 MINUS y DIVIDED BY 100 PLUS y DIVIDED BY 400 PLUS idx PLUS day)
         MODULO 7.
     IF d IS LESS THAN 0 THEN
@@ -59,7 +59,7 @@ DEFINE FUNCTION dayOfWeek TAKING year AS Int AND month AS Int AND day AS Int GIV
     END IF.
 END FUNCTION.
 
-DEFINE FUNCTION listGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+DEFINE FUNCTION datetimeListGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
     IF i IS LESS THAN 0 THEN
         GIVE None.
     OTHERWISE
@@ -70,7 +70,7 @@ DEFINE FUNCTION listGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
                 IF i IS EQUAL TO 0 THEN
                     GIVE Some(x).
                 OTHERWISE
-                    GIVE listGet(rest, i MINUS 1).
+                    GIVE datetimeListGet(rest, i MINUS 1).
                 END IF.
         END CONSIDER.
     END IF.

@@ -12,6 +12,7 @@ IMPORT "flask".
 IMPORT "postgres".
 IMPORT "json".
 IMPORT "url".
+IMPORT "datetime".
 
 DEFINE TYPE ApiVal IS ONE OF
     ApiStr OF String
@@ -978,11 +979,30 @@ DEFINE FUNCTION siteNoteClass TAKING n AS Note GIVING String.
     END IF.
 END FUNCTION.
 
+DEFINE FUNCTION siteFormatEpoch TAKING raw AS String GIVING String.
+    CONSIDER siteParseId(raw)
+        WHEN Some(n)
+            GIVE formatUnixIso(n).
+        WHEN None
+            GIVE raw.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteFormatEpochDate TAKING raw AS String GIVING String.
+    CONSIDER siteParseId(raw)
+        WHEN Some(n)
+            GIVE formatUnixDate(n).
+        WHEN None
+            GIVE raw.
+    END CONSIDER.
+END FUNCTION.
+
 DEFINE FUNCTION siteNoteCard TAKING n AS Note GIVING String.
     LET eid BE siteHtmlEscape(id OF n).
     LET etitle BE siteHtmlEscape(title OF n).
     LET ebody BE siteHtmlEscape(body OF n).
     LET tagsHtml BE siteTagsHtml(tags OF n).
+    LET createdDate BE siteHtmlEscape(siteFormatEpochDate(created OF n)).
     LET status BE IF done OF n THEN DO GIVE "Done". END DO OTHERWISE DO GIVE "Open". END DO END IF.
     GIVE "<article class='" JOINED WITH siteNoteClass(n) JOINED WITH "'><div class='row'>" JOINED
         WITH "<h3><a href='/notes/" JOINED WITH eid JOINED WITH "'>" JOINED WITH etitle JOINED WITH
@@ -994,7 +1014,8 @@ DEFINE FUNCTION siteNoteCard TAKING n AS Note GIVING String.
         "/toggle'><button class='btn secondary' type='submit'>Toggle</button></form>" JOINED WITH
         "<form class='inline' method='post' action='/notes/" JOINED WITH eid JOINED WITH "/delete'>"
         JOINED WITH "<button class='btn danger' type='submit'>Delete</button></form>" JOINED WITH
-        "<span class='muted'>#" JOINED WITH eid JOINED WITH "</span></div></article>".
+        "<span class='muted'>#" JOINED WITH eid JOINED WITH " - " JOINED WITH createdDate
+        JOINED WITH "</span></div></article>".
 END FUNCTION.
 
 DEFINE FUNCTION siteNotesListHtml TAKING notes AS List<Note> GIVING String.
@@ -1053,8 +1074,8 @@ DEFINE FUNCTION siteNotePageHtml TAKING n AS Note GIVING String.
     LET doneAttr BE siteCheckedAttr(done OF n).
     GIVE "<p><a href='/'>&larr; Back to notes</a></p><section><h1>" JOINED WITH etitle JOINED WITH
         "</h1><p class='muted'>#" JOINED WITH eid JOINED WITH " - created " JOINED WITH
-        siteHtmlEscape(created OF n) JOINED WITH " - updated " JOINED WITH
-        siteHtmlEscape(updated OF n) JOINED WITH
+        siteHtmlEscape(siteFormatEpoch(created OF n)) JOINED WITH " - updated " JOINED WITH
+        siteHtmlEscape(siteFormatEpoch(updated OF n)) JOINED WITH
         "</p><form method='post' action='/notes/" JOINED WITH eid JOINED WITH "'>" JOINED WITH
         "<label>Title</label><input name='title' required maxlength='200' value='" JOINED WITH
         etitle JOINED WITH "'><label>Body</label><textarea name='body'>" JOINED WITH ebody JOINED
