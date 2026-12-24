@@ -434,42 +434,37 @@ DEFINE FUNCTION escapeJsonChar TAKING c AS String GIVING String.
 END FUNCTION.
 
 DEFINE FUNCTION escapeJsonChars TAKING cs AS List<String> AND acc AS String GIVING String.
-    CONSIDER cs
-        WHEN []
-            GIVE acc.
-        WHEN Cons(c, rest)
-            GIVE escapeJsonChars(rest, acc JOINED WITH escapeJsonChar(c)).
-    END CONSIDER.
+    GIVE arrayFold(WITH a AS String AND c AS String GIVE a JOINED WITH escapeJsonChar(c), acc,
+        arrayNew(cs)).
+END FUNCTION.
+
+DEFINE FUNCTION joinJsonStep TAKING acc AS String AND x AS JValue GIVING String.
+    LET rendered BE renderJson(x).
+    IF strLength(acc) IS EQUAL TO 0 THEN
+        GIVE rendered.
+    OTHERWISE
+        GIVE acc JOINED WITH "," JOINED WITH rendered.
+    END IF.
 END FUNCTION.
 
 DEFINE FUNCTION joinJson TAKING xs AS List<JValue> GIVING String.
-    CONSIDER xs
-        WHEN []
-            GIVE "".
-        WHEN Cons(x, rest)
-            CONSIDER rest
-                WHEN []
-                    GIVE renderJson(x).
-                WHEN ANY
-                    GIVE renderJson(x) JOINED WITH "," JOINED WITH joinJson(rest).
-            END CONSIDER.
-    END CONSIDER.
+    GIVE arrayFold(joinJsonStep, "", arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION joinJsonFieldStep TAKING acc AS String AND field AS (String, JValue) GIVING String.
+    LET k BE ITEM 0 OF field.
+    LET v BE ITEM 1 OF field.
+    LET head BE "\"" JOINED WITH escapeJsonChars(strChars(k), "") JOINED WITH "\":" JOINED WITH
+        renderJson(v).
+    IF strLength(acc) IS EQUAL TO 0 THEN
+        GIVE head.
+    OTHERWISE
+        GIVE acc JOINED WITH "," JOINED WITH head.
+    END IF.
 END FUNCTION.
 
 DEFINE FUNCTION joinJsonFields TAKING fields AS List<(String, JValue)> GIVING String.
-    CONSIDER fields
-        WHEN []
-            GIVE "".
-        WHEN Cons((k, v), rest)
-            LET head BE "\"" JOINED WITH escapeJsonChars(strChars(k), "") JOINED WITH "\":"
-                JOINED WITH renderJson(v).
-            CONSIDER rest
-                WHEN []
-                    GIVE head.
-                WHEN ANY
-                    GIVE head JOINED WITH "," JOINED WITH joinJsonFields(rest).
-            END CONSIDER.
-    END CONSIDER.
+    GIVE arrayFold(joinJsonFieldStep, "", arrayNew(fields)).
 END FUNCTION.
 
 DEFINE FUNCTION renderJson TAKING v AS JValue GIVING String.
