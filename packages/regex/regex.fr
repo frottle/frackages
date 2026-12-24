@@ -76,21 +76,39 @@ fn parseRegex(pattern: String) -> Re {
     re
 }
 
+fn matchLit(c: String, txt: List<String>) -> List<List<String>> {
+    match txt {
+        Nil => Nil,
+        Cons(t, rest) => if t == c { [rest] } else { Nil },
+    }
+}
+
+fn matchDot(txt: List<String>) -> List<List<String>> {
+    match txt {
+        Nil => Nil,
+        Cons(_, rest) => [rest],
+    }
+}
+
+fn matchEnd(txt: List<String>) -> List<List<String>> {
+    match txt {
+        Nil => [Nil],
+        _ => Nil,
+    }
+}
+
 fn matchRe(re: Re, txt: List<String>) -> List<List<String>> {
     match re {
         REmpty => [txt],
-        REnd => match txt {
-            Nil => [Nil],
-            _ => Nil,
-        },
-        RLit(c) => match txt {
-            Nil => Nil,
-            Cons(t, rest) => if t == c { [rest] } else { Nil },
-        },
-        RDot => match txt {
-            Nil => Nil,
-            Cons(_, rest) => [rest],
-        },
+        REnd => matchEnd(txt),
+        RLit(c) => matchLit(c, txt),
+        RDot => matchDot(txt),
+        _ => matchCompound(re, txt),
+    }
+}
+
+fn matchCompound(re: Re, txt: List<String>) -> List<List<String>> {
+    match re {
         RSeq(a, b) => {
             let mids = matchRe(a, txt);
             flatMapList(|mid: List<String>| matchRe(b, mid), mids)
@@ -98,6 +116,7 @@ fn matchRe(re: Re, txt: List<String>) -> List<List<String>> {
         ROpt(a) => append([txt], matchRe(a, txt)),
         RPlus(a) => matchRe(RSeq(a, RStar(a)), txt),
         RStar(a) => starResults(a, txt, length(txt)),
+        _ => Nil,
     }
 }
 

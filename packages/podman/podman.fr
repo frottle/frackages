@@ -75,6 +75,67 @@ fn freshTest(image: String) -> Unit {
 }
 
 #[unconfined]
+fn dispatchPodmanA(cmd: String, rest: List<String>) -> Bool {
+    if cmd == "pull" {
+        match rest {
+            Cons(image, _) => {
+                pull(image);
+                true
+            },
+            Nil => error("podman: pull requires an image"),
+        }
+    } else if cmd == "images" {
+        images();
+        true
+    } else if cmd == "ps" {
+        ps();
+        true
+    } else if cmd == "rm" {
+        match rest {
+            Cons(container, _) => {
+                remove(container);
+                true
+            },
+            Nil => error("podman: rm requires a container"),
+        }
+    } else {
+        false
+    }
+}
+
+#[unconfined]
+fn dispatchPodmanB(cmd: String, rest: List<String>) -> Bool {
+    if cmd == "run" {
+        match rest {
+            Cons(image, extra) => {
+                runImage(image, extra);
+                true
+            },
+            Nil => error("podman: run requires an image"),
+        }
+    } else if cmd == "run-raw" {
+        runRaw(rest);
+        true
+    } else if cmd == "fresh-test" {
+        match rest {
+            Cons(image, _) => {
+                freshTest(image);
+                true
+            },
+            Nil => {
+                freshTest("docker.io/library/debian:stable-slim");
+                true
+            },
+        }
+    } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        printUsage();
+        true
+    } else {
+        false
+    }
+}
+
+#[unconfined]
 fn main() -> Unit {
     let n = argCount(());
     if n == 0 {
@@ -82,34 +143,10 @@ fn main() -> Unit {
     } else {
         let cmd = argAt(0);
         let rest = collectArgs(1, n);
-        if cmd == "pull" {
-            match rest {
-                Cons(image, _) => pull(image),
-                Nil => error("podman: pull requires an image"),
-            }
-        } else if cmd == "images" {
-            images()
-        } else if cmd == "ps" {
-            ps()
-        } else if cmd == "rm" {
-            match rest {
-                Cons(container, _) => remove(container),
-                Nil => error("podman: rm requires a container"),
-            }
-        } else if cmd == "run" {
-            match rest {
-                Cons(image, extra) => runImage(image, extra),
-                Nil => error("podman: run requires an image"),
-            }
-        } else if cmd == "run-raw" {
-            runRaw(rest)
-        } else if cmd == "fresh-test" {
-            match rest {
-                Cons(image, _) => freshTest(image),
-                Nil => freshTest("docker.io/library/debian:stable-slim"),
-            }
-        } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
-            printUsage()
+        if dispatchPodmanA(cmd, rest) {
+            ()
+        } else if dispatchPodmanB(cmd, rest) {
+            ()
         } else {
             error("podman: unknown command `" ++ cmd ++ "`")
         }

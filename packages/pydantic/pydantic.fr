@@ -18,34 +18,54 @@ enum PValue {
     PRecord(List<(String, PValue)>),
 }
 
+fn validateInt(value: PValue) -> Bool {
+    match value {
+        PInt(_) => true,
+        _ => false,
+    }
+}
+
+fn validateStr(value: PValue) -> Bool {
+    match value {
+        PStr(_) => true,
+        _ => false,
+    }
+}
+
+fn validateBool(value: PValue) -> Bool {
+    match value {
+        PBool(_) => true,
+        _ => false,
+    }
+}
+
+fn validateList(itemSchema: Schema, value: PValue) -> Bool {
+    match value {
+        PList(items) => all(|item: PValue| validate(itemSchema, item), items),
+        _ => false,
+    }
+}
+
+fn validateRecord(fields: List<(String, Schema)>, value: PValue) -> Bool {
+    match value {
+        PRecord(values) => all(
+            |field: (String, Schema)| match lookup(field.0, values) {
+                Some(v) => validate(field.1, v),
+                None => false,
+            },
+            fields
+        ),
+        _ => false,
+    }
+}
+
 fn validate(schema: Schema, value: PValue) -> Bool {
     match schema {
-        SInt => match value {
-            PInt(_) => true,
-            _ => false,
-        },
-        SStr => match value {
-            PStr(_) => true,
-            _ => false,
-        },
-        SBool => match value {
-            PBool(_) => true,
-            _ => false,
-        },
-        SList(itemSchema) => match value {
-            PList(items) => all(|item: PValue| validate(itemSchema, item), items),
-            _ => false,
-        },
-        SRecord(fields) => match value {
-            PRecord(values) => all(
-                |field: (String, Schema)| match lookup(field.0, values) {
-                    Some(v) => validate(field.1, v),
-                    None => false,
-                },
-                fields
-            ),
-            _ => false,
-        },
+        SInt => validateInt(value),
+        SStr => validateStr(value),
+        SBool => validateBool(value),
+        SList(itemSchema) => validateList(itemSchema, value),
+        SRecord(fields) => validateRecord(fields, value),
     }
 }
 

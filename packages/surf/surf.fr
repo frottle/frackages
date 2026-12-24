@@ -2,8 +2,8 @@
 //
 // surf - minimal Frottle web browser inspired by suckless surf.
 
-import "../requests/requests.fr";
-import "../beautifulsoup4/beautifulsoup4.fr";
+import "requests";
+import "beautifulsoup4";
 
 fn surfTrimLeft(s: String) -> String {
     if strLength(s) == 0 {

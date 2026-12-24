@@ -2,7 +2,7 @@
 //
 // postgres - a small relational database written in Frottle.
 
-import "../json/json.fr";
+import "json";
 
 struct Table {
     name: String,

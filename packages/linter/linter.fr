@@ -17,6 +17,7 @@
 //   FR0012 banned escape hatch comments
 //   FR0013 missing final newline
 //   FR0014 runCommand banned in frackages
+//   FR0015 cyclomatic complexity exceeds 15
 
 // frinter-allow: normal-space
 
@@ -191,6 +192,147 @@ fn lintLines(
     )
 }
 
+fn countCharFrom(s: String, ch: String, i: Int, acc: Int) -> Int {
+    if i >= strLength(s) {
+        acc
+    } else if strSlice(s, i, i + 1) == ch {
+        countCharFrom(s, ch, i + 1, acc + 1)
+    } else {
+        countCharFrom(s, ch, i + 1, acc)
+    }
+}
+
+fn countChar(s: String, ch: String) -> Int {
+    countCharFrom(s, ch, 0, 0)
+}
+
+fn countSubFrom(s: String, needle: String, i: Int, acc: Int) -> Int {
+    let n = strLength(s);
+    let m = strLength(needle);
+    if i + m > n {
+        acc
+    } else if strSlice(s, i, i + m) == needle {
+        countSubFrom(s, needle, i + m, acc + 1)
+    } else {
+        countSubFrom(s, needle, i + 1, acc)
+    }
+}
+
+fn countSub(s: String, needle: String) -> Int {
+    countSubFrom(s, needle, 0, 0)
+}
+
+fn lineComplexity(line: String) -> Int {
+    countSub(line, "if ") + countSub(line, "&&") + countSub(line, "||")
+        + countSub(line, "=>")
+}
+
+fn isFnDeclLine(line: String) -> Bool {
+    let t = trimLeft(line);
+    strStartsWith(t, "fn ") || strStartsWith(t, "pub fn ")
+}
+
+#[unconfined]
+fn fnDeclName(line: String) -> String {
+    let t = trimLeft(line);
+    let after = if strStartsWith(t, "pub fn ") {
+        strSlice(t, 7, strLength(t))
+    } else {
+        strSlice(t, 3, strLength(t))
+    };
+    let n = strLength(after);
+    let i = spaceNew(0);
+    let stop = spaceNew(n);
+    whileLoop(
+        || spaceRead(i) < n && spaceRead(stop) == n,
+        || {
+            let c = strSlice(after, spaceRead(i), spaceRead(i) + 1);
+            if c == "(" || c == "<" || c == " " {
+                spaceUpdate(stop, spaceRead(i))
+            } else {
+                spaceUpdate(i, spaceRead(i) + 1)
+            }
+        }
+    );
+    strSlice(after, 0, spaceRead(stop))
+}
+
+#[unconfined]
+fn checkComplexity(
+    path: String,
+    lines: List<String>,
+    startLineNo: Int,
+    state: Space<LintState>,
+) -> Unit {
+    let remaining = spaceNew(lines);
+    let lineNo = spaceNew(startLineNo);
+    let inFn = spaceNew(false);
+    let fnName = spaceNew("");
+    let fnStart = spaceNew(0);
+    let depth = spaceNew(0);
+    let seenBrace = spaceNew(false);
+    let complexity = spaceNew(0);
+    whileLoop(
+        || match spaceRead(remaining) {
+            Nil => false,
+            _ => true,
+        },
+        || match spaceRead(remaining) {
+            Nil => (),
+            Cons(line, rest) => {
+                let opens = countChar(line, "{");
+                let closes = countChar(line, "}");
+                let delta = opens - closes;
+                if !spaceRead(inFn) && isFnDeclLine(line) {
+                    let name = fnDeclName(line);
+                    let comp = 1 + lineComplexity(line);
+                    let nextDepth = delta;
+                    if opens > 0 && nextDepth <= 0 {
+                        if comp > 15 {
+                            addIssue(state, path, spaceRead(lineNo), "FR0015",
+                                "function `" ++ name ++ "` complexity "
+                                ++ intToStr(comp) ++ " exceeds 15")
+                        } else {
+                            ()
+                        };
+                        spaceUpdateNormal(inFn, false)
+                    } else {
+                        spaceUpdateNormal(inFn, true);
+                        spaceUpdateNormal(fnName, name);
+                        spaceUpdateNormal(fnStart, spaceRead(lineNo));
+                        spaceUpdateNormal(depth, nextDepth);
+                        spaceUpdateNormal(seenBrace, opens > 0);
+                        spaceUpdateNormal(complexity, comp)
+                    }
+                } else if spaceRead(inFn) {
+                    let comp = spaceRead(complexity) + lineComplexity(line);
+                    let nextDepth = spaceRead(depth) + delta;
+                    let seen = spaceRead(seenBrace) || opens > 0;
+                    if seen && nextDepth <= 0 {
+                        if comp > 15 {
+                            addIssue(state, path, spaceRead(fnStart), "FR0015",
+                                "function `" ++ spaceRead(fnName)
+                                ++ "` complexity " ++ intToStr(comp)
+                                ++ " exceeds 15")
+                        } else {
+                            ()
+                        };
+                        spaceUpdateNormal(inFn, false)
+                    } else {
+                        spaceUpdateNormal(depth, nextDepth);
+                        spaceUpdateNormal(seenBrace, seen);
+                        spaceUpdateNormal(complexity, comp)
+                    }
+                } else {
+                    ()
+                };
+                spaceUpdateNormal(remaining, rest);
+                spaceUpdateNormal(lineNo, spaceRead(lineNo) + 1)
+            },
+        }
+    )
+}
+
 #[unconfined]
 fn lintFile(path: String, state: Space<LintState>) -> Unit {
     let src = readFile(path);
@@ -227,7 +369,12 @@ fn lintFile(path: String, state: Space<LintState>) -> Unit {
     };
     let allowNormal = strContains(src, "// frinter-allow: normal-space");
     let allowBanned = strContains(src, "// frinter-allow: banned-tokens");
-    lintLines(path, lines, 1, allowNormal, allowBanned, state)
+    lintLines(path, lines, 1, allowNormal, allowBanned, state);
+    if strContains(src, "// frinter-allow: complexity") {
+        ()
+    } else {
+        checkComplexity(path, lines, 1, state)
+    }
 }
 
 #[unconfined]
@@ -251,6 +398,7 @@ fn printRules() -> Unit {
     println("FR0011 spaceUpdateNormal without allow directive");
     println("FR0012 banned escape hatches");
     println("FR0014 runCommand banned in frackages");
+    println("FR0015 cyclomatic complexity exceeds 15");
     println("FR0013 missing final newline");
 }
 
