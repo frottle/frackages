@@ -460,29 +460,73 @@ DEFINE FUNCTION siteParseApiObjectValue TAKING s AS String AND i AS Int AND key 
     END CONSIDER.
 END FUNCTION.
 
-DEFINE FUNCTION siteParseApiObject TAKING s AS String GIVING Option<List<(String, ApiVal)>>.
-    LET j BE siteSkipWs(s, 0).
+DEFINE FUNCTION siteParseApiObjectAt TAKING s AS String AND i AS Int
+    GIVING Option<(List<(String, ApiVal)>, Int)>.
+    LET j BE siteSkipWs(s, i).
     IF siteCharAt(s, j) IS NOT EQUAL TO "{" THEN
         GIVE None.
     OTHERWISE
         LET k BE siteSkipWs(s, j PLUS 1).
         IF siteCharAt(s, k) IS EQUAL TO "}" THEN
+            GIVE Some((Nil, k PLUS 1)).
+        OTHERWISE
+            GIVE siteParseApiObjectLoop(s, k, Nil).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseApiObject TAKING s AS String GIVING Option<List<(String, ApiVal)>>.
+    CONSIDER siteParseApiObjectAt(s, 0)
+        WHEN None
+            GIVE None.
+        WHEN Some((fields, after))
+            IF siteSkipWs(s, after) IS EQUAL TO strLength(s) THEN
+                GIVE Some(fields).
+            OTHERWISE
+                GIVE None.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseApiObjectArrayLoop TAKING s AS String AND i AS Int AND acc AS
+    List<List<(String, ApiVal)>> GIVING Option<List<List<(String, ApiVal)>>>.
+    CONSIDER siteParseApiObjectAt(s, i)
+        WHEN None
+            GIVE None.
+        WHEN Some((fields, after))
+            LET j BE siteSkipWs(s, after).
+            LET c BE siteCharAt(s, j).
+            IF c IS EQUAL TO "," THEN
+                GIVE siteParseApiObjectArrayLoop(s, j PLUS 1, Cons(fields, acc)).
+            OTHERWISE
+            IF c IS EQUAL TO "]" THEN
+                IF siteSkipWs(s, j PLUS 1) IS EQUAL TO strLength(s) THEN
+                    GIVE Some(reverse(Cons(fields, acc))).
+                OTHERWISE
+                    GIVE None.
+                END IF.
+            OTHERWISE
+                GIVE None.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteParseApiObjectArray TAKING s AS String
+    GIVING Option<List<List<(String, ApiVal)>>>.
+    LET j BE siteSkipWs(s, 0).
+    IF siteCharAt(s, j) IS NOT EQUAL TO "[" THEN
+        GIVE None.
+    OTHERWISE
+        LET k BE siteSkipWs(s, j PLUS 1).
+        IF siteCharAt(s, k) IS EQUAL TO "]" THEN
             IF siteSkipWs(s, k PLUS 1) IS EQUAL TO strLength(s) THEN
                 GIVE Some(Nil).
             OTHERWISE
                 GIVE None.
             END IF.
         OTHERWISE
-            CONSIDER siteParseApiObjectLoop(s, k, Nil)
-                WHEN None
-                    GIVE None.
-                WHEN Some((fields, after))
-                    IF siteSkipWs(s, after) IS EQUAL TO strLength(s) THEN
-                        GIVE Some(fields).
-                    OTHERWISE
-                        GIVE None.
-                    END IF.
-            END CONSIDER.
+            GIVE siteParseApiObjectArrayLoop(s, k, Nil).
         END IF.
     END IF.
 END FUNCTION.
@@ -1280,6 +1324,98 @@ DEFINE UNCONFINED FUNCTION siteApiExport TAKING state AS Space<Database> GIVING 
     GIVE withHeader(resp, "Content-Disposition", "attachment; filename=\"frottle-notes.json\"").
 END FUNCTION.
 
+DEFINE FUNCTION siteIsImportMeta TAKING k AS String GIVING Bool.
+    GIVE k IS EQUAL TO "id" OR k IS EQUAL TO "created" OR k IS EQUAL TO "updated".
+END FUNCTION.
+
+DEFINE FUNCTION siteImportFields TAKING fields AS List<(String, ApiVal)> GIVING List<(String,
+    ApiVal)>.
+    GIVE filter(WITH p AS (String, ApiVal) GIVE NOT siteIsImportMeta(ITEM 0 OF p), fields).
+END FUNCTION.
+
+DEFINE FUNCTION siteNoteFromApiFields TAKING fields AS List<(String, ApiVal)> AND id AS String AND
+    now AS String GIVING Option<Note>.
+    LET clean BE siteImportFields(fields).
+    IF NOT siteValidFields(clean) THEN
+        GIVE None.
+    OTHERWISE
+    IF NOT siteHasField(clean, "title") THEN
+        GIVE None.
+    OTHERWISE
+        LET title BE siteTrim(siteApiGetStr(clean, "title", "")).
+        IF strLength(title) IS EQUAL TO 0 THEN
+            GIVE None.
+        OTHERWISE
+            LET bodyText BE siteApiGetStr(clean, "body", "").
+            LET tags BE siteNormalizeTags(siteApiGetStrs(clean, "tags", Nil)).
+            LET doneVal BE siteApiGetBool(clean, "done", FALSE).
+            GIVE Some(Note WITH id AS id, title AS title, body AS bodyText, tags AS tags,
+                done AS doneVal, created AS now, updated AS now END WITH).
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteNotesFromFieldsLoop TAKING items AS List<List<(String, ApiVal)>> AND nextId AS
+    Int AND now AS String AND acc AS List<Note> GIVING Option<List<Note>>.
+    CONSIDER items
+        WHEN []
+            GIVE Some(reverse(acc)).
+        WHEN Cons(fields, rest)
+            CONSIDER siteNoteFromApiFields(fields, intToStr(nextId), now)
+                WHEN None
+                    GIVE None.
+                WHEN Some(n)
+                    GIVE siteNotesFromFieldsLoop(rest, nextId PLUS 1, now, Cons(n, acc)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION siteNotesFromFields TAKING items AS List<List<(String, ApiVal)>> AND startId AS Int
+    AND now AS String GIVING Option<List<Note>>.
+    GIVE siteNotesFromFieldsLoop(items, startId, now, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION siteNoteRow TAKING n AS Note GIVING List<String>.
+    GIVE [id OF n, title OF n, body OF n, siteTagsCsv(tags OF n), siteBoolStr(done OF n),
+        created OF n, updated OF n].
+END FUNCTION.
+
+DEFINE FUNCTION siteInsertNotesLoop TAKING db AS Database AND notes AS List<Note> GIVING Database.
+    CONSIDER notes
+        WHEN []
+            GIVE db.
+        WHEN Cons(n, rest)
+            LET db2 BE insertRow(db, "notes", siteNoteRow(n)).
+            GIVE siteInsertNotesLoop(db2, rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiImport TAKING req AS Request AND state AS Space<Database> AND
+    dbPath AS String GIVING Response.
+    CONSIDER siteParseApiObjectArray(body OF req)
+        WHEN None
+            GIVE siteApiError(400, "invalid JSON array body").
+        WHEN Some(items)
+            GIVE siteApiImportParsed(items, state, dbPath).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiImportParsed TAKING items AS List<List<(String, ApiVal)>> AND
+    state AS Space<Database> AND dbPath AS String GIVING Response.
+    LET db BE dbStateGet(state).
+    LET now BE siteNowSec().
+    CONSIDER siteNotesFromFields(items, siteMaxIdLoop(selectAll(db, "notes"), 0) PLUS 1, now)
+        WHEN None
+            GIVE siteApiError(400, "invalid note in import").
+        WHEN Some(notes)
+            LET db2 BE siteInsertNotesLoop(db, notes).
+            PERFORM dbStateSet(state, db2).
+            PERFORM saveDb(db2, dbPath).
+            GIVE json(201, renderJson(JObj([("imported", JNum(intToFloat(length(notes))))]))).
+    END CONSIDER.
+END FUNCTION.
+
 DEFINE UNCONFINED FUNCTION siteApiGetNote TAKING req AS Request AND state AS Space<Database>
     GIVING Response.
     CONSIDER siteParam(req, "id")
@@ -1443,6 +1579,8 @@ DEFINE UNCONFINED FUNCTION main GIVING Unit.
     LET app BE route(app, "GET", "/api/stats", WITH req AS Request GIVE siteApiStats(state)).
     LET app BE route(app, "GET", "/api/tags", WITH req AS Request GIVE siteApiTags(state)).
     LET app BE route(app, "GET", "/api/export", WITH req AS Request GIVE siteApiExport(state)).
+    LET app BE route(app, "POST", "/api/import", WITH req AS Request GIVE siteApiImport(req, state,
+        dbPath)).
     LET app BE route(app, "GET", "/api/notes", WITH req AS Request GIVE siteApiListNotes(req,
         state)).
     LET app BE route(app, "POST", "/api/notes", WITH req AS Request GIVE siteApiCreate(req, state,
