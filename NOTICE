@@ -48,3 +48,4 @@ copied from them:
   and Go log/slog (BSD-3-Clause)
 - sets: inspired by Python set (PSF-2.0), Rust HashSet (MIT/Apache-2.0), and
   Haskell containers Data.Set (BSD-3-Clause)
+- toml: inspired by Python tomllib (PSF-2.0) and Rust toml (MIT/Apache-2.0)

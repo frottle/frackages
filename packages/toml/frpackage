@@ -1,0 +1,5 @@
+name: toml
+license: AGPL-3.0-or-later
+entry: toml.fr
+sources: toml.fr
+description: TOML subset parser and renderer written in Frottle
