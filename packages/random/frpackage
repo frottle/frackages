@@ -1,0 +1,5 @@
+name: random
+license: AGPL-3.0-or-later
+entry: random.fr
+sources: random.fr
+description: deterministic PRNG written in Frottle

@@ -55,6 +55,7 @@ Container tooling:
   diff-memory stats
 - `datetime` - leap years, days-in-month, weekday, date/time formatting,
   unix timestamps
+- `random` - deterministic PRNG (ints, floats, bools, choices, shuffle)
 
 ## Install
 

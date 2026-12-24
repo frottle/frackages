@@ -43,3 +43,4 @@ copied from them:
   (arXiv:2412.03131) and DiffMem (MIT)
 - datetime: inspired by Python datetime (PSF-2.0), Go time (BSD-3-Clause),
   and Rust chrono (MIT/Apache-2.0)
+- random: inspired by Python random (PSF-2.0) and Rust rand (MIT/Apache-2.0)

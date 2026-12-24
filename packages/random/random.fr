@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// random - deterministic PRNG written in Frottle.
+
+struct Rng {
+    state: Int,
+}
+
+fn normalizeSeed(seed: Int) -> Int {
+    let s = seed % 2147483647;
+    if s <= 0 { s + 2147483647 } else { s }
+}
+
+fn rngNew(seed: Int) -> Rng {
+    Rng { state: normalizeSeed(seed) }
+}
+
+fn rngNext(r: Rng) -> (Int, Rng) {
+    let next = (r.state * 48271) % 2147483647;
+    (next, Rng { state: next })
+}
+
+fn rngInt(r: Rng, lo: Int, hi: Int) -> (Int, Rng) {
+    if lo >= hi {
+        error("random: rngInt requires lo < hi")
+    } else {
+        let (v, r2) = rngNext(r);
+        (lo + (v % (hi - lo)), r2)
+    }
+}
+
+fn rngFloat(r: Rng) -> (Float, Rng) {
+    let (v, r2) = rngNext(r);
+    (intToFloat(v) / 2147483647.0, r2)
+}
+
+fn rngBool(r: Rng) -> (Bool, Rng) {
+    let (v, r2) = rngNext(r);
+    (v % 2 == 0, r2)
+}
+
+fn rngListIntsLoop(r: Rng, n: Int, lo: Int, hi: Int, acc: List<Int>) -> List<Int> {
+    if n <= 0 {
+        reverse(acc)
+    } else {
+        let (v, r2) = rngInt(r, lo, hi);
+        rngListIntsLoop(r2, n - 1, lo, hi, Cons(v, acc))
+    }
+}
+
+fn rngListInts(n: Int, lo: Int, hi: Int, seed: Int) -> List<Int> {
+    rngListIntsLoop(rngNew(seed), n, lo, hi, Nil)
+}
+
+fn rngListFloatsLoop(r: Rng, n: Int, acc: List<Float>) -> List<Float> {
+    if n <= 0 {
+        reverse(acc)
+    } else {
+        let (v, r2) = rngFloat(r);
+        rngListFloatsLoop(r2, n - 1, Cons(v, acc))
+    }
+}
+
+fn rngListFloats(n: Int, seed: Int) -> List<Float> {
+    rngListFloatsLoop(rngNew(seed), n, Nil)
+}
+
+fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
+    if i < 0 {
+        None
+    } else {
+        match xs {
+            Nil => None,
+            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
+        }
+    }
+}
+
+fn rngChoice<T>(seed: Int, xs: List<T>) -> Option<T> {
+    let n = length(xs);
+    if n == 0 {
+        None
+    } else {
+        let (i, _) = rngInt(rngNew(seed), 0, n);
+        listGet(xs, i)
+    }
+}
+
+fn rngShuffleLoop<T>(r: Rng, pool: List<T>, acc: List<T>) -> List<T> {
+    match pool {
+        Nil => acc,
+        Cons(_, _) => {
+            let (i, r2) = rngInt(r, 0, length(pool));
+            let chosen = match listGet(pool, i) {
+                Some(x) => x,
+                None => error("random: shuffle index out of range"),
+            };
+            let rest = removeAt(pool, i);
+            rngShuffleLoop(r2, rest, Cons(chosen, acc))
+        },
+    }
+}
+
+fn removeAt<T>(xs: List<T>, i: Int) -> List<T> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => if i == 0 {
+            rest
+        } else {
+            Cons(x, removeAt(rest, i - 1))
+        },
+    }
+}
+
+fn rngShuffle<T>(seed: Int, xs: List<T>) -> List<T> {
+    reverse(rngShuffleLoop(rngNew(seed), xs, Nil))
+}
