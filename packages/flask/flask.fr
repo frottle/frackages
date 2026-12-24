@@ -13,7 +13,8 @@ DEFINE RECORD Request WITH
     path AS String,
     query AS String,
     body AS String,
-    params AS List<(String, String)>
+    params AS List<(String, String)>,
+    headers AS List<(String, String)>
 END RECORD.
 
 DEFINE RECORD Response WITH
@@ -31,19 +32,25 @@ DEFINE RECORD Route WITH
 END RECORD.
 
 DEFINE RECORD App WITH
-    routes AS List<Route>
+    routes AS List<Route>,
+    middlewares AS List<FUNCTION TAKING Request AND Response GIVING Response>
 END RECORD.
 
 PROCEDURE DIVISION.
 
 DEFINE FUNCTION appNew GIVING App.
-    GIVE App WITH routes AS Nil END WITH.
+    GIVE App WITH routes AS Nil, middlewares AS Nil END WITH.
 END FUNCTION.
 
 DEFINE FUNCTION route TAKING app AS App AND method AS String AND pattern AS String AND handler AS
     FUNCTION TAKING Request GIVING Response GIVING App.
     GIVE App WITH routes AS Cons(Route WITH method AS method, pattern AS pattern, handler AS handler
-        END WITH, routes OF app) END WITH.
+        END WITH, routes OF app), middlewares AS middlewares OF app END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION useMiddleware TAKING app AS App AND mw AS FUNCTION TAKING Request AND Response
+    GIVING Response GIVING App.
+    GIVE App WITH routes AS routes OF app, middlewares AS append(middlewares OF app, [mw]) END WITH.
 END FUNCTION.
 
 DEFINE FUNCTION response TAKING status AS Int AND contentType AS String AND body AS String
@@ -89,6 +96,42 @@ DEFINE FUNCTION withHeader TAKING resp AS Response AND name AS String AND value 
     GIVE Response WITH status AS status OF resp, contentType AS contentType OF resp, body AS body OF
         resp, headers AS append(headers OF resp, [(name, value)]), bodyBytes AS bodyBytes OF resp
         END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION removeHeaderLoop TAKING hs AS List<(String, String)> AND nameUpper AS String
+    GIVING List<(String, String)>.
+    CONSIDER hs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, v), rest)
+            IF upperAscii(k) IS EQUAL TO nameUpper THEN
+                GIVE removeHeaderLoop(rest, nameUpper).
+            OTHERWISE
+                GIVE Cons((k, v), removeHeaderLoop(rest, nameUpper)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION setHeader TAKING resp AS Response AND name AS String AND value AS String
+    GIVING Response.
+    LET kept BE removeHeaderLoop(headers OF resp, upperAscii(name)).
+    GIVE Response WITH status AS status OF resp, contentType AS contentType OF resp, body AS body OF
+        resp, headers AS append(kept, [(name, value)]), bodyBytes AS bodyBytes OF resp END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION hasHeader TAKING resp AS Response AND name AS String GIVING Bool.
+    LET want BE upperAscii(name).
+    GIVE any(WITH h AS (String, String) GIVE upperAscii(ITEM 0 OF h) IS EQUAL TO want,
+        headers OF resp).
+END FUNCTION.
+
+DEFINE FUNCTION setHeaderIfAbsent TAKING resp AS Response AND name AS String AND value AS String
+    GIVING Response.
+    IF hasHeader(resp, name) THEN
+        GIVE resp.
+    OTHERWISE
+        GIVE setHeader(resp, name, value).
+    END IF.
 END FUNCTION.
 
 DEFINE FUNCTION findCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
@@ -232,12 +275,94 @@ DEFINE FUNCTION pathDecode TAKING s AS String GIVING String.
     GIVE pathDecodeLoop(strChars(s), "").
 END FUNCTION.
 
+DEFINE FUNCTION trimRightSpacesFrom TAKING s AS String AND n AS Int GIVING String.
+    IF n IS LESS THAN 1 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, n MINUS 1, n).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" THEN
+            GIVE trimRightSpacesFrom(s, n MINUS 1).
+        OTHERWISE
+            GIVE strSlice(s, 0, n).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION trimRightSpaces TAKING s AS String GIVING String.
+    GIVE trimRightSpacesFrom(s, strLength(s)).
+END FUNCTION.
+
+DEFINE FUNCTION parseHeaderLine TAKING line AS String GIVING Option<(String, String)>.
+    LET colon BE findChar(line, ":").
+    IF colon IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET name BE upperAscii(strSlice(line, 0, colon)).
+        IF strLength(name) IS EQUAL TO 0 THEN
+            GIVE None.
+        OTHERWISE
+            LET start BE skipSpacesFrom(line, colon PLUS 1).
+            GIVE Some((name, trimRightSpaces(strSlice(line, start, strLength(line))))).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION headLinesLoop TAKING head AS String AND start AS Int GIVING List<String>.
+    LET n BE strLength(head).
+    IF start IS AT LEAST n THEN
+        GIVE Nil.
+    OTHERWISE
+        LET end BE lineEndFrom(head, start).
+        IF end IS AT LEAST n THEN
+            GIVE [strSlice(head, start, end)].
+        OTHERWISE
+            LET c BE strSlice(head, end, end PLUS 1).
+            LET next BE IF c IS EQUAL TO "\r" AND end PLUS 1 IS LESS THAN n AND
+                strSlice(head, end PLUS 1, end PLUS 2) IS EQUAL TO "\n" THEN end PLUS 2 OTHERWISE
+                end PLUS 1 END IF.
+            GIVE Cons(strSlice(head, start, end), headLinesLoop(head, next)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION parseHeaderList TAKING lines AS List<String> GIVING List<(String, String)>.
+    CONSIDER lines
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(line, rest)
+            CONSIDER parseHeaderLine(line)
+                WHEN Some(h)
+                    GIVE Cons(h, parseHeaderList(rest)).
+                WHEN None
+                    GIVE parseHeaderList(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION parseHeaderLinesFromHead TAKING lines AS List<String> GIVING List<(String, String)>.
+    CONSIDER lines
+        WHEN Cons(first, rest)
+            GIVE parseHeaderList(rest).
+        WHEN []
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
 DEFINE FUNCTION parseRequest TAKING raw AS String GIVING Request.
     LET (head, body) BE requestParts(raw).
     LET line BE strSlice(head, 0, lineEndFrom(head, 0)).
     LET (method, target) BE splitRequestLine(line).
+    LET lines BE headLinesLoop(head, 0).
+    LET hdrs BE parseHeaderLinesFromHead(lines).
     GIVE Request WITH method AS method, path AS pathDecode(targetPath(target)), query AS
-        targetQuery(target), body AS body, params AS Nil END WITH.
+        targetQuery(target), body AS body, params AS Nil, headers AS hdrs END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION requestHeader TAKING req AS Request AND name AS String GIVING String.
+    LET want BE upperAscii(name).
+    GIVE arrayFold(WITH acc AS String AND h AS (String, String) GIVE IF strLength(acc) IS EQUAL TO 0
+        AND upperAscii(ITEM 0 OF h) IS EQUAL TO want THEN ITEM 1 OF h OTHERWISE acc END IF, "",
+        arrayNew(headers OF req)).
 END FUNCTION.
 
 DEFINE FUNCTION splitSegsLoop TAKING s AS String AND start AS Int AND acc AS List<String>
@@ -313,7 +438,8 @@ DEFINE FUNCTION dispatchRoutes TAKING routes AS List<Route> AND req AS Request
                 CONSIDER matchPattern(pattern OF r, path OF req)
                     WHEN Some(ps)
                         LET fullReq BE Request WITH method AS method OF req, path AS path OF req,
-                            query AS query OF req, body AS body OF req, params AS ps END WITH.
+                            query AS query OF req, body AS body OF req, params AS ps, headers AS
+                            headers OF req END WITH.
                         GIVE Some((handler OF r)(fullReq)).
                     WHEN None
                         GIVE dispatchRoutes(rest, req).
@@ -328,7 +454,17 @@ DEFINE FUNCTION isApiPath TAKING path AS String GIVING Bool.
     GIVE strStartsWith(path, "/api/") OR path IS EQUAL TO "/api".
 END FUNCTION.
 
-DEFINE FUNCTION dispatch TAKING app AS App AND req AS Request GIVING Response.
+DEFINE FUNCTION applyMiddlewares TAKING mws AS List<FUNCTION TAKING Request AND Response GIVING
+    Response> AND req AS Request AND resp AS Response GIVING Response.
+    CONSIDER mws
+        WHEN []
+            GIVE resp.
+        WHEN Cons(mw, rest)
+            GIVE applyMiddlewares(rest, req, mw(req, resp)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dispatchBase TAKING app AS App AND req AS Request GIVING Response.
     CONSIDER dispatchRoutes(routes OF app, req)
         WHEN Some(resp)
             GIVE resp.
@@ -339,6 +475,10 @@ DEFINE FUNCTION dispatch TAKING app AS App AND req AS Request GIVING Response.
                 GIVE html(404, "<h1>404 Not Found</h1><p>No route for this path.</p>").
             END IF.
     END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dispatch TAKING app AS App AND req AS Request GIVING Response.
+    GIVE applyMiddlewares(middlewares OF app, req, dispatchBase(app, req)).
 END FUNCTION.
 
 DEFINE FUNCTION statusText TAKING status AS Int GIVING String.
