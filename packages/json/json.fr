@@ -11,6 +11,7 @@ WORKING-STORAGE SECTION.
 DEFINE TYPE JValue IS ONE OF
     JNull
     OR JBool OF Bool
+    OR JInt OF Int
     OR JNum OF Float
     OR JStr OF String
     OR JArr OF List<JValue>
@@ -279,7 +280,11 @@ DEFINE FUNCTION parseNumber TAKING s AS String AND i AS Int GIVING (JValue, Int)
         IF NOT isValidJsonNumber(numText) THEN
             GIVE error("invalid JSON number").
         OTHERWISE
+        IF strContains(numText, ".") OR strContains(numText, "e") OR strContains(numText, "E") THEN
             GIVE (JNum(strToFloat(numText)), end).
+        OTHERWISE
+            GIVE (JInt(strToInt(numText)), end).
+        END IF.
         END IF.
     END IF.
 END FUNCTION.
@@ -477,6 +482,8 @@ DEFINE FUNCTION renderJson TAKING v AS JValue GIVING String.
             OTHERWISE
                 GIVE "false".
             END IF.
+        WHEN JInt(n)
+            GIVE intToStr(n).
         WHEN JNum(f)
             GIVE floatToStr(f).
         WHEN JStr(s)

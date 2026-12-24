@@ -20,7 +20,8 @@ DEFINE RECORD Response WITH
     status AS Int,
     contentType AS String,
     body AS String,
-    headers AS List<(String, String)>
+    headers AS List<(String, String)>,
+    bodyBytes AS Option<Array<Int>>
 END RECORD.
 
 DEFINE RECORD Route WITH
@@ -47,8 +48,23 @@ END FUNCTION.
 
 DEFINE FUNCTION response TAKING status AS Int AND contentType AS String AND body AS String
     GIVING Response.
-    GIVE Response WITH status AS status, contentType AS contentType, body AS body, headers AS Nil
-        END WITH.
+    GIVE Response WITH status AS status, contentType AS contentType, body AS body, headers AS Nil,
+        bodyBytes AS None END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION bytesResponse TAKING status AS Int AND contentType AS String AND bytes AS Array<Int>
+    GIVING Response.
+    GIVE Response WITH status AS status, contentType AS contentType, body AS "", headers AS Nil,
+        bodyBytes AS Some(bytes) END WITH.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION fileResponse TAKING path AS String AND contentType AS String
+    GIVING Response.
+    IF NOT pathExists(path) THEN
+        GIVE response(404, "text/plain; charset=utf-8", "not found").
+    OTHERWISE
+        GIVE bytesResponse(200, contentType, readBytes(path)).
+    END IF.
 END FUNCTION.
 
 DEFINE FUNCTION html TAKING status AS Int AND body AS String GIVING Response.
@@ -65,13 +81,14 @@ END FUNCTION.
 
 DEFINE FUNCTION redirect TAKING location AS String GIVING Response.
     GIVE Response WITH status AS 303, contentType AS "text/plain; charset=utf-8", body AS "",
-        headers AS [("Location", location)] END WITH.
+        headers AS [("Location", location)], bodyBytes AS None END WITH.
 END FUNCTION.
 
 DEFINE FUNCTION withHeader TAKING resp AS Response AND name AS String AND value AS String
     GIVING Response.
     GIVE Response WITH status AS status OF resp, contentType AS contentType OF resp, body AS body OF
-        resp, headers AS append(headers OF resp, [(name, value)]) END WITH.
+        resp, headers AS append(headers OF resp, [(name, value)]), bodyBytes AS bodyBytes OF resp
+        END WITH.
 END FUNCTION.
 
 DEFINE FUNCTION findCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
@@ -177,12 +194,50 @@ DEFINE FUNCTION splitRequestLine TAKING line AS String GIVING (String, String).
     END IF.
 END FUNCTION.
 
+DEFINE FUNCTION pathHexVal TAKING c AS String GIVING Int.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+        GIVE n MINUS 48.
+    OTHERWISE
+    IF n IS AT LEAST 65 AND n IS AT MOST 70 THEN
+        GIVE n MINUS 55.
+    OTHERWISE
+    IF n IS AT LEAST 97 AND n IS AT MOST 102 THEN
+        GIVE n MINUS 87.
+    OTHERWISE
+        GIVE NEGATIVE 1.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pathDecodeLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons("%", Cons(a, Cons(b, rest)))
+            LET hi BE pathHexVal(a).
+            LET lo BE pathHexVal(b).
+            IF hi IS AT LEAST 0 AND lo IS AT LEAST 0 THEN
+                GIVE pathDecodeLoop(rest, acc JOINED WITH charFromCode(hi TIMES 16 PLUS lo)).
+            OTHERWISE
+                GIVE pathDecodeLoop(Cons(a, Cons(b, rest)), acc JOINED WITH "%").
+            END IF.
+        WHEN Cons(c, rest)
+            GIVE pathDecodeLoop(rest, acc JOINED WITH c).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pathDecode TAKING s AS String GIVING String.
+    GIVE pathDecodeLoop(strChars(s), "").
+END FUNCTION.
+
 DEFINE FUNCTION parseRequest TAKING raw AS String GIVING Request.
     LET (head, body) BE requestParts(raw).
     LET line BE strSlice(head, 0, lineEndFrom(head, 0)).
     LET (method, target) BE splitRequestLine(line).
-    GIVE Request WITH method AS method, path AS targetPath(target), query AS targetQuery(target),
-        body AS body, params AS Nil END WITH.
+    GIVE Request WITH method AS method, path AS pathDecode(targetPath(target)), query AS
+        targetQuery(target), body AS body, params AS Nil END WITH.
 END FUNCTION.
 
 DEFINE FUNCTION splitSegsLoop TAKING s AS String AND start AS Int AND acc AS List<String>
@@ -221,6 +276,9 @@ DEFINE FUNCTION matchPatternLoop TAKING pats AS List<String> AND segs AS List<St
                     GIVE None.
             END CONSIDER.
         WHEN Cons(p, prest)
+            IF p IS EQUAL TO "*" THEN
+                GIVE Some(reverse(acc)).
+            OTHERWISE
             CONSIDER segs
                 WHEN []
                     GIVE None.
@@ -236,6 +294,7 @@ DEFINE FUNCTION matchPatternLoop TAKING pats AS List<String> AND segs AS List<St
                     END IF.
                     END IF.
             END CONSIDER.
+            END IF.
     END CONSIDER.
 END FUNCTION.
 
@@ -353,18 +412,30 @@ DEFINE FUNCTION headerLines TAKING hs AS List<(String, String)> GIVING String.
     END CONSIDER.
 END FUNCTION.
 
-DEFINE FUNCTION renderResponse TAKING resp AS Response GIVING String.
-    LET body BE body OF resp.
+DEFINE FUNCTION renderResponseHead TAKING resp AS Response GIVING String.
+    LET len BE CONSIDER bodyBytes OF resp WHEN Some(bs) GIVE arrayLength(bs) WHEN None GIVE
+        utf8ByteLength(body OF resp) END CONSIDER.
     GIVE "HTTP/1.1 " JOINED WITH intToStr(status OF resp) JOINED WITH " " JOINED WITH
         statusText(status OF resp) JOINED WITH "\r\nContent-Type: " JOINED WITH contentType OF resp
-        JOINED WITH "\r\nContent-Length: " JOINED WITH intToStr(utf8ByteLength(body)) JOINED WITH
-        "\r\nConnection: close\r\n" JOINED WITH headerLines(headers OF resp) JOINED WITH "\r\n"
-        JOINED WITH body.
+        JOINED WITH "\r\nContent-Length: " JOINED WITH intToStr(len) JOINED WITH
+        "\r\nConnection: close\r\n" JOINED WITH headerLines(headers OF resp) JOINED WITH "\r\n".
+END FUNCTION.
+
+DEFINE FUNCTION renderResponse TAKING resp AS Response GIVING String.
+    GIVE renderResponseHead(resp) JOINED WITH body OF resp.
 END FUNCTION.
 
 DEFINE FUNCTION handleRequest TAKING app AS App AND raw AS String GIVING String.
     LET req BE parseRequest(raw).
     GIVE renderResponse(dispatch(app, req)).
+END FUNCTION.
+
+DEFINE FUNCTION stringToBytes TAKING s AS String GIVING Array<Int>.
+    GIVE arrayMap(WITH c AS String GIVE charCode(c), arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION bytesConcat TAKING a AS Array<Int> AND b AS Array<Int> GIVING Array<Int>.
+    GIVE arrayNew(append(arrayToList(a), arrayToList(b))).
 END FUNCTION.
 
 DEFINE FUNCTION isDigitChar TAKING c AS String GIVING Bool.
@@ -463,7 +534,17 @@ END FUNCTION.
 DEFINE UNCONFINED FUNCTION serve TAKING app AS App AND port AS Int GIVING Unit.
     LET listener BE tcpListen(port).
     PERFORM println("flask: listening on http://127.0.0.1:" JOINED WITH intToStr(port)).
-    GIVE forever(WITH NOTHING DO LET client BE tcpAccept(listener). LET req BE readRequest(client).
-        PERFORM tcpWrite(client, handleRequest(app, req)). PERFORM tcpClose(client). GIVE().
+    GIVE forever(WITH NOTHING DO
+        LET client BE tcpAccept(listener).
+        LET resp BE dispatch(app, parseRequest(readRequest(client))).
+        CONSIDER bodyBytes OF resp
+            WHEN Some(bs)
+                PERFORM tcpWriteBytes(client, bytesConcat(stringToBytes(
+                    renderResponseHead(resp)), bs)).
+            WHEN None
+                PERFORM tcpWrite(client, renderResponse(resp)).
+        END CONSIDER.
+        PERFORM tcpClose(client).
+        GIVE().
         END WITH).
 END FUNCTION.
