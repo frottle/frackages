@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// heap - persistent skew heap priority queue in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. heap.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE TYPE Heap IS ONE OF
+    HEmpty
+    OR HNode OF Int AND Int AND Heap AND Heap
+END TYPE.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION heapNew GIVING Heap.
+    GIVE HEmpty.
+END FUNCTION.
+
+DEFINE FUNCTION heapMerge TAKING a AS Heap AND b AS Heap GIVING Heap.
+    CONSIDER a
+        WHEN HEmpty
+            GIVE b.
+        WHEN HNode(pa, va, la, ra)
+            CONSIDER b
+                WHEN HEmpty
+                    GIVE a.
+                WHEN HNode(pb, vb, lb, rb)
+                    IF pa IS AT MOST pb THEN
+                        GIVE HNode(pa, va, heapMerge(ra, b), la).
+                    OTHERWISE
+                        GIVE HNode(pb, vb, heapMerge(rb, a), lb).
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION heapPush TAKING h AS Heap AND priority AS Int AND value AS Int GIVING Heap.
+    GIVE heapMerge(h, HNode(priority, value, HEmpty, HEmpty)).
+END FUNCTION.
+
+DEFINE FUNCTION heapPeek TAKING h AS Heap GIVING Option<(Int, Int)>.
+    CONSIDER h
+        WHEN HEmpty
+            GIVE None.
+        WHEN HNode(p, v, ANY, ANY)
+            GIVE Some((p, v)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION heapPop TAKING h AS Heap GIVING Option<((Int, Int), Heap)>.
+    CONSIDER h
+        WHEN HEmpty
+            GIVE None.
+        WHEN HNode(p, v, l, r)
+            GIVE Some(((p, v), heapMerge(l, r))).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION heapSize TAKING h AS Heap GIVING Int.
+    CONSIDER h
+        WHEN HEmpty
+            GIVE 0.
+        WHEN HNode(ANY, ANY, l, r)
+            GIVE 1 PLUS heapSize(l) PLUS heapSize(r).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION heapToListLoop TAKING h AS Heap AND acc AS List<(Int, Int)> GIVING List<(Int, Int)>.
+    CONSIDER heapPop(h)
+        WHEN None
+            GIVE reverse(acc).
+        WHEN Some((item, rest))
+            GIVE heapToListLoop(rest, Cons(item, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION heapToList TAKING h AS Heap GIVING List<(Int, Int)>.
+    GIVE heapToListLoop(h, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION heapFromList TAKING xs AS List<(Int, Int)> GIVING Heap.
+    GIVE foldl(WITH acc AS Heap AND item AS (Int, Int) GIVE heapPush(acc, ITEM 0 OF item,
+        ITEM 1 OF item), HEmpty, xs).
+END FUNCTION.

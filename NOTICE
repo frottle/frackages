@@ -64,3 +64,5 @@ copied from them:
   (BSD-3-Clause)
 - site: original Frottle Notes full-stack example app built on the `flask`,
   `postgres`, and `json` packages
+- heap: inspired by Haskell containers Data.Heap (BSD-3-Clause) and Rust
+  BinaryHeap (MIT/Apache-2.0)

@@ -1,0 +1,5 @@
+name: heap
+license: AGPL-3.0-or-later
+entry: heap.fr
+sources: heap.fr
+description: persistent skew heap priority queue with push, peek, pop, and sorted drain
