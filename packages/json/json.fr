@@ -19,6 +19,14 @@ END TYPE.
 
 PROCEDURE DIVISION.
 
+DEFINE FUNCTION charAt TAKING s AS String AND i AS Int GIVING String.
+    IF i IS LESS THAN 0 OR i IS AT LEAST strLength(s) THEN
+        GIVE "".
+    OTHERWISE
+        GIVE strSlice(s, i, i PLUS 1).
+    END IF.
+END FUNCTION.
+
 DEFINE FUNCTION skipWs TAKING s AS String AND i AS Int GIVING Int.
     LET n BE strLength(s).
     IF i IS AT LEAST n THEN
@@ -100,7 +108,12 @@ DEFINE FUNCTION decodeUnicodeEscape TAKING s AS String AND i AS Int GIVING (Stri
 END FUNCTION.
 
 DEFINE FUNCTION decodeJsonEscape TAKING s AS String AND i AS Int GIVING (String, Int).
-    LET esc BE strSlice(s, i PLUS 1, i PLUS 2).
+    LET esc BE charAt(s, i PLUS 1).
+    IF esc IS EQUAL TO "" THEN
+        GIVE error("unterminated JSON escape").
+    OTHERWISE
+        GIVE().
+    END IF.
     CONSIDER esc
         WHEN "\""
             GIVE ("\"", i PLUS 2).
@@ -131,7 +144,7 @@ DEFINE FUNCTION parseStringRec TAKING s AS String AND i AS Int AND acc AS String
     IF i IS AT LEAST n THEN
         GIVE error("unterminated JSON string").
     OTHERWISE
-        LET c BE strSlice(s, i, i PLUS 1).
+        LET c BE charAt(s, i).
         IF c IS EQUAL TO "\"" THEN
             GIVE (acc, i PLUS 1).
         OTHERWISE
@@ -150,7 +163,7 @@ DEFINE FUNCTION scanNumberEnd TAKING s AS String AND i AS Int GIVING Int.
     IF i IS AT LEAST n THEN
         GIVE i.
     OTHERWISE
-        LET c BE strSlice(s, i, i PLUS 1).
+        LET c BE charAt(s, i).
         LET code BE charCode(c).
         LET isDigit BE code IS AT LEAST 48 AND code IS AT MOST 57.
         IF isDigit OR c IS EQUAL TO "-" OR c IS EQUAL TO "+" OR c IS EQUAL TO "." OR c IS EQUAL TO
@@ -174,7 +187,12 @@ END FUNCTION.
 DEFINE FUNCTION parseValue TAKING s AS String AND i AS Int GIVING (JValue, Int).
     LET j BE skipWs(s, i).
     LET n BE strLength(s).
-    LET c BE strSlice(s, j, j PLUS 1).
+    IF j IS AT LEAST n THEN
+        GIVE error("unexpected end of JSON").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET c BE charAt(s, j).
     IF c IS EQUAL TO "\"" THEN
         LET (text, next) BE parseStringRec(s, j PLUS 1, "").
         GIVE (JStr(text), next).
@@ -207,7 +225,7 @@ DEFINE FUNCTION parseArrayItems TAKING s AS String AND i AS Int AND acc AS List<
     JValue, Int).
     LET (v, next) BE parseValue(s, i).
     LET k BE skipWs(s, next).
-    LET c BE strSlice(s, k, k PLUS 1).
+    LET c BE charAt(s, k).
     IF c IS EQUAL TO "," THEN
         GIVE parseArrayItems(s, skipWs(s, k PLUS 1), Cons(v, acc)).
     OTHERWISE
@@ -220,7 +238,7 @@ DEFINE FUNCTION parseArrayItems TAKING s AS String AND i AS Int AND acc AS List<
 END FUNCTION.
 
 DEFINE FUNCTION parseArray TAKING s AS String AND i AS Int GIVING (JValue, Int).
-    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "]" THEN
+    IF charAt(s, i) IS EQUAL TO "]" THEN
         GIVE (JArr(Nil), i PLUS 1).
     OTHERWISE
         GIVE parseArrayItems(s, i, Nil).
@@ -229,21 +247,21 @@ END FUNCTION.
 
 DEFINE FUNCTION parseObjectItems TAKING s AS String AND i AS Int AND acc AS List<(String, JValue)>
     GIVING (JValue, Int).
-    IF strSlice(s, i, i PLUS 1) IS NOT EQUAL TO "\"" THEN
+    IF charAt(s, i) IS NOT EQUAL TO "\"" THEN
         GIVE error("expected JSON object key").
     OTHERWISE
         GIVE().
     END IF.
     LET (key, afterKey) BE parseStringRec(s, i PLUS 1, "").
     LET k BE skipWs(s, afterKey).
-    IF strSlice(s, k, k PLUS 1) IS NOT EQUAL TO ":" THEN
+    IF charAt(s, k) IS NOT EQUAL TO ":" THEN
         GIVE error("expected : in JSON object").
     OTHERWISE
         GIVE().
     END IF.
     LET (v, next) BE parseValue(s, k PLUS 1).
     LET j BE skipWs(s, next).
-    LET c BE strSlice(s, j, j PLUS 1).
+    LET c BE charAt(s, j).
     IF c IS EQUAL TO "," THEN
         GIVE parseObjectItems(s, skipWs(s, j PLUS 1), Cons((key, v), acc)).
     OTHERWISE
@@ -256,7 +274,7 @@ DEFINE FUNCTION parseObjectItems TAKING s AS String AND i AS Int AND acc AS List
 END FUNCTION.
 
 DEFINE FUNCTION parseObject TAKING s AS String AND i AS Int GIVING (JValue, Int).
-    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "}" THEN
+    IF charAt(s, i) IS EQUAL TO "}" THEN
         GIVE (JObj(Nil), i PLUS 1).
     OTHERWISE
         GIVE parseObjectItems(s, i, Nil).
@@ -264,8 +282,13 @@ DEFINE FUNCTION parseObject TAKING s AS String AND i AS Int GIVING (JValue, Int)
 END FUNCTION.
 
 DEFINE FUNCTION parseJson TAKING s AS String GIVING JValue.
-    LET (v, ANY) BE parseValue(s, 0).
-    GIVE v.
+    LET (v, next) BE parseValue(s, 0).
+    LET k BE skipWs(s, next).
+    IF k IS NOT EQUAL TO strLength(s) THEN
+        GIVE error("trailing data after JSON value").
+    OTHERWISE
+        GIVE v.
+    END IF.
 END FUNCTION.
 
 DEFINE FUNCTION hexDigit TAKING n AS Int GIVING String.
