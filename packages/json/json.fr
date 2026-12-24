@@ -291,7 +291,7 @@ DEFINE FUNCTION parseJson TAKING s AS String GIVING JValue.
     END IF.
 END FUNCTION.
 
-DEFINE FUNCTION hexDigit TAKING n AS Int GIVING String.
+DEFINE FUNCTION jsonHexDigit TAKING n AS Int GIVING String.
     GIVE strSlice("0123456789ABCDEF", n, n PLUS 1).
 END FUNCTION.
 
@@ -319,7 +319,8 @@ DEFINE FUNCTION escapeJsonChar TAKING c AS String GIVING String.
         GIVE "\\f".
     OTHERWISE
     IF code IS LESS THAN 32 THEN
-        GIVE "\\u00" JOINED WITH hexDigit(code DIVIDED BY 16) JOINED WITH hexDigit(code MODULO 16).
+        GIVE "\\u00" JOINED WITH jsonHexDigit(code DIVIDED BY 16) JOINED WITH jsonHexDigit(
+            code MODULO 16).
     OTHERWISE
         GIVE c.
     END IF.

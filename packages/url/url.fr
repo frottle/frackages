@@ -10,7 +10,7 @@ WORKING-STORAGE SECTION.
 
 PROCEDURE DIVISION.
 
-DEFINE FUNCTION hexDigit TAKING n AS Int GIVING String.
+DEFINE FUNCTION urlHexDigit TAKING n AS Int GIVING String.
     LET digits BE "0123456789ABCDEF".
     GIVE strSlice(digits, n, n PLUS 1).
 END FUNCTION.
@@ -24,8 +24,8 @@ END FUNCTION.
 DEFINE FUNCTION percentEncode TAKING s AS String GIVING String.
     GIVE foldl(WITH acc AS String AND c AS String DO LET code BE charCode(c). GIVE IF isUnreserved(
         code) THEN DO GIVE acc JOINED WITH c. END DO OTHERWISE DO GIVE acc JOINED WITH "%"
-        JOINED WITH hexDigit(code DIVIDED BY 16) JOINED WITH hexDigit(code MODULO 16). END DO END
-        IF. END WITH, "", strChars(s)).
+        JOINED WITH urlHexDigit(code DIVIDED BY 16) JOINED WITH urlHexDigit(code MODULO 16).
+        END DO END IF. END WITH, "", strChars(s)).
 END FUNCTION.
 
 DEFINE FUNCTION hexValue TAKING c AS String GIVING Int.
@@ -86,14 +86,14 @@ DEFINE FUNCTION splitBy TAKING s AS String AND sep AS String GIVING List<String>
     GIVE splitOnChar(strChars(s), sep, "", Nil).
 END FUNCTION.
 
-DEFINE FUNCTION findChar TAKING s AS String AND ch AS String AND start AS Int GIVING Int.
+DEFINE FUNCTION urlFindChar TAKING s AS String AND ch AS String AND start AS Int GIVING Int.
     IF start IS AT LEAST strLength(s) THEN
         GIVE NEGATIVE 1.
     OTHERWISE
     IF strSlice(s, start, start PLUS 1) IS EQUAL TO ch THEN
         GIVE start.
     OTHERWISE
-        GIVE findChar(s, ch, start PLUS 1).
+        GIVE urlFindChar(s, ch, start PLUS 1).
     END IF.
     END IF.
 END FUNCTION.
@@ -109,7 +109,7 @@ DEFINE FUNCTION parseQuery TAKING query AS String GIVING List<(String, String)>.
 END FUNCTION.
 
 DEFINE FUNCTION parsePair TAKING pair AS String GIVING (String, String).
-    LET eq BE findChar(pair, "=", 0).
+    LET eq BE urlFindChar(pair, "=", 0).
     IF eq IS LESS THAN 0 THEN
         GIVE (pair, "").
     OTHERWISE
@@ -147,17 +147,17 @@ DEFINE FUNCTION parseUrl TAKING url AS String GIVING (String, String, Int, Strin
     OTHERWISE
         LET scheme BE strSlice(url, 0, schemeEnd).
         LET rest BE strSlice(url, schemeEnd PLUS 3, strLength(url)).
-        LET queryStart BE findChar(rest, "?", 0).
+        LET queryStart BE urlFindChar(rest, "?", 0).
         LET beforeQuery BE IF queryStart IS LESS THAN 0 THEN DO GIVE rest. END DO OTHERWISE DO GIVE
             strSlice(rest, 0, queryStart). END DO END IF.
         LET query BE IF queryStart IS LESS THAN 0 THEN DO GIVE "". END DO OTHERWISE DO GIVE
             strSlice(rest, queryStart PLUS 1, strLength(rest)). END DO END IF.
-        LET slash BE findChar(beforeQuery, "/", 0).
+        LET slash BE urlFindChar(beforeQuery, "/", 0).
         LET authority BE IF slash IS LESS THAN 0 THEN DO GIVE beforeQuery. END DO OTHERWISE DO GIVE
             strSlice(beforeQuery, 0, slash). END DO END IF.
         LET path BE IF slash IS LESS THAN 0 THEN DO GIVE "/". END DO OTHERWISE DO GIVE strSlice(
             beforeQuery, slash, strLength(beforeQuery)). END DO END IF.
-        LET colon BE findChar(authority, ":", 0).
+        LET colon BE urlFindChar(authority, ":", 0).
         IF colon IS LESS THAN 0 THEN
             LET port BE IF scheme IS EQUAL TO "https" THEN DO GIVE 443. END DO OTHERWISE DO GIVE 80.
                 END DO END IF.

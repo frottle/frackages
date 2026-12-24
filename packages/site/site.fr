@@ -11,6 +11,7 @@ WORKING-STORAGE SECTION.
 IMPORT "flask".
 IMPORT "postgres".
 IMPORT "json".
+IMPORT "url".
 
 DEFINE TYPE ApiVal IS ONE OF
     ApiStr OF String
@@ -896,7 +897,19 @@ DEFINE FUNCTION sitePage TAKING title AS String AND body AS String GIVING String
 END FUNCTION.
 
 DEFINE FUNCTION siteTagSpan TAKING t AS String GIVING String.
-    GIVE "<span class='tag'>#" JOINED WITH siteHtmlEscape(t) JOINED WITH "</span>".
+    GIVE "<a class='tag' href='/?tag=" JOINED WITH percentEncode(t) JOINED WITH "'>#"
+        JOINED WITH siteHtmlEscape(t) JOINED WITH "</a>".
+END FUNCTION.
+
+DEFINE FUNCTION siteTagCloudHtml TAKING notes AS List<Note> GIVING String.
+    LET tags BE siteAllTagsLoop(notes, Nil, Nil).
+    CONSIDER tags
+        WHEN []
+            GIVE "".
+        WHEN Cons(ANY, ANY)
+            GIVE "<section><h2>Tags</h2><div>" JOINED WITH siteTagsHtml(tags) JOINED WITH
+                "</div></section>".
+    END CONSIDER.
 END FUNCTION.
 
 DEFINE FUNCTION siteTagsHtml TAKING tags AS List<String> GIVING String.
@@ -1027,8 +1040,9 @@ DEFINE UNCONFINED FUNCTION siteHandleHome TAKING req AS Request AND state AS Spa
         intToStr(openCount) JOINED WITH " open - " JOINED WITH intToStr(doneCount) JOINED WITH
         " done</p>".
     LET body BE "<h1>Frottle Notes</h1>" JOINED WITH stats JOINED WITH
-        siteSearchForm(q, tag, status) JOINED WITH siteCreateForm() JOINED WITH
-        "<section><h2>Notes</h2>" JOINED WITH siteNotesListHtml(shown) JOINED WITH "</section>".
+        siteSearchForm(q, tag, status) JOINED WITH siteTagCloudHtml(allNotes) JOINED WITH
+        siteCreateForm() JOINED WITH "<section><h2>Notes</h2>" JOINED WITH siteNotesListHtml(shown)
+        JOINED WITH "</section>".
     GIVE html(200, sitePage("Home", body)).
 END FUNCTION.
 
@@ -1164,7 +1178,7 @@ DEFINE FUNCTION siteAllTagsLoop TAKING notes AS List<Note> AND seen AS List<Stri
     List<String> GIVING List<String>.
     CONSIDER notes
         WHEN []
-            GIVE reverse(acc).
+            GIVE acc.
         WHEN Cons(n, rest)
             LET newTags BE filter(WITH t AS String GIVE NOT elem(t, seen), tags OF n).
             GIVE siteAllTagsLoop(rest, append(seen, newTags), append(acc, newTags)).
@@ -1179,6 +1193,25 @@ DEFINE UNCONFINED FUNCTION siteApiStats TAKING state AS Space<Database> GIVING R
         siteCountOpen(notes)))), ("done", JNum(intToFloat(siteCountDone(notes)))), ("tags", JNum(
         intToFloat(length(allTags))))]).
     GIVE json(200, renderJson(payload)).
+END FUNCTION.
+
+DEFINE FUNCTION siteTagCount TAKING notes AS List<Note> AND tag AS String GIVING Int.
+    GIVE length(filter(WITH n AS Note GIVE elem(tag, tags OF n), notes)).
+END FUNCTION.
+
+DEFINE FUNCTION siteTagStatJson TAKING notes AS List<Note> AND tag AS String GIVING JValue.
+    GIVE JObj([("tag", JStr(tag)), ("count", JNum(intToFloat(siteTagCount(notes, tag))))]).
+END FUNCTION.
+
+DEFINE FUNCTION siteAllTagsJson TAKING notes AS List<Note> GIVING JValue.
+    GIVE JArr(map(WITH t AS String GIVE siteTagStatJson(notes, t), siteAllTagsLoop(notes, Nil,
+        Nil))).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiTags TAKING state AS Space<Database> GIVING Response.
+    LET db BE dbStateGet(state).
+    LET notes BE siteRowsToNotes(selectAll(db, "notes")).
+    GIVE json(200, renderJson(siteAllTagsJson(notes))).
 END FUNCTION.
 
 DEFINE UNCONFINED FUNCTION siteApiListNotes TAKING req AS Request AND state AS Space<Database>
@@ -1353,6 +1386,7 @@ DEFINE UNCONFINED FUNCTION main GIVING Unit.
         siteHandleDeleteForm(req, state, dbPath)).
     LET app BE route(app, "GET", "/api/health", WITH req AS Request GIVE siteApiHealth(state)).
     LET app BE route(app, "GET", "/api/stats", WITH req AS Request GIVE siteApiStats(state)).
+    LET app BE route(app, "GET", "/api/tags", WITH req AS Request GIVE siteApiTags(state)).
     LET app BE route(app, "GET", "/api/notes", WITH req AS Request GIVE siteApiListNotes(req,
         state)).
     LET app BE route(app, "POST", "/api/notes", WITH req AS Request GIVE siteApiCreate(req, state,
