@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// surf - minimal Frottle web browser inspired by suckless surf.
+
+import "../requests/requests.fr";
+import "../beautifulsoup4/beautifulsoup4.fr";
+
+fn surfTrimLeft(s: String) -> String {
+    if strLength(s) == 0 {
+        s
+    } else if strSlice(s, 0, 1) == " " || strSlice(s, 0, 1) == "\n"
+        || strSlice(s, 0, 1) == "\t" || strSlice(s, 0, 1) == "\r" {
+        surfTrimLeft(strSlice(s, 1, strLength(s)))
+    } else {
+        s
+    }
+}
+
+fn surfTrimRight(s: String) -> String {
+    let n = strLength(s);
+    if n == 0 {
+        s
+    } else if strSlice(s, n - 1, n) == " " || strSlice(s, n - 1, n) == "\n"
+        || strSlice(s, n - 1, n) == "\t" || strSlice(s, n - 1, n) == "\r" {
+        surfTrimRight(strSlice(s, 0, n - 1))
+    } else {
+        s
+    }
+}
+
+fn surfTrim(s: String) -> String {
+    surfTrimRight(surfTrimLeft(s))
+}
+
+#[unconfined]
+fn pageTitle(html: String) -> String {
+    match findTag(html, "title") {
+        Some(t) => surfTrim(t.text),
+        None => "(untitled)",
+    }
+}
+
+#[unconfined]
+fn collectLinks(tags: List<Tag>) -> List<String> {
+    match tags {
+        Nil => Nil,
+        Cons(t, rest) => match attrValue(t, "href") {
+            Some(h) => Cons(h, collectLinks(rest)),
+            None => collectLinks(rest),
+        },
+    }
+}
+
+#[unconfined]
+fn pageLinks(html: String) -> List<String> {
+    collectLinks(findTags(html, "a"))
+}
+
+#[unconfined]
+fn printLinks(links: List<String>) -> Unit {
+    if length(links) == 0 {
+        println("  (no links)")
+    } else {
+        printLinksLoop(links)
+    }
+}
+
+#[unconfined]
+fn printLinksLoop(links: List<String>) -> Unit {
+    match links {
+        Nil => (),
+        Cons(l, rest) => {
+            println("  " ++ l);
+            printLinksLoop(rest)
+        },
+    }
+}
+
+#[unconfined]
+fn dumpPage(url: String) -> Unit {
+    let resp = get(url);
+    let status = statusCode(resp);
+    let body = responseBody(resp);
+    println("surf: " ++ url ++ " [" ++ intToStr(status) ++ "] " ++ pageTitle(body));
+    println(stripTags(body));
+    println("links:");
+    printLinks(pageLinks(body))
+}
+
+#[unconfined]
+fn browseLoop(url: String) -> Unit {
+    print("surf [" ++ url ++ "]> ");
+    let input = readLine(());
+    if input == "q" || input == "quit" {
+        ()
+    } else if input == "links" {
+        let body = responseBody(get(url));
+        printLinks(pageLinks(body));
+        browseLoop(url)
+    } else if strStartsWith(input, "http") {
+        dumpPage(input);
+        browseLoop(input)
+    } else if strLength(input) == 0 {
+        dumpPage(url);
+        browseLoop(url)
+    } else {
+        println("commands: <url>, links, q");
+        browseLoop(url)
+    }
+}
+
+#[unconfined]
+fn printUsage() -> Unit {
+    println("surf (Frottle) - minimal web browser");
+    println("usage: frottle run surf.fr dump <url>");
+    println("       frottle run surf.fr links <url>");
+    println("       frottle run surf.fr browse <url>");
+}
+
+#[unconfined]
+fn main() -> Unit {
+    let n = argCount(());
+    if n == 0 {
+        printUsage()
+    } else {
+        let cmd = argAt(0);
+        if cmd == "dump" && n >= 2 {
+            dumpPage(argAt(1))
+        } else if cmd == "links" && n >= 2 {
+            let body = responseBody(get(argAt(1)));
+            printLinks(pageLinks(body))
+        } else if cmd == "browse" && n >= 2 {
+            browseLoop(argAt(1))
+        } else if strStartsWith(cmd, "http") {
+            dumpPage(cmd)
+        } else {
+            printUsage()
+        }
+    }
+}

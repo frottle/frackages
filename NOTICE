@@ -26,3 +26,8 @@ copied from them:
 - beautifulsoup4: inspired by wention/beautifulsoup (MIT)
 - tqdm: inspired by tqdm/tqdm (MPL-2.0 and MIT)
 - podman: inspired by containers/podman (Apache-2.0) and docker CLI (Apache-2.0)
+- maps: inspired by Haskell containers Data.Map (BSD-3-Clause) and Python dict
+- ml: inspired by NumPy (BSD-3-Clause), PyTorch (BSD-3-Clause), and
+  scikit-learn (BSD-3-Clause); all kernels are pure Frottle on Array<Float>
+- surf: inspired by suckless surf (MIT); Frottle implementation using Frottle
+  HTTP and HTML packages

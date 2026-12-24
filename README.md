@@ -36,6 +36,12 @@ Container tooling:
 - `podman` - Frottle container CLI accepting Docker/OCI images via Podman,
   including `fresh-test` to verify the Frottle one-line install in a fresh
   image
+- `maps` - persistent maps built from association lists
+- `ml` - machine learning kernels in pure Frottle on `Array<Float>`: matmul,
+  matvec, softmax, GELU, LayerNorm, MSE/cross-entropy, linear regression
+  training
+- `surf` - minimal Frottle web browser inspired by suckless surf; imports
+  `requests` and `beautifulsoup4` to fetch and render pages
 
 ## Install
 

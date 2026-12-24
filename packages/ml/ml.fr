@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// ml - machine learning kernels written in pure Frottle on Array<Float>.
+
+fn zeros(n: Int) -> Array<Float> {
+    arrayNew(repeat(0.0, n))
+}
+
+fn ones(n: Int) -> Array<Float> {
+    arrayNew(repeat(1.0, n))
+}
+
+fn arrayAdd(a: Array<Float>, b: Array<Float>) -> Array<Float> {
+    let n = arrayLength(a);
+    if n != arrayLength(b) {
+        error("ml: arrayAdd length mismatch")
+    } else {
+        arrayNew(addLists(a, b, 0, n))
+    }
+}
+
+fn addLists(a: Array<Float>, b: Array<Float>, i: Int, n: Int) -> List<Float> {
+    if i >= n {
+        Nil
+    } else {
+        Cons(arrayGet(a, i) + arrayGet(b, i), addLists(a, b, i + 1, n))
+    }
+}
+
+fn arraySub(a: Array<Float>, b: Array<Float>) -> Array<Float> {
+    let n = arrayLength(a);
+    if n != arrayLength(b) {
+        error("ml: arraySub length mismatch")
+    } else {
+        arrayNew(subLists(a, b, 0, n))
+    }
+}
+
+fn subLists(a: Array<Float>, b: Array<Float>, i: Int, n: Int) -> List<Float> {
+    if i >= n {
+        Nil
+    } else {
+        Cons(arrayGet(a, i) - arrayGet(b, i), subLists(a, b, i + 1, n))
+    }
+}
+
+fn arrayMul(a: Array<Float>, b: Array<Float>) -> Array<Float> {
+    let n = arrayLength(a);
+    if n != arrayLength(b) {
+        error("ml: arrayMul length mismatch")
+    } else {
+        arrayNew(mulLists(a, b, 0, n))
+    }
+}
+
+fn mulLists(a: Array<Float>, b: Array<Float>, i: Int, n: Int) -> List<Float> {
+    if i >= n {
+        Nil
+    } else {
+        Cons(arrayGet(a, i) * arrayGet(b, i), mulLists(a, b, i + 1, n))
+    }
+}
+
+fn arrayScale(a: Array<Float>, s: Float) -> Array<Float> {
+    arrayMap(|x: Float| x * s, a)
+}
+
+fn arrayDotLoop(a: Array<Float>, b: Array<Float>, i: Int, n: Int, acc: Float) -> Float {
+    if i >= n {
+        acc
+    } else {
+        arrayDotLoop(a, b, i + 1, n, acc + arrayGet(a, i) * arrayGet(b, i))
+    }
+}
+
+fn arrayDot(a: Array<Float>, b: Array<Float>) -> Float {
+    let n = arrayLength(a);
+    if n != arrayLength(b) {
+        error("ml: arrayDot length mismatch")
+    } else {
+        arrayDotLoop(a, b, 0, n, 0.0)
+    }
+}
+
+fn arraySum(a: Array<Float>) -> Float {
+    arrayFold(|acc: Float, x: Float| acc + x, 0.0, a)
+}
+
+fn arrayMaxLoop(a: Array<Float>, i: Int, n: Int, acc: Float) -> Float {
+    if i >= n {
+        acc
+    } else {
+        let x = arrayGet(a, i);
+        arrayMaxLoop(a, i + 1, n, if x > acc { x } else { acc })
+    }
+}
+
+fn arrayArgmax(a: Array<Float>) -> Int {
+    let n = arrayLength(a);
+    if n == 0 {
+        error("ml: arrayArgmax on empty array")
+    } else {
+        argmaxLoop(a, 1, n, 0, arrayGet(a, 0))
+    }
+}
+
+fn argmaxLoop(a: Array<Float>, i: Int, n: Int, best: Int, bestVal: Float) -> Int {
+    if i >= n {
+        best
+    } else {
+        let x = arrayGet(a, i);
+        if x > bestVal {
+            argmaxLoop(a, i + 1, n, i, x)
+        } else {
+            argmaxLoop(a, i + 1, n, best, bestVal)
+        }
+    }
+}
+
+fn arrayRelu(a: Array<Float>) -> Array<Float> {
+    arrayMap(|x: Float| if x > 0.0 { x } else { 0.0 }, a)
+}
+
+fn arrayGelu(a: Array<Float>) -> Array<Float> {
+    arrayMap(|x: Float| 0.5 * x * (1.0 + erf(x / 1.4142135623730951)), a)
+}
+
+fn expShiftLists(a: Array<Float>, m: Float, i: Int, n: Int) -> List<Float> {
+    if i >= n {
+        Nil
+    } else {
+        Cons(floatExp(arrayGet(a, i) - m), expShiftLists(a, m, i + 1, n))
+    }
+}
+
+fn arraySoftmax(a: Array<Float>) -> Array<Float> {
+    let n = arrayLength(a);
+    if n == 0 {
+        a
+    } else {
+        let m = arrayMaxLoop(a, 1, n, arrayGet(a, 0));
+        let exps = expShiftLists(a, m, 0, n);
+        let total = foldl(|acc: Float, x: Float| acc + x, 0.0, exps);
+        arrayNew(map(|x: Float| x / total, exps))
+    }
+}
+
+fn arrayLayerNorm(a: Array<Float>, eps: Float) -> Array<Float> {
+    let n = arrayLength(a);
+    if n == 0 {
+        a
+    } else {
+        let mean = arraySum(a) / intToFloat(n);
+        let centered = arrayMap(|x: Float| x - mean, a);
+        let var = arraySum(arrayMul(centered, centered)) / intToFloat(n);
+        let denom = floatSqrt(var + eps);
+        arrayMap(|x: Float| x / denom, centered)
+    }
+}
+
+fn arrayMatVecLoop(
+    m: Array<Float>,
+    rows: Int,
+    cols: Int,
+    v: Array<Float>,
+    i: Int,
+) -> List<Float> {
+    if i >= rows {
+        Nil
+    } else {
+        let row = arraySlice(m, i * cols, (i + 1) * cols);
+        Cons(arrayDot(row, v), arrayMatVecLoop(m, rows, cols, v, i + 1))
+    }
+}
+
+fn arrayMatVec(m: Array<Float>, rows: Int, cols: Int, v: Array<Float>) -> Array<Float> {
+    if arrayLength(m) != rows * cols || arrayLength(v) != cols {
+        error("ml: arrayMatVec shape mismatch")
+    } else {
+        arrayNew(arrayMatVecLoop(m, rows, cols, v, 0))
+    }
+}
+
+fn matMulRowLoop(
+    a: Array<Float>,
+    b: Array<Float>,
+    k: Int,
+    n: Int,
+    rowStart: Int,
+    j: Int,
+) -> List<Float> {
+    if j >= n {
+        Nil
+    } else {
+        let cell = matMulCell(a, b, k, n, rowStart, j, 0, 0.0);
+        Cons(cell, matMulRowLoop(a, b, k, n, rowStart, j + 1))
+    }
+}
+
+fn matMulCell(
+    a: Array<Float>,
+    b: Array<Float>,
+    k: Int,
+    n: Int,
+    rowStart: Int,
+    j: Int,
+    t: Int,
+    acc: Float,
+) -> Float {
+    if t >= k {
+        acc
+    } else {
+        matMulCell(
+            a,
+            b,
+            k,
+            n,
+            rowStart,
+            j,
+            t + 1,
+            acc + arrayGet(a, rowStart + t) * arrayGet(b, t * n + j)
+        )
+    }
+}
+
+fn matMulRowOuter(
+    a: Array<Float>,
+    b: Array<Float>,
+    m: Int,
+    k: Int,
+    n: Int,
+    i: Int,
+) -> List<Float> {
+    if i >= m {
+        Nil
+    } else {
+        append(matMulRowLoop(a, b, k, n, i * k, 0), matMulRowOuter(a, b, m, k, n, i + 1))
+    }
+}
+
+fn arrayMatMul(
+    a: Array<Float>,
+    b: Array<Float>,
+    m: Int,
+    k: Int,
+    n: Int,
+) -> Array<Float> {
+    if arrayLength(a) != m * k || arrayLength(b) != k * n {
+        error("ml: arrayMatMul shape mismatch")
+    } else {
+        arrayNew(matMulRowOuter(a, b, m, k, n, 0))
+    }
+}
+
+fn randomList(n: Int, state: Int, scale: Float) -> List<Float> {
+    if n <= 0 {
+        Nil
+    } else {
+        let next = (state * 1103515245 + 12345) % 2147483648;
+        let u = intToFloat(next) / 2147483648.0;
+        Cons((u * 2.0 - 1.0) * scale, randomList(n - 1, next, scale))
+    }
+}
+
+fn arrayRandom(n: Int, seed: Int, scale: Float) -> Array<Float> {
+    arrayNew(randomList(n, seed, scale))
+}
+
+fn mseLoop(a: Array<Float>, b: Array<Float>, i: Int, n: Int, acc: Float) -> Float {
+    if i >= n {
+        acc / intToFloat(n)
+    } else {
+        let d = arrayGet(a, i) - arrayGet(b, i);
+        mseLoop(a, b, i + 1, n, acc + d * d)
+    }
+}
+
+fn arrayMseLoss(pred: Array<Float>, target: Array<Float>) -> Float {
+    let n = arrayLength(pred);
+    if n != arrayLength(target) || n == 0 {
+        error("ml: arrayMseLoss shape mismatch")
+    } else {
+        mseLoop(pred, target, 0, n, 0.0)
+    }
+}
+
+fn arrayCrossEntropy(logits: Array<Float>, target: Int) -> Float {
+    let n = arrayLength(logits);
+    if target < 0 || target >= n || n == 0 {
+        error("ml: crossEntropy target out of range")
+    } else {
+        let probs = arraySoftmax(logits);
+        let p = arrayGet(probs, target);
+        if p <= 0.0 {
+            0.0
+        } else {
+            -floatLog(p)
+        }
+    }
+}
+
+fn linearLayer(
+    x: Array<Float>,
+    weights: Array<Float>,
+    bias: Array<Float>,
+    outDim: Int,
+    inDim: Int,
+) -> Array<Float> {
+    arrayAdd(arrayMatVec(weights, outDim, inDim, x), bias)
+}
+
+fn gradWLoop(
+    xs: Array<Float>,
+    ys: Array<Float>,
+    w: Float,
+    b: Float,
+    i: Int,
+    n: Int,
+    acc: Float,
+) -> Float {
+    if i >= n {
+        acc
+    } else {
+        let x = arrayGet(xs, i);
+        let err = x * w + b - arrayGet(ys, i);
+        gradWLoop(xs, ys, w, b, i + 1, n, acc + err * x)
+    }
+}
+
+fn gradBLoop(
+    xs: Array<Float>,
+    ys: Array<Float>,
+    w: Float,
+    b: Float,
+    i: Int,
+    n: Int,
+    acc: Float,
+) -> Float {
+    if i >= n {
+        acc
+    } else {
+        let err = arrayGet(xs, i) * w + b - arrayGet(ys, i);
+        gradBLoop(xs, ys, w, b, i + 1, n, acc + err)
+    }
+}
+
+fn linearTrainLoop(
+    xs: Array<Float>,
+    ys: Array<Float>,
+    w: Float,
+    b: Float,
+    lr: Float,
+    epochs: Int,
+    n: Int,
+) -> (Float, Float) {
+    if epochs <= 0 {
+        (w, b)
+    } else {
+        let gw = gradWLoop(xs, ys, w, b, 0, n, 0.0) / intToFloat(n);
+        let gb = gradBLoop(xs, ys, w, b, 0, n, 0.0) / intToFloat(n);
+        linearTrainLoop(xs, ys, w - lr * gw, b - lr * gb, lr, epochs - 1, n)
+    }
+}
+
+fn linearTrain(xs: Array<Float>, ys: Array<Float>, lr: Float, epochs: Int) -> (Float, Float) {
+    let n = arrayLength(xs);
+    if n == 0 || n != arrayLength(ys) {
+        error("ml: linearTrain shape mismatch")
+    } else {
+        linearTrainLoop(xs, ys, 0.0, 0.0, lr, epochs, n)
+    }
+}
+
+fn linearPredict(x: Float, w: Float, b: Float) -> Float {
+    x * w + b
+}

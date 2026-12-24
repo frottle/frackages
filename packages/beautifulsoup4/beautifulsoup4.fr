@@ -9,7 +9,7 @@ struct Tag {
 }
 
 #[unconfined]
-fn findCharFrom(s: String, ch: String, start: Int) -> Int {
+fn bsFindCharFrom(s: String, ch: String, start: Int) -> Int {
     let n = strLength(s);
     let i = spaceNew(start);
     let found = spaceNew(-1);
@@ -27,7 +27,7 @@ fn findCharFrom(s: String, ch: String, start: Int) -> Int {
 }
 
 #[unconfined]
-fn indexOfFrom(s: String, needle: String, start: Int) -> Int {
+fn bsIndexOfFrom(s: String, needle: String, start: Int) -> Int {
     let n = strLength(s);
     let m = strLength(needle);
     let i = spaceNew(start);
@@ -57,15 +57,15 @@ fn parseAttrs(attrText: String) -> List<(String, String)> {
             if c == " " || c == "\t" || c == "\n" || c == "\r" {
                 spaceUpdate(i, spaceRead(i) + 1)
             } else {
-                let eq = findCharFrom(attrText, "=", spaceRead(i));
+                let eq = bsFindCharFrom(attrText, "=", spaceRead(i));
                 if eq < 0 {
                     spaceUpdate(i, n)
                 } else {
-                    let name = trimText(strSlice(attrText, spaceRead(i), eq));
+                    let name = bsTrimText(strSlice(attrText, spaceRead(i), eq));
                     let qStart = eq + 1;
                     let quote = strSlice(attrText, qStart, qStart + 1);
                     if quote == "\"" || quote == "'" {
-                        let qEnd = findCharFrom(attrText, quote, qStart + 1);
+                        let qEnd = bsFindCharFrom(attrText, quote, qStart + 1);
                         if qEnd < 0 {
                             spaceUpdate(i, n)
                         } else {
@@ -74,7 +74,7 @@ fn parseAttrs(attrText: String) -> List<(String, String)> {
                             spaceUpdate(i, qEnd + 1)
                         }
                     } else {
-                        let end = findSpaceFrom(attrText, qStart);
+                        let end = bsFindSpaceFrom(attrText, qStart);
                         let val = strSlice(attrText, qStart, end);
                         spaceUpdate(out, Cons((name, val), spaceRead(out)));
                         spaceUpdate(i, end)
@@ -86,14 +86,14 @@ fn parseAttrs(attrText: String) -> List<(String, String)> {
     reverse(spaceRead(out))
 }
 
-fn trimText(s: String) -> String {
+fn bsTrimText(s: String) -> String {
     let n = strLength(s);
     if n == 0 {
         ""
     } else {
         let c = strSlice(s, 0, 1);
         if c == " " || c == "\t" {
-            trimText(strSlice(s, 1, n))
+            bsTrimText(strSlice(s, 1, n))
         } else {
             s
         }
@@ -101,7 +101,7 @@ fn trimText(s: String) -> String {
 }
 
 #[unconfined]
-fn findSpaceFrom(s: String, start: Int) -> Int {
+fn bsFindSpaceFrom(s: String, start: Int) -> Int {
     let n = strLength(s);
     let i = spaceNew(start);
     whileLoop(
@@ -114,18 +114,18 @@ fn findSpaceFrom(s: String, start: Int) -> Int {
 #[unconfined]
 fn findTagFrom(html: String, name: String, start: Int) -> Option<Tag> {
     let openNeedle = "<" ++ name;
-    let open = indexOfFrom(html, openNeedle, start);
+    let open = bsIndexOfFrom(html, openNeedle, start);
     if open < 0 {
         None
     } else {
-        let tagEnd = findCharFrom(html, ">", open + strLength(openNeedle));
+        let tagEnd = bsFindCharFrom(html, ">", open + strLength(openNeedle));
         if tagEnd < 0 {
             None
         } else {
             let attrStart = open + strLength(openNeedle);
             let attrs = parseAttrs(strSlice(html, attrStart, tagEnd));
             let closeNeedle = "</" ++ name ++ ">";
-            let close = indexOfFrom(html, closeNeedle, tagEnd + 1);
+            let close = bsIndexOfFrom(html, closeNeedle, tagEnd + 1);
             let textEnd = if close < 0 { strLength(html) } else { close };
             let text = strSlice(html, tagEnd + 1, textEnd);
             Some(Tag { name: name, attrs: attrs, text: text })
@@ -136,6 +136,28 @@ fn findTagFrom(html: String, name: String, start: Int) -> Option<Tag> {
 #[unconfined]
 fn findTag(html: String, name: String) -> Option<Tag> {
     findTagFrom(html, name, 0)
+}
+
+#[unconfined]
+fn findTags(html: String, name: String) -> List<Tag> {
+    findTagsFrom(html, name, 0)
+}
+
+#[unconfined]
+fn findTagsFrom(html: String, name: String, start: Int) -> List<Tag> {
+    match findTagFrom(html, name, start) {
+        None => Nil,
+        Some(tag) => {
+            let open = bsIndexOfFrom(html, "<" ++ name, start);
+            let closeNeedle = "</" ++ name ++ ">";
+            let close = bsIndexOfFrom(html, closeNeedle, open);
+            if close < 0 {
+                [tag]
+            } else {
+                Cons(tag, findTagsFrom(html, name, close + strLength(closeNeedle)))
+            }
+        },
+    }
 }
 
 fn attrValue(tag: Tag, key: String) -> Option<String> {
@@ -159,7 +181,7 @@ fn stripTags(html: String) -> String {
         || {
             let c = strSlice(html, spaceRead(i), spaceRead(i) + 1);
             if c == "<" {
-                let end = findCharFrom(html, ">", spaceRead(i) + 1);
+                let end = bsFindCharFrom(html, ">", spaceRead(i) + 1);
                 if end < 0 {
                     spaceUpdate(i, n)
                 } else {

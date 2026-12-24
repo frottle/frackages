@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// maps - persistent maps built from association lists in Frottle.
+
+fn mapInsert<K, V>(m: List<(K, V)>, key: K, value: V) -> List<(K, V)> {
+    match m {
+        Nil => [(key, value)],
+        Cons((k, v), rest) => if k == key {
+            Cons((key, value), rest)
+        } else {
+            Cons((k, v), mapInsert(rest, key, value))
+        },
+    }
+}
+
+fn mapGet<K, V>(m: List<(K, V)>, key: K) -> Option<V> {
+    lookup(key, m)
+}
+
+fn mapContains<K, V>(m: List<(K, V)>, key: K) -> Bool {
+    match mapGet(m, key) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn mapRemove<K, V>(m: List<(K, V)>, key: K) -> List<(K, V)> {
+    match m {
+        Nil => Nil,
+        Cons((k, v), rest) => if k == key {
+            mapRemove(rest, key)
+        } else {
+            Cons((k, v), mapRemove(rest, key))
+        },
+    }
+}
+
+fn mapSize<K, V>(m: List<(K, V)>) -> Int {
+    length(m)
+}
+
+fn mapKeys<K, V>(m: List<(K, V)>) -> List<K> {
+    match m {
+        Nil => Nil,
+        Cons((k, _), rest) => Cons(k, mapKeys(rest)),
+    }
+}
+
+fn mapValues<K, V>(m: List<(K, V)>) -> List<V> {
+    match m {
+        Nil => Nil,
+        Cons((_, v), rest) => Cons(v, mapValues(rest)),
+    }
+}
+
+fn mapFromList<K, V>(xs: List<(K, V)>) -> List<(K, V)> {
+    match xs {
+        Nil => Nil,
+        Cons((k, v), rest) => mapInsert(mapFromList(rest), k, v),
+    }
+}
+
+fn mapToList<K, V>(m: List<(K, V)>) -> List<(K, V)> {
+    m
+}
+
+fn mapUnion<K, V>(a: List<(K, V)>, b: List<(K, V)>) -> List<(K, V)> {
+    match b {
+        Nil => a,
+        Cons((k, v), rest) => mapUnion(mapInsert(a, k, v), rest),
+    }
+}
+
+fn mapUpdate<K, V>(m: List<(K, V)>, key: K, f: fn(V) -> V) -> List<(K, V)> {
+    match m {
+        Nil => Nil,
+        Cons((k, v), rest) => if k == key {
+            Cons((k, f(v)), rest)
+        } else {
+            Cons((k, v), mapUpdate(rest, key, f))
+        },
+    }
+}

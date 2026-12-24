@@ -1,0 +1,6 @@
+name: ml
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: ml.fr
+sources: ml.fr
+description: machine learning kernels written in pure Frottle on Array<Float>

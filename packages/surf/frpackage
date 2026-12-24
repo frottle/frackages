@@ -1,0 +1,7 @@
+name: surf
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: surf.fr
+sources: surf.fr
+deps: requests, beautifulsoup4
+description: minimal Frottle web browser inspired by suckless surf
