@@ -113,7 +113,9 @@ fn stddev(xs: List<Float>) -> Float {
 
 fn percentile(xs: List<Float>, p: Float) -> Float {
     let n = length(xs);
-    if n == 0 {
+    if p < 0.0 || p > 100.0 {
+        error("statistics: percentile must be between 0 and 100")
+    } else if n == 0 {
         0.0
     } else {
         let s = sortFloats(xs);

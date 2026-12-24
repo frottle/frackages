@@ -67,6 +67,8 @@ fn wParseNumber(p: WParser) -> WExpr {
     );
     if spaceRead(count) == 0 {
         error("wasm: expected integer literal")
+    } else if spaceRead(value) > 2147483647 {
+        error("wasm: integer literal out of i32 range")
     } else {
         WInt(spaceRead(value))
     }

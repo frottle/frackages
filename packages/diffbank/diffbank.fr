@@ -58,6 +58,11 @@ fn bankTransfer(s: Space<Ledger>, amount: Int) -> Unit {
 
 #[unconfined]
 fn bankCharge(s: Space<Ledger>, amount: Int) -> Unit {
+    if amount <= 0 {
+        error("diffbank: charge must be positive")
+    } else {
+        ()
+    };
     let cur = spaceRead(s);
     spaceUpdate(s, Ledger {
         checking: cur.checking,

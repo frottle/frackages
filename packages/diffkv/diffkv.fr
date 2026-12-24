@@ -39,10 +39,15 @@ fn kvSet(s: Space<Doc>, value: Int) -> Unit {
 #[unconfined]
 fn kvTouchKey(s: Space<Doc>, newKey: String) -> Unit {
     let d = spaceRead(s);
+    if d.locked {
+        error("diffkv: document is locked")
+    } else {
+        ()
+    };
     spaceUpdate(s, Doc {
         key: newKey,
         value: d.value,
-        revision: d.revision,
+        revision: d.revision + 1,
         locked: d.locked,
     })
 }

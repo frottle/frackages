@@ -21,18 +21,27 @@ fn ones(n: Int) -> List<Float> {
     repeat(1.0, n)
 }
 
+fn finiteFloat(x: Float) -> Bool {
+    x - x == 0.0
+}
+
 fn arangeFrom(x: Float, stop: Float, step: Float) -> List<Float> {
     if step > 0.0 && x >= stop {
         Nil
     } else if step < 0.0 && x <= stop {
         Nil
     } else {
-        Cons(x, arangeFrom(x + step, stop, step))
+        let next = x + step;
+        if next == x {
+            error("numpy: arange step makes no progress")
+        } else {
+            Cons(x, arangeFrom(next, stop, step))
+        }
     }
 }
 
 fn arange(start: Float, stop: Float, step: Float) -> List<Float> {
-    if step == 0.0 || step != step || start != start || stop != stop {
+    if step == 0.0 || !finiteFloat(start) || !finiteFloat(stop) || !finiteFloat(step) {
         error("numpy: arange requires finite nonzero step")
     } else {
         arangeFrom(start, stop, step)
