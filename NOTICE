@@ -58,3 +58,5 @@ copied from them:
 - semver: inspired by Rust semver (MIT/Apache-2.0) and Python packaging
   versions (MIT/Apache-2.0)
 - url: inspired by Python urllib.parse (PSF-2.0) and Rust url (MIT/Apache-2.0)
+- base64: RFC 4648; inspired by Rust base64 (MIT/Apache-2.0) and Go
+  encoding/base64 (BSD-3-Clause)

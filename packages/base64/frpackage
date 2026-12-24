@@ -1,0 +1,5 @@
+name: base64
+license: AGPL-3.0-or-later
+entry: base64.fr
+sources: base64.fr
+description: RFC 4648 base64 encoding and decoding in Frottle

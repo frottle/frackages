@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// base64 - RFC 4648 base64 encoding and decoding in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. base64.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION b64Alphabet GIVING String.
+    GIVE "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".
+END FUNCTION.
+
+DEFINE FUNCTION b64Char TAKING n AS Int GIVING String.
+    LET alphabet BE b64Alphabet().
+    GIVE strSlice(alphabet, n, n PLUS 1).
+END FUNCTION.
+
+DEFINE FUNCTION b64Encode1 TAKING a AS Int GIVING String.
+    GIVE b64Char(a DIVIDED BY 4) JOINED WITH b64Char((a MODULO 4) TIMES 16) JOINED WITH "==".
+END FUNCTION.
+
+DEFINE FUNCTION b64Encode2 TAKING a AS Int AND b AS Int GIVING String.
+    GIVE b64Char(a DIVIDED BY 4) JOINED WITH b64Char((a MODULO 4) TIMES 16 PLUS b DIVIDED BY 16)
+        JOINED WITH b64Char((b MODULO 16) TIMES 4) JOINED WITH "=".
+END FUNCTION.
+
+DEFINE FUNCTION b64Encode3 TAKING a AS Int AND b AS Int AND c AS Int GIVING String.
+    GIVE b64Char(a DIVIDED BY 4) JOINED WITH b64Char((a MODULO 4) TIMES 16 PLUS b DIVIDED BY 16)
+        JOINED WITH b64Char((b MODULO 16) TIMES 4 PLUS c DIVIDED BY 64) JOINED WITH b64Char(
+        c MODULO 64).
+END FUNCTION.
+
+DEFINE FUNCTION b64EncodeCodes TAKING cs AS List<Int> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(a, r1)
+            CONSIDER r1
+                WHEN []
+                    GIVE acc JOINED WITH b64Encode1(a).
+                WHEN Cons(b, r2)
+                    CONSIDER r2
+                        WHEN []
+                            GIVE acc JOINED WITH b64Encode2(a, b).
+                        WHEN Cons(c, r3)
+                            GIVE b64EncodeCodes(r3, acc JOINED WITH b64Encode3(a, b, c)).
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION base64Encode TAKING s AS String GIVING String.
+    IF NOT strIsAscii(s) THEN
+        GIVE error("base64: encode expects an ASCII string").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE b64EncodeCodes(map(WITH c AS String GIVE charCode(c), strChars(s)), "").
+END FUNCTION.
+
+DEFINE FUNCTION b64Find TAKING alphabet AS String AND c AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(alphabet) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(alphabet, i, i PLUS 1) IS EQUAL TO c THEN
+        GIVE i.
+    OTHERWISE
+        GIVE b64Find(alphabet, c, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION b64Value TAKING c AS String GIVING Int.
+    GIVE b64Find(b64Alphabet(), c, 0).
+END FUNCTION.
+
+DEFINE FUNCTION b64Ignored TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r".
+END FUNCTION.
+
+DEFINE FUNCTION b64DecodeOne TAKING c0 AS String AND c1 AS String AND rest AS List<String> AND acc
+    AS String GIVING String.
+    LET v0 BE b64Value(c0).
+    LET v1 BE b64Value(c1).
+    IF v0 IS LESS THAN 0 OR v1 IS LESS THAN 0 THEN
+        GIVE error("base64: invalid character").
+    OTHERWISE
+        GIVE().
+    END IF.
+    CONSIDER rest
+        WHEN []
+            GIVE acc JOINED WITH charFromCode(v0 TIMES 4 PLUS v1 DIVIDED BY 16).
+        WHEN ANY
+            GIVE error("base64: data after padding").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION b64DecodeTwo TAKING c0 AS String AND c1 AS String AND c2 AS String AND rest AS
+    List<String> AND acc AS String GIVING String.
+    LET v0 BE b64Value(c0).
+    LET v1 BE b64Value(c1).
+    LET v2 BE b64Value(c2).
+    IF v0 IS LESS THAN 0 OR v1 IS LESS THAN 0 OR v2 IS LESS THAN 0 THEN
+        GIVE error("base64: invalid character").
+    OTHERWISE
+        GIVE().
+    END IF.
+    CONSIDER rest
+        WHEN []
+            LET b1 BE v0 TIMES 4 PLUS v1 DIVIDED BY 16.
+            LET b2 BE (v1 MODULO 16) TIMES 16 PLUS v2 DIVIDED BY 4.
+            GIVE acc JOINED WITH charFromCode(b1) JOINED WITH charFromCode(b2).
+        WHEN ANY
+            GIVE error("base64: data after padding").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION b64DecodeThree TAKING c0 AS String AND c1 AS String AND c2 AS String AND c3 AS
+    String AND rest AS List<String> AND acc AS String GIVING String.
+    LET v0 BE b64Value(c0).
+    LET v1 BE b64Value(c1).
+    LET v2 BE b64Value(c2).
+    LET v3 BE b64Value(c3).
+    IF v0 IS LESS THAN 0 OR v1 IS LESS THAN 0 OR v2 IS LESS THAN 0 OR v3 IS LESS THAN 0 THEN
+        GIVE error("base64: invalid character").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET b1 BE v0 TIMES 4 PLUS v1 DIVIDED BY 16.
+    LET b2 BE (v1 MODULO 16) TIMES 16 PLUS v2 DIVIDED BY 4.
+    LET b3 BE (v2 MODULO 4) TIMES 64 PLUS v3.
+    GIVE b64DecodeLoop(rest, acc JOINED WITH charFromCode(b1) JOINED WITH charFromCode(b2)
+        JOINED WITH charFromCode(b3)).
+END FUNCTION.
+
+DEFINE FUNCTION b64DecodeQuad TAKING c0 AS String AND c1 AS String AND c2 AS String AND c3 AS
+    String AND rest AS List<String> AND acc AS String GIVING String.
+    IF c3 IS EQUAL TO "=" THEN
+        IF c2 IS EQUAL TO "=" THEN
+            GIVE b64DecodeOne(c0, c1, rest, acc).
+        OTHERWISE
+            GIVE b64DecodeTwo(c0, c1, c2, rest, acc).
+        END IF.
+    OTHERWISE
+    IF c2 IS EQUAL TO "=" THEN
+        GIVE error("base64: invalid padding").
+    OTHERWISE
+        GIVE b64DecodeThree(c0, c1, c2, c3, rest, acc).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION b64DecodeLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c0, Cons(c1, Cons(c2, Cons(c3, rest))))
+            GIVE b64DecodeQuad(c0, c1, c2, c3, rest, acc).
+        WHEN ANY
+            GIVE error("base64: invalid length").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION base64Decode TAKING s AS String GIVING String.
+    LET cs BE filter(WITH c AS String GIVE NOT b64Ignored(c), strChars(s)).
+    GIVE b64DecodeLoop(cs, "").
+END FUNCTION.
