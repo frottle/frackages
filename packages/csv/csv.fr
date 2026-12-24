@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// csv - CSV parser and serializer written in Frottle.
+
+fn parseCsvChars(
+    cs: List<String>,
+    cur: String,
+    inQuotes: Bool,
+    out: List<String>,
+) -> List<String> {
+    match cs {
+        Nil => reverse(Cons(cur, out)),
+        Cons(c, rest) => {
+            if inQuotes {
+                if c == "\"" {
+                    match rest {
+                        Cons(q, r2) => if q == "\"" {
+                            parseCsvChars(r2, cur ++ "\"", true, out)
+                        } else {
+                            parseCsvChars(rest, cur, false, out)
+                        },
+                        Nil => parseCsvChars(Nil, cur, false, out),
+                    }
+                } else {
+                    parseCsvChars(rest, cur ++ c, true, out)
+                }
+            } else if c == "\"" {
+                parseCsvChars(rest, cur, true, out)
+            } else if c == "," {
+                parseCsvChars(rest, "", false, Cons(cur, out))
+            } else {
+                parseCsvChars(rest, cur ++ c, false, out)
+            }
+        },
+    }
+}
+
+fn parseCsvLine(line: String) -> List<String> {
+    parseCsvChars(strChars(line), "", false, Nil)
+}
+
+fn parseCsv(text: String) -> List<List<String>> {
+    map(parseCsvLine, splitLines(text))
+}
+
+fn replaceQuotes(cs: List<String>, acc: String) -> String {
+    match cs {
+        Nil => acc,
+        Cons(c, rest) => replaceQuotes(rest, acc ++ if c == "\"" { "\"\"" } else { c }),
+    }
+}
+
+fn needsQuote(s: String) -> Bool {
+    strContains(s, ",") || strContains(s, "\"") || strContains(s, "\n")
+}
+
+fn escapeCsv(s: String) -> String {
+    if needsQuote(s) {
+        "\"" ++ replaceQuotes(strChars(s), "") ++ "\""
+    } else {
+        s
+    }
+}
+
+fn joinStrings(xs: List<String>, sep: String) -> String {
+    match xs {
+        Nil => "",
+        Cons(x, rest) => match rest {
+            Nil => x,
+            _ => x ++ sep ++ joinStrings(rest, sep),
+        },
+    }
+}
+
+fn renderCsvLine(fields: List<String>) -> String {
+    joinStrings(map(escapeCsv, fields), ",")
+}
+
+fn renderCsv(rows: List<List<String>>) -> String {
+    joinStrings(map(renderCsvLine, rows), "\n") ++ "\n"
+}

@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// statistics - descriptive statistics written in Frottle.
+
+fn sumFloatList(xs: List<Float>) -> Float {
+    foldl(|acc: Float, x: Float| acc + x, 0.0, xs)
+}
+
+fn mean(xs: List<Float>) -> Float {
+    let n = length(xs);
+    if n == 0 { 0.0 } else { sumFloatList(xs) / intToFloat(n) }
+}
+
+fn mergeFloats(a: List<Float>, b: List<Float>) -> List<Float> {
+    match a {
+        Nil => b,
+        Cons(x, xr) => match b {
+            Nil => a,
+            Cons(y, yr) => if x <= y {
+                Cons(x, mergeFloats(xr, b))
+            } else {
+                Cons(y, mergeFloats(a, yr))
+            },
+        },
+    }
+}
+
+fn takeN<T>(n: Int, xs: List<T>) -> List<T> {
+    if n <= 0 {
+        Nil
+    } else {
+        match xs {
+            Nil => Nil,
+            Cons(x, rest) => Cons(x, takeN(n - 1, rest)),
+        }
+    }
+}
+
+fn dropN<T>(n: Int, xs: List<T>) -> List<T> {
+    if n <= 0 {
+        xs
+    } else {
+        match xs {
+            Nil => Nil,
+            Cons(_, rest) => dropN(n - 1, rest),
+        }
+    }
+}
+
+fn sortFloats(xs: List<Float>) -> List<Float> {
+    let n = length(xs);
+    if n <= 1 {
+        xs
+    } else {
+        let half = n / 2;
+        mergeFloats(sortFloats(takeN(half, xs)), sortFloats(dropN(half, xs)))
+    }
+}
+
+fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
+    if i < 0 {
+        None
+    } else {
+        match xs {
+            Nil => None,
+            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
+        }
+    }
+}
+
+fn median(xs: List<Float>) -> Float {
+    let n = length(xs);
+    if n == 0 {
+        0.0
+    } else {
+        let s = sortFloats(xs);
+        if n % 2 == 1 {
+            match listGet(s, n / 2) {
+                Some(x) => x,
+                None => 0.0,
+            }
+        } else {
+            let a = match listGet(s, n / 2 - 1) {
+                Some(x) => x,
+                None => 0.0,
+            };
+            let b = match listGet(s, n / 2) {
+                Some(x) => x,
+                None => 0.0,
+            };
+            (a + b) / 2.0
+        }
+    }
+}
+
+fn variance(xs: List<Float>) -> Float {
+    let n = length(xs);
+    if n == 0 {
+        0.0
+    } else {
+        let m = mean(xs);
+        let sq = map(|x: Float| {
+            let d = x - m;
+            d * d
+        }, xs);
+        sumFloatList(sq) / intToFloat(n)
+    }
+}
+
+fn stddev(xs: List<Float>) -> Float {
+    floatSqrt(variance(xs))
+}
+
+fn percentile(xs: List<Float>, p: Float) -> Float {
+    let n = length(xs);
+    if n == 0 {
+        0.0
+    } else {
+        let s = sortFloats(xs);
+        let idx = (p / 100.0) * intToFloat(n - 1);
+        let lo = floatToInt(idx);
+        let hi = if lo + 1 < n { lo + 1 } else { lo };
+        let frac = idx - intToFloat(lo);
+        let a = match listGet(s, lo) {
+            Some(x) => x,
+            None => 0.0,
+        };
+        let b = match listGet(s, hi) {
+            Some(x) => x,
+            None => a,
+        };
+        a + (b - a) * frac
+    }
+}
+
+fn countInt(x: Int, xs: List<Int>) -> Int {
+    length(filter(|y: Int| y == x, xs))
+}
+
+fn modeInt(xs: List<Int>) -> Int {
+    match xs {
+        Nil => 0,
+        Cons(x, rest) => {
+            let best = modeInt(rest);
+            if countInt(x, xs) >= countInt(best, xs) { x } else { best }
+        },
+    }
+}

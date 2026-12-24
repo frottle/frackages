@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// regex - tiny regex engine written in Frottle (literals, ., *, +, ?, ^, $).
+
+enum Re {
+    REmpty,
+    RLit(String),
+    RDot,
+    RStar(Re),
+    RPlus(Re),
+    ROpt(Re),
+    RSeq(Re, Re),
+}
+
+fn flatMapList<T, U>(f: fn(T) -> List<U>, xs: List<T>) -> List<U> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => append(f(x), flatMapList(f, rest)),
+    }
+}
+
+fn parseReChars(cs: List<String>) -> (Re, List<String>) {
+    parseReSeq(cs)
+}
+
+fn parseReSeq(cs: List<String>) -> (Re, List<String>) {
+    match cs {
+        Nil => (REmpty, Nil),
+        Cons(c, rest) => {
+            if c == "$" {
+                (REmpty, Nil)
+            } else {
+                let (atom, r1) = parseReAtom(c, rest);
+                match r1 {
+                    Nil => (atom, Nil),
+                    Cons(_, _) => {
+                        let (tail, r2) = parseReSeq(r1);
+                        (RSeq(atom, tail), r2)
+                    },
+                }
+            }
+        },
+    }
+}
+
+fn parseReAtom(c: String, rest: List<String>) -> (Re, List<String>) {
+    let base = if c == "." { RDot } else { RLit(c) };
+    match rest {
+        Nil => (base, Nil),
+        Cons(q, r2) => if q == "*" {
+            (RStar(base), r2)
+        } else if q == "+" {
+            (RPlus(base), r2)
+        } else if q == "?" {
+            (ROpt(base), r2)
+        } else {
+            (base, rest)
+        },
+    }
+}
+
+fn parseRegex(pattern: String) -> Re {
+    let cs = strChars(pattern);
+    let cs2 = match cs {
+        Cons(c, rest) => if c == "^" { rest } else { cs },
+        Nil => Nil,
+    };
+    let (re, _) = parseReChars(cs2);
+    re
+}
+
+fn matchRe(re: Re, txt: List<String>) -> List<List<String>> {
+    match re {
+        REmpty => [txt],
+        RLit(c) => match txt {
+            Nil => Nil,
+            Cons(t, rest) => if t == c { [rest] } else { Nil },
+        },
+        RDot => match txt {
+            Nil => Nil,
+            Cons(_, rest) => [rest],
+        },
+        RSeq(a, b) => {
+            let mids = matchRe(a, txt);
+            flatMapList(|mid: List<String>| matchRe(b, mid), mids)
+        },
+        ROpt(a) => append([txt], matchRe(a, txt)),
+        RPlus(a) => matchRe(RSeq(a, RStar(a)), txt),
+        RStar(a) => starResults(a, txt, length(txt)),
+    }
+}
+
+fn starResults(a: Re, txt: List<String>, limit: Int) -> List<List<String>> {
+    let one = matchRe(a, txt);
+    let deeper = filter(
+        |rem: List<String>| length(rem) < limit,
+        one
+    );
+    let more = flatMapList(|rem: List<String>| starResults(a, rem, length(rem)), deeper);
+    append([txt], more)
+}
+
+fn isFullMatch(re: Re, txt: List<String>) -> Bool {
+    let rems = matchRe(re, txt);
+    any(|rem: List<String>| length(rem) == 0, rems)
+}
+
+fn isPrefixMatch(re: Re, txt: List<String>) -> Bool {
+    let rems = matchRe(re, txt);
+    length(rems) > 0
+}
+
+fn suffixes(cs: List<String>) -> List<List<String>> {
+    match cs {
+        Nil => [Nil],
+        Cons(_, rest) => Cons(cs, suffixes(rest)),
+    }
+}
+
+fn regexMatch(pattern: String, text: String) -> Bool {
+    let re = parseRegex(pattern);
+    isFullMatch(re, strChars(text))
+}
+
+fn regexSearch(pattern: String, text: String) -> Bool {
+    let anchored = strStartsWith(pattern, "^");
+    let re = parseRegex(pattern);
+    let cs = strChars(text);
+    if anchored {
+        isPrefixMatch(re, cs)
+    } else {
+        any(|suf: List<String>| isPrefixMatch(re, suf), suffixes(cs))
+    }
+}

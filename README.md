@@ -46,6 +46,9 @@ Container tooling:
   an exported `compute() -> i32` for integer expressions
 - `postgres` - relational database engine with create/insert/select/where/
   update/delete, JSON persistence via imports, and diff-memory database state
+- `csv` - CSV parser/serializer with quoted fields
+- `statistics` - mean, median, variance, stddev, percentile, mode
+- `regex` - tiny regex engine with literals, `.`, `*`, `+`, `?`, `^`, `$`
 
 ## Install
 

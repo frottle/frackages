@@ -11,53 +11,26 @@ fn ones(n: Int) -> Array<Float> {
 }
 
 fn arrayAdd(a: Array<Float>, b: Array<Float>) -> Array<Float> {
-    let n = arrayLength(a);
-    if n != arrayLength(b) {
+    if arrayLength(a) != arrayLength(b) {
         error("ml: arrayAdd length mismatch")
     } else {
-        arrayNew(addLists(a, b, 0, n))
-    }
-}
-
-fn addLists(a: Array<Float>, b: Array<Float>, i: Int, n: Int) -> List<Float> {
-    if i >= n {
-        Nil
-    } else {
-        Cons(arrayGet(a, i) + arrayGet(b, i), addLists(a, b, i + 1, n))
+        arrayZipWith(|x: Float, y: Float| x + y, a, b)
     }
 }
 
 fn arraySub(a: Array<Float>, b: Array<Float>) -> Array<Float> {
-    let n = arrayLength(a);
-    if n != arrayLength(b) {
+    if arrayLength(a) != arrayLength(b) {
         error("ml: arraySub length mismatch")
     } else {
-        arrayNew(subLists(a, b, 0, n))
-    }
-}
-
-fn subLists(a: Array<Float>, b: Array<Float>, i: Int, n: Int) -> List<Float> {
-    if i >= n {
-        Nil
-    } else {
-        Cons(arrayGet(a, i) - arrayGet(b, i), subLists(a, b, i + 1, n))
+        arrayZipWith(|x: Float, y: Float| x - y, a, b)
     }
 }
 
 fn arrayMul(a: Array<Float>, b: Array<Float>) -> Array<Float> {
-    let n = arrayLength(a);
-    if n != arrayLength(b) {
+    if arrayLength(a) != arrayLength(b) {
         error("ml: arrayMul length mismatch")
     } else {
-        arrayNew(mulLists(a, b, 0, n))
-    }
-}
-
-fn mulLists(a: Array<Float>, b: Array<Float>, i: Int, n: Int) -> List<Float> {
-    if i >= n {
-        Nil
-    } else {
-        Cons(arrayGet(a, i) * arrayGet(b, i), mulLists(a, b, i + 1, n))
+        arrayZipWith(|x: Float, y: Float| x * y, a, b)
     }
 }
 
@@ -65,20 +38,11 @@ fn arrayScale(a: Array<Float>, s: Float) -> Array<Float> {
     arrayMap(|x: Float| x * s, a)
 }
 
-fn arrayDotLoop(a: Array<Float>, b: Array<Float>, i: Int, n: Int, acc: Float) -> Float {
-    if i >= n {
-        acc
-    } else {
-        arrayDotLoop(a, b, i + 1, n, acc + arrayGet(a, i) * arrayGet(b, i))
-    }
-}
-
 fn arrayDot(a: Array<Float>, b: Array<Float>) -> Float {
-    let n = arrayLength(a);
-    if n != arrayLength(b) {
+    if arrayLength(a) != arrayLength(b) {
         error("ml: arrayDot length mismatch")
     } else {
-        arrayDotLoop(a, b, 0, n, 0.0)
+        arraySum(arrayZipWith(|x: Float, y: Float| x * y, a, b))
     }
 }
 
@@ -252,18 +216,12 @@ fn arrayMatMul(
     }
 }
 
-fn randomList(n: Int, state: Int, scale: Float) -> List<Float> {
-    if n <= 0 {
-        Nil
-    } else {
-        let next = (state * 1103515245 + 12345) % 2147483648;
-        let u = intToFloat(next) / 2147483648.0;
-        Cons((u * 2.0 - 1.0) * scale, randomList(n - 1, next, scale))
-    }
-}
-
 fn arrayRandom(n: Int, seed: Int, scale: Float) -> Array<Float> {
-    arrayNew(randomList(n, seed, scale))
+    arrayGenerate(n, |i: Int| {
+        let state = (seed + i * 1103515245 + 12345) % 2147483648;
+        let u = intToFloat(state) / 2147483648.0;
+        (u * 2.0 - 1.0) * scale
+    })
 }
 
 fn mseLoop(a: Array<Float>, b: Array<Float>, i: Int, n: Int, acc: Float) -> Float {

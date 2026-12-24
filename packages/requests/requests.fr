@@ -84,15 +84,23 @@ fn httpRequest(method: String, host: String, port: Int, path: String, body: Stri
 }
 
 #[unconfined]
+fn urlRequest(method: String, url: String, body: String) -> String {
+    if strStartsWith(url, "https://") {
+        httpRequestUrl(method, url, body)
+    } else {
+        let (host, port, path) = parseUrl(url);
+        httpRequest(method, host, port, path, body)
+    }
+}
+
+#[unconfined]
 fn get(url: String) -> String {
-    let (host, port, path) = parseUrl(url);
-    httpRequest("GET", host, port, path, "")
+    urlRequest("GET", url, "")
 }
 
 #[unconfined]
 fn post(url: String, body: String) -> String {
-    let (host, port, path) = parseUrl(url);
-    httpRequest("POST", host, port, path, body)
+    urlRequest("POST", url, body)
 }
 
 #[unconfined]

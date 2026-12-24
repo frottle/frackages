@@ -35,3 +35,6 @@ copied from them:
   (W3C); encoder written in Frottle
 - postgres: inspired by PostgreSQL (PostgreSQL License) and pgrust
   (AGPL-3.0); original relational engine written in Frottle
+- csv: inspired by Python csv (PSF-2.0) and Rust csv (MIT/Unlicense)
+- statistics: inspired by Python statistics (PSF-2.0)
+- regex: inspired by Python re (PSF-2.0) and Rust regex (MIT/Apache-2.0)
