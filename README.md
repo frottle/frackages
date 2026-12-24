@@ -65,7 +65,7 @@ Container tooling:
 - `path` - basename, dirname, extension, stem, join/split paths
 - `hash` - FNV-1a/djb2 string hashing and hex rendering
 - `semver` - semantic version parsing, comparison, constraints, bumping
-- `url` - URL decomposition, query parsing/building, percent-encoding
+- `url` - URL decomposition, query parsing/building, percent-encoding/decoding
 - `base64` - RFC 4648 base64 encoding and decoding with whitespace-tolerant decode
 
 ## Install

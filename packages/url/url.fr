@@ -28,6 +28,46 @@ DEFINE FUNCTION percentEncode TAKING s AS String GIVING String.
         IF. END WITH, "", strChars(s)).
 END FUNCTION.
 
+DEFINE FUNCTION hexValue TAKING c AS String GIVING Int.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+        GIVE n MINUS 48.
+    OTHERWISE
+    IF n IS AT LEAST 65 AND n IS AT MOST 70 THEN
+        GIVE n MINUS 55.
+    OTHERWISE
+    IF n IS AT LEAST 97 AND n IS AT MOST 102 THEN
+        GIVE n MINUS 87.
+    OTHERWISE
+        GIVE NEGATIVE 1.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION percentDecodeLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons("%", Cons(a, Cons(b, rest)))
+            LET hi BE hexValue(a).
+            LET lo BE hexValue(b).
+            IF hi IS LESS THAN 0 OR lo IS LESS THAN 0 THEN
+                GIVE error("url: invalid percent escape").
+            OTHERWISE
+                GIVE percentDecodeLoop(rest, acc JOINED WITH charFromCode(hi TIMES 16 PLUS lo)).
+            END IF.
+        WHEN Cons("%", ANY)
+            GIVE error("url: truncated percent escape").
+        WHEN Cons(c, rest)
+            GIVE percentDecodeLoop(rest, acc JOINED WITH c).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION percentDecode TAKING s AS String GIVING String.
+    GIVE percentDecodeLoop(strChars(s), "").
+END FUNCTION.
+
 DEFINE FUNCTION splitOnChar TAKING cs AS List<String> AND sep AS String AND cur AS String AND out AS
     List<String> GIVING List<String>.
     CONSIDER cs
