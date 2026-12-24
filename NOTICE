@@ -31,3 +31,7 @@ copied from them:
   scikit-learn (BSD-3-Clause); all kernels are pure Frottle on Array<Float>
 - surf: inspired by suckless surf (MIT); Frottle implementation using Frottle
   HTTP and HTML packages
+- wasm: WebAssembly binary format per the WebAssembly Core Specification
+  (W3C); encoder written in Frottle
+- postgres: inspired by PostgreSQL (PostgreSQL License) and pgrust
+  (AGPL-3.0); original relational engine written in Frottle

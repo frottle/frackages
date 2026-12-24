@@ -58,7 +58,7 @@ fn runRaw(extra: List<String>) -> Unit {
 fn freshInstallScript() -> String {
     "set -eu; export DEBIAN_FRONTEND=noninteractive; "
         ++ "apt-get update -qq >/dev/null 2>&1; "
-        ++ "apt-get install -y -qq curl git ca-certificates >/dev/null 2>&1; "
+        ++ "apt-get install -y -qq curl ca-certificates libssl3 >/dev/null 2>&1; "
         ++ "SHA=$(curl -fsSL https://api.github.com/repos/frottle/frmanager/commits/main "
         ++ "| sed -n 's/^  \"sha\": \"\\([0-9a-f]*\\)\".*/\\1/p' | head -n 1); "
         ++ "curl -fsSL \"https://raw.githubusercontent.com/frottle/frmanager/$SHA/install\" "

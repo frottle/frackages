@@ -1,0 +1,6 @@
+name: wasm
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: wasm.fr
+sources: wasm.fr
+description: Frottle to WebAssembly compiler for i32 expressions

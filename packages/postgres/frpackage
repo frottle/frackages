@@ -1,0 +1,7 @@
+name: postgres
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: postgres.fr
+sources: postgres.fr
+deps: json
+description: a small relational database written in Frottle

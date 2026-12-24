@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// postgres - a small relational database written in Frottle.
+
+import "../json/json.fr";
+
+struct Table {
+    name: String,
+    columns: List<String>,
+    rows: List<List<String>>,
+}
+
+struct Database {
+    tables: List<Table>,
+}
+
+fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
+    if i < 0 {
+        None
+    } else {
+        match xs {
+            Nil => None,
+            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
+        }
+    }
+}
+
+fn dbNew() -> Database {
+    Database { tables: Nil }
+}
+
+fn findTable(tables: List<Table>, name: String) -> Option<Table> {
+    match tables {
+        Nil => None,
+        Cons(t, rest) => if t.name == name { Some(t) } else { findTable(rest, name) },
+    }
+}
+
+fn replaceTable(tables: List<Table>, newTable: Table) -> List<Table> {
+    match tables {
+        Nil => [newTable],
+        Cons(t, rest) => if t.name == newTable.name {
+            Cons(newTable, rest)
+        } else {
+            Cons(t, replaceTable(rest, newTable))
+        },
+    }
+}
+
+fn createTable(db: Database, name: String, columns: List<String>) -> Database {
+    match findTable(db.tables, name) {
+        Some(_) => error("postgres: table `" ++ name ++ "` already exists"),
+        None => Database {
+            tables: Cons(Table { name: name, columns: columns, rows: Nil }, db.tables),
+        },
+    }
+}
+
+fn requireTable(db: Database, name: String) -> Table {
+    match findTable(db.tables, name) {
+        Some(t) => t,
+        None => error("postgres: unknown table `" ++ name ++ "`"),
+    }
+}
+
+fn insertRow(db: Database, tableName: String, row: List<String>) -> Database {
+    let t = requireTable(db, tableName);
+    if length(row) != length(t.columns) {
+        error("postgres: expected " ++ intToStr(length(t.columns))
+            ++ " columns, got " ++ intToStr(length(row)))
+    } else {
+        let updated = Table { name: t.name, columns: t.columns, rows: append(t.rows, [row]) };
+        Database { tables: replaceTable(db.tables, updated) }
+    }
+}
+
+fn rowsOf(db: Database, tableName: String) -> List<List<String>> {
+    (requireTable(db, tableName)).rows
+}
+
+fn columnIndexFrom(columns: List<String>, name: String, i: Int) -> Int {
+    match columns {
+        Nil => error("postgres: unknown column `" ++ name ++ "`"),
+        Cons(c, rest) => if c == name { i } else { columnIndexFrom(rest, name, i + 1) },
+    }
+}
+
+fn columnIndex(columns: List<String>, name: String) -> Int {
+    columnIndexFrom(columns, name, 0)
+}
+
+fn cellEquals(row: List<String>, idx: Int, value: String) -> Bool {
+    match listGet(row, idx) {
+        Some(c) => c == value,
+        None => false,
+    }
+}
+
+fn setAt(xs: List<String>, i: Int, v: String) -> List<String> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => if i == 0 {
+            Cons(v, rest)
+        } else {
+            Cons(x, setAt(rest, i - 1, v))
+        },
+    }
+}
+
+fn projectRows(rows: List<List<String>>, cols: List<Int>) -> List<List<String>> {
+    map(
+        |row: List<String>| map(
+            |i: Int| match listGet(row, i) {
+                Some(c) => c,
+                None => "",
+            },
+            cols
+        ),
+        rows
+    )
+}
+
+fn selectAll(db: Database, tableName: String) -> List<List<String>> {
+    rowsOf(db, tableName)
+}
+
+fn selectColumns(db: Database, tableName: String, cols: List<String>) -> List<List<String>> {
+    let t = requireTable(db, tableName);
+    let idxs = map(|c: String| columnIndex(t.columns, c), cols);
+    projectRows(t.rows, idxs)
+}
+
+fn selectWhere(
+    db: Database,
+    tableName: String,
+    cols: List<String>,
+    whereCol: String,
+    whereVal: String,
+) -> List<List<String>> {
+    let t = requireTable(db, tableName);
+    let widx = columnIndex(t.columns, whereCol);
+    let matching = filter(|row: List<String>| cellEquals(row, widx, whereVal), t.rows);
+    let idxs = map(|c: String| columnIndex(t.columns, c), cols);
+    projectRows(matching, idxs)
+}
+
+fn countRows(db: Database, tableName: String) -> Int {
+    length(rowsOf(db, tableName))
+}
+
+fn deleteWhere(db: Database, tableName: String, column: String, value: String) -> Database {
+    let t = requireTable(db, tableName);
+    let idx = columnIndex(t.columns, column);
+    let kept = filter(|row: List<String>| !cellEquals(row, idx, value), t.rows);
+    let updated = Table { name: t.name, columns: t.columns, rows: kept };
+    Database { tables: replaceTable(db.tables, updated) }
+}
+
+fn updateRow(
+    row: List<String>,
+    sidx: Int,
+    setVal: String,
+    widx: Int,
+    whereVal: String,
+) -> List<String> {
+    if cellEquals(row, widx, whereVal) {
+        setAt(row, sidx, setVal)
+    } else {
+        row
+    }
+}
+
+fn updateWhere(
+    db: Database,
+    tableName: String,
+    setCol: String,
+    setVal: String,
+    whereCol: String,
+    whereVal: String,
+) -> Database {
+    let t = requireTable(db, tableName);
+    let sidx = columnIndex(t.columns, setCol);
+    let widx = columnIndex(t.columns, whereCol);
+    let rows = map(
+        |row: List<String>| updateRow(row, sidx, setVal, widx, whereVal),
+        t.rows
+    );
+    let updated = Table { name: t.name, columns: t.columns, rows: rows };
+    Database { tables: replaceTable(db.tables, updated) }
+}
+
+fn tableToJson(t: Table) -> JValue {
+    JObj([
+        ("name", JStr(t.name)),
+        ("columns", JArr(map(|c: String| JStr(c), t.columns))),
+        ("rows", JArr(map(
+            |r: List<String>| JArr(map(|c: String| JStr(c), r)),
+            t.rows
+        ))),
+    ])
+}
+
+fn dbToJson(db: Database) -> JValue {
+    JObj([("tables", JArr(map(tableToJson, db.tables)))])
+}
+
+fn jsonToString(v: JValue) -> String {
+    match v {
+        JStr(s) => s,
+        _ => error("postgres: expected string in json"),
+    }
+}
+
+fn jsonToStringList(v: JValue) -> List<String> {
+    match v {
+        JArr(xs) => map(jsonToString, xs),
+        _ => error("postgres: expected string array in json"),
+    }
+}
+
+fn jsonToRows(v: JValue) -> List<List<String>> {
+    match v {
+        JArr(xs) => map(jsonToStringList, xs),
+        _ => error("postgres: expected rows array in json"),
+    }
+}
+
+fn jsonToTable(v: JValue) -> Table {
+    let name = match getField(v, "name") {
+        Some(x) => jsonToString(x),
+        None => error("postgres: table json missing name"),
+    };
+    let cols = match getField(v, "columns") {
+        Some(x) => jsonToStringList(x),
+        None => error("postgres: table json missing columns"),
+    };
+    let rows = match getField(v, "rows") {
+        Some(x) => jsonToRows(x),
+        None => error("postgres: table json missing rows"),
+    };
+    Table { name: name, columns: cols, rows: rows }
+}
+
+fn jsonToDb(v: JValue) -> Database {
+    match getField(v, "tables") {
+        Some(x) => match x {
+            JArr(xs) => Database { tables: map(jsonToTable, xs) },
+            _ => error("postgres: expected tables array"),
+        },
+        None => error("postgres: database json missing tables"),
+    }
+}
+
+#[unconfined]
+fn saveDb(db: Database, path: String) -> Unit {
+    writeFile(path, renderJson(dbToJson(db)));
+    ()
+}
+
+#[unconfined]
+fn loadDb(path: String) -> Database {
+    let src = readFile(path);
+    jsonToDb(parseJson(src))
+}
+
+#[unconfined]
+fn dbStateNew(db: Database) -> Space<Database> {
+    spaceNew(db)
+}
+
+#[unconfined]
+fn dbStateGet(s: Space<Database>) -> Database {
+    spaceRead(s)
+}
+
+#[unconfined]
+fn dbStateSet(s: Space<Database>, db: Database) -> Unit {
+    spaceUpdate(s, db);
+    ()
+}
+
+#[unconfined]
+fn dbStateTryGet(s: Space<Database>) -> Option<Database> {
+    spaceTryRead(s)
+}

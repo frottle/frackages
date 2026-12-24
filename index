@@ -18,3 +18,5 @@ podman
 maps
 ml
 surf
+wasm
+postgres

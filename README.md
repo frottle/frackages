@@ -42,6 +42,10 @@ Container tooling:
   training
 - `surf` - minimal Frottle web browser inspired by suckless surf; imports
   `requests` and `beautifulsoup4` to fetch and render pages
+- `wasm` - Frottle to WebAssembly compiler emitting a real `.wasm` binary with
+  an exported `compute() -> i32` for integer expressions
+- `postgres` - relational database engine with create/insert/select/where/
+  update/delete, JSON persistence via imports, and diff-memory database state
 
 ## Install
 
