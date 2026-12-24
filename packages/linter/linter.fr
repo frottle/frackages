@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// frinter - the radical Frottle linter. It lints every future frackage.
+//
+// Rules:
+//   FR0001 SPDX AGPL header must be the first line
+//   FR0002 CRLF line endings are banned
+//   FR0003 non-ASCII source characters are banned
+//   FR0004 module doc comment must be on line 3
+//   FR0005 trailing whitespace
+//   FR0006 tab characters
+//   FR0007 line longer than 100 characters
+//   FR0008 banned marker comments
+//   FR0009 consecutive blank lines
+//   FR0010 function declaration missing an explicit -> return type
+//   FR0011 spaceUpdateNormal without a normal-space allow directive
+//   FR0012 banned escape hatch comments
+//   FR0013 missing final newline
+
+struct LintState {
+    files: Int,
+    issues: Int,
+    bytes: Int,
+}
+
+fn forEach<T>(f: fn(T) -> Unit, xs: List<T>) -> Unit {
+    match xs {
+        Nil => (),
+        Cons(x, rest) => {
+            f(x);
+            forEach(f, rest)
+        },
+    }
+}
+
+fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
+    if i < 0 {
+        None
+    } else {
+        match xs {
+            Nil => None,
+            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
+        }
+    }
+}
+
+fn collectArgs(i: Int, n: Int) -> List<String> {
+    if i >= n {
+        Nil
+    } else {
+        Cons(argAt(i), collectArgs(i + 1, n))
+    }
+}
+
+fn addIssue(state: Space<LintState>, path: String, line: Int, code: String, msg: String) -> Unit {
+    println(path ++ ":" ++ intToStr(line) ++ ": " ++ code ++ " " ++ msg);
+    let cur = spaceRead(state);
+    spaceUpdate(state, LintState {
+        files: cur.files,
+        issues: cur.issues + 1,
+        bytes: cur.bytes,
+    })
+}
+
+fn isAsciiChars(cs: List<String>) -> Bool {
+    match cs {
+        Nil => true,
+        Cons(c, rest) => if charCode(c) < 128 {
+            isAsciiChars(rest)
+        } else {
+            false
+        },
+    }
+}
+
+fn trimLeft(s: String) -> String {
+    if strLength(s) == 0 {
+        s
+    } else if strSlice(s, 0, 1) == " " {
+        trimLeft(strSlice(s, 1, strLength(s)))
+    } else {
+        s
+    }
+}
+
+fn isFnLine(line: String) -> Bool {
+    let t = trimLeft(line);
+    strStartsWith(t, "fn ") || strStartsWith(t, "pub fn ")
+}
+
+fn checkLine(
+    path: String,
+    line: String,
+    lineNo: Int,
+    prevBlank: Bool,
+    allowNormal: Bool,
+    allowBanned: Bool,
+    state: Space<LintState>,
+) -> Bool {
+    let len = strLength(line);
+    if len > 0 {
+        let last = strSlice(line, len - 1, len);
+        if last == " " || last == "\t" {
+            addIssue(state, path, lineNo, "FR0005", "trailing whitespace")
+        } else {
+            ()
+        }
+    } else {
+        ()
+    };
+    if strContains(line, "\t") {
+        addIssue(state, path, lineNo, "FR0006", "tab character (use spaces)")
+    } else {
+        ()
+    };
+    if len > 100 {
+        addIssue(state, path, lineNo, "FR0007", "line is " ++ intToStr(len) ++ " chars (max 100)")
+    } else {
+        ()
+    };
+    if !isAsciiChars(strChars(line)) {
+        addIssue(state, path, lineNo, "FR0003", "non-ASCII character in source")
+    } else {
+        ()
+    };
+    if strContains(line, "TO" ++ "DO") || strContains(line, "FIX" ++ "ME")
+        || strContains(line, "HA" ++ "CK") || strContains(line, "XX" ++ "X") {
+        addIssue(state, path, lineNo, "FR0008", "banned marker comment")
+    } else {
+        ()
+    };
+    if line == "" && prevBlank {
+        addIssue(state, path, lineNo, "FR0009", "consecutive blank lines")
+    } else {
+        ()
+    };
+    if isFnLine(line) && strContains(line, "{") && !strContains(line, "->") {
+        addIssue(state, path, lineNo, "FR0010", "function needs explicit -> return type")
+    } else {
+        ()
+    };
+    if !allowNormal && strContains(line, "spaceUpdate" ++ "Normal") {
+        addIssue(state, path, lineNo, "FR0011", "spaceUpdateNormal is banned; use diff updates")
+    } else {
+        ()
+    };
+    if !allowBanned && (strContains(line, "uns" ++ "afe")
+        || strContains(line, "#[all" ++ "ow(")) {
+        addIssue(state, path, lineNo, "FR0012", "banned escape hatch")
+    } else {
+        ()
+    };
+    line == ""
+}
+
+fn lintLines(
+    path: String,
+    lines: List<String>,
+    lineNo: Int,
+    prevBlank: Bool,
+    allowNormal: Bool,
+    allowBanned: Bool,
+    state: Space<LintState>,
+) -> Unit {
+    match lines {
+        Nil => (),
+        Cons(line, rest) => {
+            let blank = checkLine(path, line, lineNo, prevBlank, allowNormal, allowBanned, state);
+            lintLines(path, rest, lineNo + 1, blank, allowNormal, allowBanned, state)
+        },
+    }
+}
+
+fn lintFile(path: String, state: Space<LintState>) -> Unit {
+    let src = readFile(path);
+    let lines = splitLines(src);
+    let cur = spaceRead(state);
+    spaceUpdate(state, LintState {
+        files: cur.files + 1,
+        issues: cur.issues,
+        bytes: cur.bytes + strLength(src),
+    });
+    if !strStartsWith(src, "// SPDX-License-Identifier: AGPL-3.0-or-later") {
+        addIssue(state, path, 1, "FR0001", "missing AGPL SPDX header on line 1")
+    } else {
+        ()
+    };
+    if strContains(src, "\r") {
+        addIssue(state, path, 1, "FR0002", "CRLF line endings are banned")
+    } else {
+        ()
+    };
+    match listGet(lines, 2) {
+        Some(third) => if strStartsWith(third, "// ") && strLength(third) > 3 {
+            ()
+        } else {
+            addIssue(state, path, 3, "FR0004", "module doc comment required on line 3")
+        },
+        None => addIssue(state, path, 3, "FR0004", "module doc comment required on line 3"),
+    };
+    let n = strLength(src);
+    if n == 0 || strSlice(src, n - 1, n) != "\n" {
+        addIssue(state, path, 1, "FR0013", "file must end with a newline")
+    } else {
+        ()
+    };
+    let allowNormal = strContains(src, "// frinter-allow: normal-space");
+    let allowBanned = strContains(src, "// frinter-allow: banned-tokens");
+    lintLines(path, lines, 1, false, allowNormal, allowBanned, state)
+}
+
+fn printUsage() -> Unit {
+    println("frinter 0.1.0 - radical Frottle linter");
+    println("usage: frottle run linter.fr [--rules] [--version] <file.fr>...");
+}
+
+fn printRules() -> Unit {
+    println("FR0001 SPDX AGPL header");
+    println("FR0002 CRLF line endings");
+    println("FR0003 non-ASCII source");
+    println("FR0004 module doc comment");
+    println("FR0005 trailing whitespace");
+    println("FR0006 tab characters");
+    println("FR0007 line length > 100");
+    println("FR0008 banned marker comments");
+    println("FR0009 consecutive blank lines");
+    println("FR0010 missing -> return type on fn declarations");
+    println("FR0011 spaceUpdateNormal without allow directive");
+    println("FR0012 banned escape hatches");
+    println("FR0013 missing final newline");
+}
+
+fn main() -> Unit {
+    let state = spaceNew(LintState { files: 0, issues: 0, bytes: 0 });
+    let n = argCount(());
+    if n == 0 {
+        printUsage()
+    } else {
+        let first = argAt(0);
+        if first == "--help" || first == "-h" {
+            printUsage()
+        } else if first == "--version" {
+            println("frinter 0.1.0")
+        } else if first == "--rules" {
+            printRules()
+        } else {
+            let files = collectArgs(0, n);
+            forEach(|f: String| lintFile(f, state), files);
+            let s = spaceRead(state);
+            if strLength(envVar("FRINTER_STATS")) > 0 {
+                println(show(s));
+                println(memoryStats(()))
+            } else {
+                ()
+            };
+            if s.issues > 0 {
+                error("frinter: " ++ intToStr(s.issues) ++ " issue(s) in "
+                    ++ intToStr(s.files) ++ " file(s)")
+            } else {
+                println("frinter: clean (" ++ intToStr(s.files) ++ " file(s))")
+            }
+        }
+    }
+}

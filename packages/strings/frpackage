@@ -1,0 +1,6 @@
+name: strings
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: strings.fr
+sources: strings.fr
+description: string helpers (trim, split, join, replace)

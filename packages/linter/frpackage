@@ -1,0 +1,6 @@
+name: linter
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: linter.fr
+sources: linter.fr
+description: frinter - radical Frottle linter

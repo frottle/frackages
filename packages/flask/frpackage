@@ -1,0 +1,6 @@
+name: flask
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: flask.fr
+sources: flask.fr
+description: micro web framework over Frottle TCP builtins

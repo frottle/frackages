@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// diffmem - diff-memory state helpers built on Frottle spaces.
+
+struct State {
+    count: Int,
+    total: Int,
+    last: String,
+}
+
+fn stateNew() -> Space<State> {
+    spaceNew(State { count: 0, total: 0, last: "" })
+}
+
+fn stateRead(s: Space<State>) -> State {
+    spaceRead(s)
+}
+
+fn stateBump(s: Space<State>, key: String, amount: Int) -> Unit {
+    let cur = spaceRead(s);
+    spaceUpdate(s, State {
+        count: cur.count + 1,
+        total: cur.total + amount,
+        last: key,
+    })
+}
+
+fn stateTouch(s: Space<State>, key: String) -> Unit {
+    let cur = spaceRead(s);
+    spaceUpdate(s, State {
+        count: cur.count,
+        total: cur.total,
+        last: key,
+    })
+}
+
+fn stateReset(s: Space<State>) -> Unit {
+    spaceUpdate(s, State { count: 0, total: 0, last: "" })
+}
+
+fn patchDepth(s: Space<State>) -> Int {
+    spaceDiffDepth(s)
+}
+
+fn isDiff(s: Space<State>) -> Bool {
+    spaceIsDiff(s)
+}
+
+fn compact(s: Space<State>) -> Unit {
+    spaceCompact(s)
+}
+
+fn statsReport() -> String {
+    memoryStats(())
+}
+
+fn resetStats() -> Unit {
+    memoryResetStats(())
+}
+
+fn stateShow(s: Space<State>) -> String {
+    show(spaceRead(s))
+}

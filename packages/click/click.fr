@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// click - command-line argument parsing written in Frottle.
+
+struct ParsedArgs {
+    flags: List<String>,
+    options: List<(String, String)>,
+    positionals: List<String>,
+}
+
+fn indexOfCharFrom(s: String, ch: String, start: Int) -> Int {
+    let n = strLength(s);
+    let i = spaceNew(start);
+    let found = spaceNew(-1);
+    whileLoop(
+        || spaceRead(found) < 0 && spaceRead(i) < n,
+        || {
+            if strSlice(s, spaceRead(i), spaceRead(i) + 1) == ch {
+                spaceUpdate(found, spaceRead(i))
+            } else {
+                spaceUpdate(i, spaceRead(i) + 1)
+            }
+        }
+    );
+    spaceRead(found)
+}
+
+fn parseLoop(args: List<String>, acc: ParsedArgs) -> ParsedArgs {
+    match args {
+        Nil => ParsedArgs {
+            flags: reverse(acc.flags),
+            options: reverse(acc.options),
+            positionals: reverse(acc.positionals),
+        },
+        Cons(a, rest) => {
+            if strStartsWith(a, "--") {
+                let eq = indexOfCharFrom(a, "=", 2);
+                if eq < 0 {
+                    let name = strSlice(a, 2, strLength(a));
+                    parseLoop(rest, ParsedArgs {
+                        flags: Cons(name, acc.flags),
+                        options: acc.options,
+                        positionals: acc.positionals,
+                    })
+                } else {
+                    let key = strSlice(a, 2, eq);
+                    let val = strSlice(a, eq + 1, strLength(a));
+                    parseLoop(rest, ParsedArgs {
+                        flags: acc.flags,
+                        options: Cons((key, val), acc.options),
+                        positionals: acc.positionals,
+                    })
+                }
+            } else if strStartsWith(a, "-") && strLength(a) > 1 {
+                let name = strSlice(a, 1, strLength(a));
+                parseLoop(rest, ParsedArgs {
+                    flags: Cons(name, acc.flags),
+                    options: acc.options,
+                    positionals: acc.positionals,
+                })
+            } else {
+                parseLoop(rest, ParsedArgs {
+                    flags: acc.flags,
+                    options: acc.options,
+                    positionals: Cons(a, acc.positionals),
+                })
+            }
+        },
+    }
+}
+
+fn parseArgs(args: List<String>) -> ParsedArgs {
+    parseLoop(args, ParsedArgs { flags: Nil, options: Nil, positionals: Nil })
+}
+
+fn hasFlag(parsed: ParsedArgs, name: String) -> Bool {
+    elem(name, parsed.flags)
+}
+
+fn optionValue(parsed: ParsedArgs, name: String) -> Option<String> {
+    lookup(name, parsed.options)
+}
+
+fn positionals(parsed: ParsedArgs) -> List<String> {
+    parsed.positionals
+}
+
+fn command(parsed: ParsedArgs) -> Option<String> {
+    match parsed.positionals {
+        Nil => None,
+        Cons(c, _) => Some(c),
+    }
+}
+
+fn flagNames(parsed: ParsedArgs) -> String {
+    match parsed.flags {
+        Nil => "",
+        Cons(f, rest) => match rest {
+            Nil => f,
+            _ => f ++ ", " ++ flagNames(parsed),
+        },
+    }
+}

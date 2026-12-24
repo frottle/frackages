@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// strings - string helpers written in Frottle.
+
+fn isSpaceStr(c: String) -> Bool {
+    c == " " || c == "\t" || c == "\r" || c == "\n"
+}
+
+fn trimLeft(s: String) -> String {
+    if strLength(s) == 0 {
+        s
+    } else if isSpaceStr(strSlice(s, 0, 1)) {
+        trimLeft(strSlice(s, 1, strLength(s)))
+    } else {
+        s
+    }
+}
+
+fn trimRight(s: String) -> String {
+    let n = strLength(s);
+    if n == 0 {
+        s
+    } else if isSpaceStr(strSlice(s, n - 1, n)) {
+        trimRight(strSlice(s, 0, n - 1))
+    } else {
+        s
+    }
+}
+
+fn trim(s: String) -> String {
+    trimRight(trimLeft(s))
+}
+
+fn startsWith(s: String, prefix: String) -> Bool {
+    strStartsWith(s, prefix)
+}
+
+fn contains(s: String, needle: String) -> Bool {
+    strContains(s, needle)
+}
+
+fn endsWith(s: String, suffix: String) -> Bool {
+    let n = strLength(s);
+    let m = strLength(suffix);
+    if m > n {
+        false
+    } else {
+        strSlice(s, n - m, n) == suffix
+    }
+}
+
+fn indexOfFrom(s: String, needle: String, start: Int) -> Int {
+    let n = strLength(s);
+    let m = strLength(needle);
+    if m == 0 {
+        start
+    } else {
+        let i = spaceNew(start);
+        let found = spaceNew(-1);
+        whileLoop(
+            || spaceRead(found) < 0 && spaceRead(i) + m <= n,
+            || {
+                if strSlice(s, spaceRead(i), spaceRead(i) + m) == needle {
+                    spaceUpdate(found, spaceRead(i))
+                } else {
+                    spaceUpdate(i, spaceRead(i) + 1)
+                }
+            }
+        );
+        spaceRead(found)
+    }
+}
+
+fn indexOf(s: String, needle: String) -> Int {
+    indexOfFrom(s, needle, 0)
+}
+
+fn splitFrom(s: String, sep: String, start: Int, n: Int, m: Int) -> List<String> {
+    let idx = indexOfFrom(s, sep, start);
+    if idx < 0 {
+        [strSlice(s, start, n)]
+    } else {
+        Cons(strSlice(s, start, idx), splitFrom(s, sep, idx + m, n, m))
+    }
+}
+
+fn splitBy(s: String, sep: String) -> List<String> {
+    let m = strLength(sep);
+    if m == 0 {
+        [s]
+    } else {
+        splitFrom(s, sep, 0, strLength(s), m)
+    }
+}
+
+fn join(xs: List<String>, sep: String) -> String {
+    match xs {
+        Nil => "",
+        Cons(x, rest) => match rest {
+            Nil => x,
+            _ => x ++ sep ++ join(rest, sep),
+        },
+    }
+}
+
+fn replaceAll(s: String, old: String, new: String) -> String {
+    join(splitBy(s, old), new)
+}
+
+fn repeatStr(s: String, n: Int) -> String {
+    if n <= 0 {
+        ""
+    } else {
+        s ++ repeatStr(s, n - 1)
+    }
+}
+
+fn padRight(s: String, width: Int) -> String {
+    if strLength(s) >= width {
+        s
+    } else {
+        s ++ repeatStr(" ", width - strLength(s))
+    }
+}
+
+fn padLeft(s: String, width: Int) -> String {
+    if strLength(s) >= width {
+        s
+    } else {
+        repeatStr(" ", width - strLength(s)) ++ s
+    }
+}

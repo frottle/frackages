@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// numpy - numeric vectors and matrices written in Frottle.
+
+fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
+    if i < 0 {
+        None
+    } else {
+        match xs {
+            Nil => None,
+            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
+        }
+    }
+}
+
+fn zeros(n: Int) -> List<Float> {
+    repeat(0.0, n)
+}
+
+fn ones(n: Int) -> List<Float> {
+    repeat(1.0, n)
+}
+
+fn arangeFrom(x: Float, stop: Float, step: Float) -> List<Float> {
+    if step > 0.0 && x >= stop {
+        Nil
+    } else if step < 0.0 && x <= stop {
+        Nil
+    } else {
+        Cons(x, arangeFrom(x + step, stop, step))
+    }
+}
+
+fn arange(start: Float, stop: Float, step: Float) -> List<Float> {
+    if step == 0.0 {
+        error("numpy: arange step must not be zero")
+    } else {
+        arangeFrom(start, stop, step)
+    }
+}
+
+fn add(a: List<Float>, b: List<Float>) -> List<Float> {
+    match a {
+        Nil => Nil,
+        Cons(x, xr) => match b {
+            Nil => Nil,
+            Cons(y, yr) => Cons(x + y, add(xr, yr)),
+        },
+    }
+}
+
+fn sub(a: List<Float>, b: List<Float>) -> List<Float> {
+    match a {
+        Nil => Nil,
+        Cons(x, xr) => match b {
+            Nil => Nil,
+            Cons(y, yr) => Cons(x - y, sub(xr, yr)),
+        },
+    }
+}
+
+fn mul(a: List<Float>, b: List<Float>) -> List<Float> {
+    match a {
+        Nil => Nil,
+        Cons(x, xr) => match b {
+            Nil => Nil,
+            Cons(y, yr) => Cons(x * y, mul(xr, yr)),
+        },
+    }
+}
+
+fn scale(a: List<Float>, s: Float) -> List<Float> {
+    map(|x: Float| x * s, a)
+}
+
+fn sumF(a: List<Float>) -> Float {
+    foldl(|acc: Float, x: Float| acc + x, 0.0, a)
+}
+
+fn mean(a: List<Float>) -> Float {
+    let n = length(a);
+    if n == 0 { 0.0 } else { sumF(a) / intToFloat(n) }
+}
+
+fn dotLoop(a: List<Float>, b: List<Float>, acc: Float) -> Float {
+    match a {
+        Nil => acc,
+        Cons(x, xr) => match b {
+            Nil => acc,
+            Cons(y, yr) => dotLoop(xr, yr, acc + x * y),
+        },
+    }
+}
+
+fn dot(a: List<Float>, b: List<Float>) -> Float {
+    dotLoop(a, b, 0.0)
+}
+
+fn norm(a: List<Float>) -> Float {
+    floatSqrt(dot(a, a))
+}
+
+fn matVec(m: List<List<Float>>, v: List<Float>) -> List<Float> {
+    map(|row: List<Float>| dot(row, v), m)
+}
+
+fn colOf(m: List<List<Float>>, c: Int) -> List<Float> {
+    match m {
+        Nil => Nil,
+        Cons(row, rest) => match listGet(row, c) {
+            Some(x) => Cons(x, colOf(rest, c)),
+            None => colOf(rest, c),
+        },
+    }
+}
+
+fn transposeCols(m: List<List<Float>>, c: Int, w: Int) -> List<List<Float>> {
+    if c >= w {
+        Nil
+    } else {
+        Cons(colOf(m, c), transposeCols(m, c + 1, w))
+    }
+}
+
+fn transpose(m: List<List<Float>>) -> List<List<Float>> {
+    let w = match m {
+        Nil => 0,
+        Cons(row, _) => length(row),
+    };
+    transposeCols(m, 0, w)
+}
+
+fn matmul(a: List<List<Float>>, b: List<List<Float>>) -> List<List<Float>> {
+    let bt = transpose(b);
+    map(|row: List<Float>| map(|col: List<Float>| dot(row, col), bt), a)
+}
+
+fn variance(a: List<Float>) -> Float {
+    let n = length(a);
+    if n == 0 {
+        0.0
+    } else {
+        let m = mean(a);
+        let sq = map(|x: Float| {
+            let d = x - m;
+            d * d
+        }, a);
+        sumF(sq) / intToFloat(n)
+    }
+}

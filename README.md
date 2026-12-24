@@ -1,0 +1,42 @@
+# frackages
+
+Frottle packages (`frackages`). Everything here is written in Frottle and
+licensed AGPL-3.0-or-later unless noted. Packages are built and installed on
+device with [`frmanager`](https://github.com/frottle/frmanager).
+
+Every package is linted by `frinter`, the radical Frottle linter, which is
+itself the first package here.
+
+## Packages
+
+Base packages:
+
+- `linter` - `frinter`, the radical Frottle linter
+- `collections` - list algorithms (sorting, chunks, zipWith, flatMap)
+- `strings` - string helpers (trim, split, join, replace)
+- `math` - number theory and float helpers
+- `json` - JSON parser and serializer
+- `diffmem` - diff-memory state helpers built on Frottle spaces
+
+Python-inspired top packages rewritten in Frottle:
+
+- `requests` - HTTP client over Frottle TCP builtins
+- `numpy` - numeric vectors, matrices, dot products
+- `pandas` - column-oriented data frames
+- `pytest` - tiny test runner with diff-memory results
+- `flask` - micro web framework over Frottle TCP builtins
+- `click` - command-line argument parsing
+- `rich` - terminal tables, bars, panels, rules
+- `pydantic` - schema validation
+- `beautifulsoup4` - simple HTML tag/attribute/text extraction
+- `tqdm` - progress bars and timing
+
+## Install
+
+```sh
+frottle run frmanager.fr install-package linter
+frottle run frmanager.fr install-package requests
+```
+
+All packages are original Frottle implementations inspired by the named
+permissively licensed projects; no upstream code is copied. See `NOTICE`.

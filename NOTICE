@@ -1,0 +1,27 @@
+frackages - Frottle packages
+Copyright 2026 morawskidotmy and the Frottle contributors
+
+All packages in this repository are licensed under the GNU Affero General
+Public License v3.0 or later (see LICENSE).
+
+These are original Frottle implementations. Their designs are inspired by the
+following permissively licensed projects and standards; no source code was
+copied from them:
+
+- linter (frinter): inspired by Ruff (MIT) and Clippy (MIT/Apache-2.0)
+- collections: inspired by Haskell base/containers (BSD-3-Clause) and
+  Rust itertools (MIT/Apache-2.0)
+- strings: inspired by Rust std (MIT/Apache-2.0) and Haskell text (BSD-3-Clause)
+- math: inspired by Rust num-traits (MIT/Apache-2.0) and Cephes (BSD-3-Clause)
+- json: RFC 8259; inspired by serde_json (MIT/Apache-2.0) and aeson (BSD-3-Clause)
+- diffmem: inspired by DiffMem (MIT) and DiffKV (arXiv:2412.03131)
+- requests: inspired by psf/requests (Apache-2.0)
+- numpy: inspired by numpy/numpy (BSD-3-Clause)
+- pandas: inspired by pandas-dev/pandas (BSD-3-Clause)
+- pytest: inspired by pytest-dev/pytest (MIT)
+- flask: inspired by pallets/flask (BSD-3-Clause)
+- click: inspired by pallets/click (BSD-3-Clause)
+- rich: inspired by Textualize/rich (MIT)
+- pydantic: inspired by pydantic/pydantic (MIT)
+- beautifulsoup4: inspired by wention/beautifulsoup (MIT)
+- tqdm: inspired by tqdm/tqdm (MPL-2.0 and MIT)

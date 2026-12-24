@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// pytest - tiny test runner with diff-memory results, written in Frottle.
+
+struct TestCase {
+    name: String,
+    test: fn(Unit) -> Bool,
+}
+
+struct TestState {
+    passed: Int,
+    failed: Int,
+}
+
+fn testCase(name: String, f: fn(Unit) -> Bool) -> TestCase {
+    TestCase { name: name, test: f }
+}
+
+fn expectEqInt(expected: Int, actual: Int) -> Bool {
+    expected == actual
+}
+
+fn expectEqStr(expected: String, actual: String) -> Bool {
+    expected == actual
+}
+
+fn expectTrue(cond: Bool) -> Bool {
+    cond
+}
+
+fn expectFalse(cond: Bool) -> Bool {
+    !cond
+}
+
+fn runCases(cases: List<TestCase>, state: Space<TestState>) -> Unit {
+    match cases {
+        Nil => (),
+        Cons(tc, rest) => {
+            let ok = tc.test(());
+            let cur = spaceRead(state);
+            if ok {
+                println("PASS " ++ tc.name);
+                spaceUpdate(state, TestState {
+                    passed: cur.passed + 1,
+                    failed: cur.failed,
+                })
+            } else {
+                println("FAIL " ++ tc.name);
+                spaceUpdate(state, TestState {
+                    passed: cur.passed,
+                    failed: cur.failed + 1,
+                })
+            };
+            runCases(rest, state)
+        },
+    }
+}
+
+fn runTests(cases: List<TestCase>) -> Bool {
+    let state = spaceNew(TestState { passed: 0, failed: 0 });
+    runCases(cases, state);
+    let res = spaceRead(state);
+    println("pytest: " ++ intToStr(res.passed) ++ " passed, "
+        ++ intToStr(res.failed) ++ " failed");
+    res.failed == 0
+}
+
+fn suiteState(cases: List<TestCase>) -> Space<TestState> {
+    let state = spaceNew(TestState { passed: 0, failed: 0 });
+    runCases(cases, state);
+    state
+}

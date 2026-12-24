@@ -1,0 +1,6 @@
+name: rich
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: rich.fr
+sources: rich.fr
+description: terminal tables, bars, panels, rules

@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// pandas - column-oriented data frames written in Frottle.
+
+struct Column {
+    name: String,
+    values: List<Int>,
+}
+
+struct DataFrame {
+    columns: List<Column>,
+}
+
+fn column(name: String, values: List<Int>) -> Column {
+    Column { name: name, values: values }
+}
+
+fn dataFrame(columns: List<Column>) -> DataFrame {
+    DataFrame { columns: columns }
+}
+
+fn columnNames(df: DataFrame) -> List<String> {
+    map(|c: Column| c.name, df.columns)
+}
+
+fn findColumn(df: DataFrame, name: String) -> Option<Column> {
+    match df.columns {
+        Nil => None,
+        Cons(c, rest) => if c.name == name {
+            Some(c)
+        } else {
+            findColumn(DataFrame { columns: rest }, name)
+        },
+    }
+}
+
+fn rowCount(df: DataFrame) -> Int {
+    match df.columns {
+        Nil => 0,
+        Cons(c, _) => length(c.values),
+    }
+}
+
+fn sumColumn(df: DataFrame, name: String) -> Int {
+    match findColumn(df, name) {
+        Some(c) => foldl(|acc: Int, x: Int| acc + x, 0, c.values),
+        None => error("pandas: unknown column `" ++ name ++ "`"),
+    }
+}
+
+fn selectColumns(df: DataFrame, names: List<String>) -> DataFrame {
+    let cols = filter(|c: Column| elem(c.name, names), df.columns);
+    DataFrame { columns: cols }
+}
+
+fn takeN<T>(n: Int, xs: List<T>) -> List<T> {
+    if n <= 0 {
+        Nil
+    } else {
+        match xs {
+            Nil => Nil,
+            Cons(x, rest) => Cons(x, takeN(n - 1, rest)),
+        }
+    }
+}
+
+fn headRows(df: DataFrame, n: Int) -> DataFrame {
+    let cols = map(|c: Column| Column {
+        name: c.name,
+        values: takeN(n, c.values),
+    }, df.columns);
+    DataFrame { columns: cols }
+}
+
+fn filterValues(values: List<Int>, mask: List<Bool>) -> List<Int> {
+    match values {
+        Nil => Nil,
+        Cons(x, rest) => match mask {
+            Nil => Nil,
+            Cons(keep, mrest) => if keep {
+                Cons(x, filterValues(rest, mrest))
+            } else {
+                filterValues(rest, mrest)
+            },
+        },
+    }
+}
+
+fn filterRows(df: DataFrame, mask: List<Bool>) -> DataFrame {
+    let cols = map(|c: Column| Column {
+        name: c.name,
+        values: filterValues(c.values, mask),
+    }, df.columns);
+    DataFrame { columns: cols }
+}
+
+fn addColumn(df: DataFrame, col: Column) -> DataFrame {
+    DataFrame { columns: Cons(col, df.columns) }
+}
+
+fn columnValues(df: DataFrame, name: String) -> List<Int> {
+    match findColumn(df, name) {
+        Some(c) => c.values,
+        None => [],
+    }
+}
+
+fn joinNames(names: List<String>) -> String {
+    match names {
+        Nil => "",
+        Cons(n, rest) => match rest {
+            Nil => n,
+            _ => n ++ ", " ++ joinNames(rest),
+        },
+    }
+}
+
+fn describe(df: DataFrame) -> String {
+    let names = columnNames(df);
+    "DataFrame(rows=" ++ intToStr(rowCount(df)) ++ ", columns=[" ++ joinNames(names) ++ "])"
+}

@@ -1,0 +1,16 @@
+linter
+collections
+strings
+math
+json
+diffmem
+requests
+numpy
+pandas
+pytest
+flask
+click
+rich
+pydantic
+beautifulsoup4
+tqdm

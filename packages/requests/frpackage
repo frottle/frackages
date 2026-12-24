@@ -1,0 +1,6 @@
+name: requests
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: requests.fr
+sources: requests.fr
+description: HTTP client over Frottle TCP builtins

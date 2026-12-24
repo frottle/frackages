@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// collections - list algorithms written in Frottle.
+
+fn uniqueInts(xs: List<Int>) -> List<Int> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => {
+            let tail = uniqueInts(rest);
+            if elem(x, tail) { tail } else { Cons(x, tail) }
+        },
+    }
+}
+
+fn mergeInts(a: List<Int>, b: List<Int>) -> List<Int> {
+    match a {
+        Nil => b,
+        Cons(x, xr) => match b {
+            Nil => a,
+            Cons(y, yr) => if x <= y {
+                Cons(x, mergeInts(xr, b))
+            } else {
+                Cons(y, mergeInts(a, yr))
+            },
+        },
+    }
+}
+
+fn takeN<T>(n: Int, xs: List<T>) -> List<T> {
+    if n <= 0 {
+        Nil
+    } else {
+        match xs {
+            Nil => Nil,
+            Cons(x, rest) => Cons(x, takeN(n - 1, rest)),
+        }
+    }
+}
+
+fn dropN<T>(n: Int, xs: List<T>) -> List<T> {
+    if n <= 0 {
+        xs
+    } else {
+        match xs {
+            Nil => Nil,
+            Cons(_, rest) => dropN(n - 1, rest),
+        }
+    }
+}
+
+fn sortInts(xs: List<Int>) -> List<Int> {
+    let n = length(xs);
+    if n <= 1 {
+        xs
+    } else {
+        let half = n / 2;
+        mergeInts(sortInts(takeN(half, xs)), sortInts(dropN(half, xs)))
+    }
+}
+
+fn chunks<T>(n: Int, xs: List<T>) -> List<List<T>> {
+    if n <= 0 {
+        Nil
+    } else {
+        match xs {
+            Nil => Nil,
+            Cons(_, _) => Cons(takeN(n, xs), chunks(n, dropN(n, xs))),
+        }
+    }
+}
+
+fn zipWith<A, B, C>(f: fn(A, B) -> C, xs: List<A>, ys: List<B>) -> List<C> {
+    match xs {
+        Nil => Nil,
+        Cons(x, xr) => match ys {
+            Nil => Nil,
+            Cons(y, yr) => Cons(f(x, y), zipWith(f, xr, yr)),
+        },
+    }
+}
+
+fn flatMap<T, U>(f: fn(T) -> List<U>, xs: List<T>) -> List<U> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => append(f(x), flatMap(f, rest)),
+    }
+}
+
+fn enumerateFrom<T>(i: Int, xs: List<T>) -> List<(Int, T)> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => Cons((i, x), enumerateFrom(i + 1, rest)),
+    }
+}
+
+fn enumerate<T>(xs: List<T>) -> List<(Int, T)> {
+    enumerateFrom(0, xs)
+}
+
+fn countInt(x: Int, xs: List<Int>) -> Int {
+    length(filter(|y: Int| y == x, xs))
+}
+
+fn intersperse<T>(sep: T, xs: List<T>) -> List<T> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => match rest {
+            Nil => [x],
+            Cons(_, _) => Cons(x, Cons(sep, intersperse(sep, rest))),
+        },
+    }
+}

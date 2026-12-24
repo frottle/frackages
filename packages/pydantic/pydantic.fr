@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// pydantic - schema validation written in Frottle.
+
+enum Schema {
+    SInt,
+    SStr,
+    SBool,
+    SList(Schema),
+    SRecord(List<(String, Schema)>),
+}
+
+enum PValue {
+    PInt(Int),
+    PStr(String),
+    PBool(Bool),
+    PList(List<PValue>),
+    PRecord(List<(String, PValue)>),
+}
+
+fn validate(schema: Schema, value: PValue) -> Bool {
+    match schema {
+        SInt => match value {
+            PInt(_) => true,
+            _ => false,
+        },
+        SStr => match value {
+            PStr(_) => true,
+            _ => false,
+        },
+        SBool => match value {
+            PBool(_) => true,
+            _ => false,
+        },
+        SList(itemSchema) => match value {
+            PList(items) => all(|item: PValue| validate(itemSchema, item), items),
+            _ => false,
+        },
+        SRecord(fields) => match value {
+            PRecord(values) => all(
+                |field: (String, Schema)| match lookup(field.0, values) {
+                    Some(v) => validate(field.1, v),
+                    None => false,
+                },
+                fields
+            ),
+            _ => false,
+        },
+    }
+}
+
+fn fieldNames(fields: List<(String, Schema)>) -> List<String> {
+    map(|f: (String, Schema)| f.0, fields)
+}
+
+fn hasAllFields(value: PValue, required: List<String>) -> Bool {
+    match value {
+        PRecord(values) => all(
+            |name: String| match lookup(name, values) {
+                Some(_) => true,
+                None => false,
+            },
+            required
+        ),
+        _ => false,
+    }
+}
+
+fn strictValidate(schema: Schema, value: PValue) -> Bool {
+    match schema {
+        SRecord(fields) => match value {
+            PRecord(values) => {
+                let required = fieldNames(fields);
+                hasAllFields(value, required) && validate(schema, value)
+                    && all(
+                        |entry: (String, PValue)| elem(entry.0, required),
+                        values
+                    )
+            },
+            _ => false,
+        },
+        _ => validate(schema, value),
+    }
+}
+
+fn describeSchema(schema: Schema) -> String {
+    match schema {
+        SInt => "Int",
+        SStr => "String",
+        SBool => "Bool",
+        SList(item) => "List<" ++ describeSchema(item) ++ ">",
+        SRecord(fields) => "Record(" ++ joinFieldNames(fieldNames(fields)) ++ ")",
+    }
+}
+
+fn joinFieldNames(names: List<String>) -> String {
+    match names {
+        Nil => "",
+        Cons(n, rest) => match rest {
+            Nil => n,
+            _ => n ++ ", " ++ joinFieldNames(rest),
+        },
+    }
+}

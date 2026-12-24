@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// flask - micro web framework over Frottle TCP builtins.
+
+struct Route {
+    path: String,
+    handler: fn(String) -> String,
+}
+
+struct App {
+    routes: List<Route>,
+}
+
+fn appNew() -> App {
+    App { routes: Nil }
+}
+
+fn route(app: App, path: String, handler: fn(String) -> String) -> App {
+    App { routes: Cons(Route { path: path, handler: handler }, app.routes) }
+}
+
+fn findSpaceFrom(s: String, i: Int) -> Int {
+    let n = strLength(s);
+    if i >= n {
+        i
+    } else if strSlice(s, i, i + 1) == " " {
+        i
+    } else {
+        findSpaceFrom(s, i + 1)
+    }
+}
+
+fn requestPath(req: String) -> String {
+    let first = findSpaceFrom(req, 0);
+    if first >= strLength(req) {
+        "/"
+    } else {
+        let second = findSpaceFrom(req, first + 1);
+        strSlice(req, first + 1, second)
+    }
+}
+
+fn httpResponse(status: String, body: String) -> String {
+    "HTTP/1.1 " ++ status
+        ++ "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "
+        ++ intToStr(strLength(body))
+        ++ "\r\nConnection: close\r\n\r\n"
+        ++ body
+}
+
+fn findRoute(routes: List<Route>, path: String) -> Option<Route> {
+    match routes {
+        Nil => None,
+        Cons(r, rest) => if r.path == path { Some(r) } else { findRoute(rest, path) },
+    }
+}
+
+fn dispatch(app: App, path: String) -> (String, String) {
+    match findRoute(app.routes, path) {
+        Some(r) => ("200 OK", r.handler(path)),
+        None => ("404 Not Found", "not found: " ++ path ++ "\n"),
+    }
+}
+
+fn handleRequest(app: App, req: String) -> String {
+    let path = requestPath(req);
+    let (status, body) = dispatch(app, path);
+    httpResponse(status, body)
+}
+
+fn serve(app: App, port: Int) -> Unit {
+    let listener = tcpListen(port);
+    println("flask: listening on http://127.0.0.1:" ++ intToStr(port));
+    forever(|| {
+        let client = tcpAccept(listener);
+        let req = tcpRead(client, 4096);
+        tcpWrite(client, handleRequest(app, req));
+        tcpClose(client);
+        ()
+    })
+}

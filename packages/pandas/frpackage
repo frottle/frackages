@@ -1,0 +1,6 @@
+name: pandas
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: pandas.fr
+sources: pandas.fr
+description: column-oriented data frames

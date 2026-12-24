@@ -1,0 +1,6 @@
+name: math
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: math.fr
+sources: math.fr
+description: number theory and float helpers

@@ -1,0 +1,6 @@
+name: tqdm
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: tqdm.fr
+sources: tqdm.fr
+description: progress bars and timing

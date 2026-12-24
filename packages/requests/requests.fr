@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// requests - HTTP client over Frottle TCP builtins.
+
+fn findCharFrom(s: String, ch: String, start: Int) -> Int {
+    let n = strLength(s);
+    let i = spaceNew(start);
+    let found = spaceNew(-1);
+    whileLoop(
+        || spaceRead(found) < 0 && spaceRead(i) < n,
+        || {
+            if strSlice(s, spaceRead(i), spaceRead(i) + 1) == ch {
+                spaceUpdate(found, spaceRead(i))
+            } else {
+                spaceUpdate(i, spaceRead(i) + 1)
+            }
+        }
+    );
+    spaceRead(found)
+}
+
+fn indexOfSubFrom(s: String, needle: String, start: Int) -> Int {
+    let n = strLength(s);
+    let m = strLength(needle);
+    let i = spaceNew(start);
+    let found = spaceNew(-1);
+    whileLoop(
+        || spaceRead(found) < 0 && spaceRead(i) + m <= n,
+        || {
+            if strSlice(s, spaceRead(i), spaceRead(i) + m) == needle {
+                spaceUpdate(found, spaceRead(i))
+            } else {
+                spaceUpdate(i, spaceRead(i) + 1)
+            }
+        }
+    );
+    spaceRead(found)
+}
+
+fn parseUrl(url: String) -> (String, Int, String) {
+    let rest = if strStartsWith(url, "http://") {
+        strSlice(url, 7, strLength(url))
+    } else {
+        error("requests: only http:// URLs are supported")
+    };
+    let slash = findCharFrom(rest, "/", 0);
+    let hostPort = if slash < 0 { rest } else { strSlice(rest, 0, slash) };
+    let path = if slash < 0 { "/" } else { strSlice(rest, slash, strLength(rest)) };
+    let colon = findCharFrom(hostPort, ":", 0);
+    if colon < 0 {
+        (hostPort, 80, path)
+    } else {
+        let host = strSlice(hostPort, 0, colon);
+        let portStr = strSlice(hostPort, colon + 1, strLength(hostPort));
+        (host, strToInt(portStr), path)
+    }
+}
+
+fn readAll(fd: Int, acc: Space<String>) -> String {
+    let chunk = tcpRead(fd, 4096);
+    if strLength(chunk) == 0 {
+        spaceRead(acc)
+    } else {
+        spaceUpdate(acc, spaceRead(acc) ++ chunk);
+        readAll(fd, acc)
+    }
+}
+
+fn httpRequest(method: String, host: String, port: Int, path: String, body: String) -> String {
+    let fd = tcpConnect(host, port);
+    let request = method ++ " " ++ path ++ " HTTP/1.1\r\nHost: " ++ host
+        ++ "\r\nConnection: close\r\nContent-Length: " ++ intToStr(strLength(body))
+        ++ "\r\n\r\n" ++ body;
+    tcpWrite(fd, request);
+    let acc: Space<String> = spaceNew("");
+    let response = readAll(fd, acc);
+    tcpClose(fd);
+    response
+}
+
+fn get(url: String) -> String {
+    let (host, port, path) = parseUrl(url);
+    httpRequest("GET", host, port, path, "")
+}
+
+fn post(url: String, body: String) -> String {
+    let (host, port, path) = parseUrl(url);
+    httpRequest("POST", host, port, path, body)
+}
+
+fn responseBody(resp: String) -> String {
+    let idx = indexOfSubFrom(resp, "\r\n\r\n", 0);
+    if idx < 0 {
+        resp
+    } else {
+        strSlice(resp, idx + 4, strLength(resp))
+    }
+}
+
+fn statusCode(resp: String) -> Int {
+    let first = findCharFrom(resp, " ", 0);
+    if first < 0 {
+        0
+    } else {
+        let rest = strSlice(resp, first + 1, strLength(resp));
+        let end = findCharFrom(rest, " ", 0);
+        let codeStr = if end < 0 { rest } else { strSlice(rest, 0, end) };
+        strToInt(codeStr)
+    }
+}

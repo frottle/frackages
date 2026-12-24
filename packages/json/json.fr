@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// json - JSON parser and serializer written in Frottle.
+
+enum JValue {
+    JNull,
+    JBool(Bool),
+    JNum(Float),
+    JStr(String),
+    JArr(List<JValue>),
+    JObj(List<(String, JValue)>),
+}
+
+fn skipWs(s: String, i: Int) -> Int {
+    let n = strLength(s);
+    if i >= n {
+        i
+    } else {
+        let c = strSlice(s, i, i + 1);
+        if c == " " || c == "\n" || c == "\r" || c == "\t" {
+            skipWs(s, i + 1)
+        } else {
+            i
+        }
+    }
+}
+
+fn parseStringRec(s: String, i: Int, acc: String) -> (String, Int) {
+    let n = strLength(s);
+    if i >= n {
+        error("unterminated JSON string")
+    } else {
+        let c = strSlice(s, i, i + 1);
+        if c == "\"" {
+            (acc, i + 1)
+        } else if c == "\\" {
+            let esc = strSlice(s, i + 1, i + 2);
+            let decoded = if esc == "\"" { "\"" }
+                else if esc == "\\" { "\\" }
+                else if esc == "/" { "/" }
+                else if esc == "n" { "\n" }
+                else if esc == "t" { "\t" }
+                else if esc == "r" { "\r" }
+                else { error("unsupported JSON escape") };
+            parseStringRec(s, i + 2, acc ++ decoded)
+        } else {
+            parseStringRec(s, i + 1, acc ++ c)
+        }
+    }
+}
+
+fn scanNumberEnd(s: String, i: Int) -> Int {
+    let n = strLength(s);
+    if i >= n {
+        i
+    } else {
+        let c = strSlice(s, i, i + 1);
+        let code = charCode(c);
+        let isDigit = code >= 48 && code <= 57;
+        if isDigit || c == "-" || c == "+" || c == "." || c == "e" || c == "E" {
+            scanNumberEnd(s, i + 1)
+        } else {
+            i
+        }
+    }
+}
+
+fn parseNumber(s: String, i: Int) -> (JValue, Int) {
+    let end = scanNumberEnd(s, i);
+    if end == i {
+        error("invalid JSON value")
+    } else {
+        (JNum(strToFloat(strSlice(s, i, end))), end)
+    }
+}
+
+fn parseValue(s: String, i: Int) -> (JValue, Int) {
+    let j = skipWs(s, i);
+    let n = strLength(s);
+    let c = strSlice(s, j, j + 1);
+    if c == "\"" {
+        let (text, next) = parseStringRec(s, j + 1, "");
+        (JStr(text), next)
+    } else if c == "[" {
+        parseArray(s, skipWs(s, j + 1))
+    } else if c == "{" {
+        parseObject(s, skipWs(s, j + 1))
+    } else if strStartsWith(strSlice(s, j, min(n, j + 4)), "null") {
+        (JNull, j + 4)
+    } else if strStartsWith(strSlice(s, j, min(n, j + 4)), "true") {
+        (JBool(true), j + 4)
+    } else if strStartsWith(strSlice(s, j, min(n, j + 5)), "false") {
+        (JBool(false), j + 5)
+    } else {
+        parseNumber(s, j)
+    }
+}
+
+fn parseArrayItems(s: String, i: Int, acc: List<JValue>) -> (JValue, Int) {
+    let (v, next) = parseValue(s, i);
+    let k = skipWs(s, next);
+    let c = strSlice(s, k, k + 1);
+    if c == "," {
+        parseArrayItems(s, skipWs(s, k + 1), Cons(v, acc))
+    } else if c == "]" {
+        (JArr(reverse(Cons(v, acc))), k + 1)
+    } else {
+        error("expected , or ] in JSON array")
+    }
+}
+
+fn parseArray(s: String, i: Int) -> (JValue, Int) {
+    if strSlice(s, i, i + 1) == "]" {
+        (JArr(Nil), i + 1)
+    } else {
+        parseArrayItems(s, i, Nil)
+    }
+}
+
+fn parseObjectItems(
+    s: String,
+    i: Int,
+    acc: List<(String, JValue)>,
+) -> (JValue, Int) {
+    if strSlice(s, i, i + 1) != "\"" {
+        error("expected JSON object key")
+    } else {
+        ()
+    };
+    let (key, afterKey) = parseStringRec(s, i + 1, "");
+    let k = skipWs(s, afterKey);
+    if strSlice(s, k, k + 1) != ":" {
+        error("expected : in JSON object")
+    } else {
+        ()
+    };
+    let (v, next) = parseValue(s, k + 1);
+    let j = skipWs(s, next);
+    let c = strSlice(s, j, j + 1);
+    if c == "," {
+        parseObjectItems(s, skipWs(s, j + 1), Cons((key, v), acc))
+    } else if c == "}" {
+        (JObj(reverse(Cons((key, v), acc))), j + 1)
+    } else {
+        error("expected , or } in JSON object")
+    }
+}
+
+fn parseObject(s: String, i: Int) -> (JValue, Int) {
+    if strSlice(s, i, i + 1) == "}" {
+        (JObj(Nil), i + 1)
+    } else {
+        parseObjectItems(s, i, Nil)
+    }
+}
+
+fn parseJson(s: String) -> JValue {
+    let (v, _) = parseValue(s, 0);
+    v
+}
+
+fn escapeJsonChars(cs: List<String>, acc: String) -> String {
+    match cs {
+        Nil => acc,
+        Cons(c, rest) => {
+            let piece = if c == "\"" { "\\\"" }
+                else if c == "\\" { "\\\\" }
+                else if c == "\n" { "\\n" }
+                else if c == "\t" { "\\t" }
+                else if c == "\r" { "\\r" }
+                else { c };
+            escapeJsonChars(rest, acc ++ piece)
+        },
+    }
+}
+
+fn joinJson(xs: List<JValue>) -> String {
+    match xs {
+        Nil => "",
+        Cons(x, rest) => match rest {
+            Nil => renderJson(x),
+            _ => renderJson(x) ++ "," ++ joinJson(rest),
+        },
+    }
+}
+
+fn joinJsonFields(fields: List<(String, JValue)>) -> String {
+    match fields {
+        Nil => "",
+        Cons((k, v), rest) => {
+            let head = "\"" ++ escapeJsonChars(strChars(k), "") ++ "\":" ++ renderJson(v);
+            match rest {
+                Nil => head,
+                _ => head ++ "," ++ joinJsonFields(rest),
+            }
+        },
+    }
+}
+
+fn renderJson(v: JValue) -> String {
+    match v {
+        JNull => "null",
+        JBool(b) => if b { "true" } else { "false" },
+        JNum(f) => floatToStr(f),
+        JStr(s) => "\"" ++ escapeJsonChars(strChars(s), "") ++ "\"",
+        JArr(xs) => "[" ++ joinJson(xs) ++ "]",
+        JObj(fields) => "{" ++ joinJsonFields(fields) ++ "}",
+    }
+}
+
+fn getField(v: JValue, key: String) -> Option<JValue> {
+    match v {
+        JObj(fields) => lookup(key, fields),
+        _ => None,
+    }
+}
