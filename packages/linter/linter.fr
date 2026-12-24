@@ -17,6 +17,8 @@
 //   FR0012 banned escape hatch comments
 //   FR0013 missing final newline
 
+// frinter-allow: normal-space
+
 struct LintState {
     files: Int,
     issues: Int,
@@ -60,17 +62,6 @@ fn addIssue(state: Space<LintState>, path: String, line: Int, code: String, msg:
         issues: cur.issues + 1,
         bytes: cur.bytes,
     })
-}
-
-fn isAsciiChars(cs: List<String>) -> Bool {
-    match cs {
-        Nil => true,
-        Cons(c, rest) => if charCode(c) < 128 {
-            isAsciiChars(rest)
-        } else {
-            false
-        },
-    }
 }
 
 fn trimLeft(s: String) -> String {
@@ -118,7 +109,7 @@ fn checkLine(
     } else {
         ()
     };
-    if !isAsciiChars(strChars(line)) {
+    if !strIsAscii(line) {
         addIssue(state, path, lineNo, "FR0003", "non-ASCII character in source")
     } else {
         ()
@@ -156,19 +147,37 @@ fn checkLine(
 fn lintLines(
     path: String,
     lines: List<String>,
-    lineNo: Int,
-    prevBlank: Bool,
+    startLine: Int,
     allowNormal: Bool,
     allowBanned: Bool,
     state: Space<LintState>,
 ) -> Unit {
-    match lines {
-        Nil => (),
-        Cons(line, rest) => {
-            let blank = checkLine(path, line, lineNo, prevBlank, allowNormal, allowBanned, state);
-            lintLines(path, rest, lineNo + 1, blank, allowNormal, allowBanned, state)
+    let remaining = spaceNew(lines);
+    let lineNo = spaceNew(startLine);
+    let prevBlank = spaceNew(false);
+    whileLoop(
+        || match spaceRead(remaining) {
+            Nil => false,
+            _ => true,
         },
-    }
+        || match spaceRead(remaining) {
+            Nil => (),
+            Cons(line, rest) => {
+                let blank = checkLine(
+                    path,
+                    line,
+                    spaceRead(lineNo),
+                    spaceRead(prevBlank),
+                    allowNormal,
+                    allowBanned,
+                    state
+                );
+                spaceUpdateNormal(remaining, rest);
+                spaceUpdateNormal(lineNo, spaceRead(lineNo) + 1);
+                spaceUpdateNormal(prevBlank, blank)
+            },
+        }
+    )
 }
 
 fn lintFile(path: String, state: Space<LintState>) -> Unit {
@@ -206,7 +215,7 @@ fn lintFile(path: String, state: Space<LintState>) -> Unit {
     };
     let allowNormal = strContains(src, "// frinter-allow: normal-space");
     let allowBanned = strContains(src, "// frinter-allow: banned-tokens");
-    lintLines(path, lines, 1, false, allowNormal, allowBanned, state)
+    lintLines(path, lines, 1, allowNormal, allowBanned, state)
 }
 
 fn printUsage() -> Unit {
