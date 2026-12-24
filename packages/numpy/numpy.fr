@@ -135,6 +135,36 @@ fn matmul(a: List<List<Float>>, b: List<List<Float>>) -> List<List<Float>> {
     map(|row: List<Float>| map(|col: List<Float>| dot(row, col), bt), a)
 }
 
+fn toArray(xs: List<Float>) -> Array<Float> {
+    arrayNew(xs)
+}
+
+fn fromArray(a: Array<Float>) -> List<Float> {
+    arrayToList(a)
+}
+
+fn arrayScale(a: Array<Float>, s: Float) -> Array<Float> {
+    arrayMap(|x: Float| x * s, a)
+}
+
+fn arraySum(a: Array<Float>) -> Float {
+    arrayFold(|acc: Float, x: Float| acc + x, 0.0, a)
+}
+
+fn arrayDotLoop(a: Array<Float>, b: Array<Float>, i: Int, acc: Float) -> Float {
+    if i >= arrayLength(a) {
+        acc
+    } else {
+        let x = arrayGet(a, i);
+        let y = arrayGet(b, i);
+        arrayDotLoop(a, b, i + 1, acc + x * y)
+    }
+}
+
+fn arrayDot(a: Array<Float>, b: Array<Float>) -> Float {
+    arrayDotLoop(a, b, 0, 0.0)
+}
+
 fn variance(a: List<Float>) -> Float {
     let n = length(a);
     if n == 0 {
