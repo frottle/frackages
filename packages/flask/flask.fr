@@ -536,15 +536,21 @@ DEFINE UNCONFINED FUNCTION serve TAKING app AS App AND port AS Int GIVING Unit.
     PERFORM println("flask: listening on http://127.0.0.1:" JOINED WITH intToStr(port)).
     GIVE forever(WITH NOTHING DO
         LET client BE tcpAccept(listener).
-        LET resp BE dispatch(app, parseRequest(readRequest(client))).
-        CONSIDER bodyBytes OF resp
-            WHEN Some(bs)
-                PERFORM tcpWriteBytes(client, bytesConcat(stringToBytes(
-                    renderResponseHead(resp)), bs)).
-            WHEN None
-                PERFORM tcpWrite(client, renderResponse(resp)).
-        END CONSIDER.
-        PERFORM tcpClose(client).
+        PERFORM tcpSetReadTimeout(client, 100).
+        LET raw BE readRequest(client).
+        IF strLength(raw) IS EQUAL TO 0 THEN
+            PERFORM tcpClose(client).
+        OTHERWISE
+            LET resp BE dispatch(app, parseRequest(raw)).
+            CONSIDER bodyBytes OF resp
+                WHEN Some(bs)
+                    PERFORM tcpWriteBytes(client, bytesConcat(stringToBytes(
+                        renderResponseHead(resp)), bs)).
+                WHEN None
+                    PERFORM tcpWrite(client, renderResponse(resp)).
+            END CONSIDER.
+            PERFORM tcpClose(client).
+        END IF.
         GIVE().
         END WITH).
 END FUNCTION.
