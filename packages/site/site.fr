@@ -218,6 +218,16 @@ DEFINE FUNCTION siteQueryOr TAKING req AS Request AND key AS String AND fallback
     END CONSIDER.
 END FUNCTION.
 
+DEFINE FUNCTION siteQueryIntOr TAKING req AS Request AND key AS String AND fallback AS Int
+    GIVING Int.
+    CONSIDER siteParseId(siteQueryOr(req, key, ""))
+        WHEN Some(n)
+            GIVE n.
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
 DEFINE FUNCTION siteParam TAKING req AS Request AND key AS String GIVING Option<String>.
     GIVE siteFormValue(params OF req, key).
 END FUNCTION.
@@ -880,8 +890,8 @@ END FUNCTION.
 
 DEFINE FUNCTION siteNav GIVING String.
     GIVE "<header><nav><a class='brand' href='/'>Frottle Notes</a>" JOINED WITH
-        "<a href='/'>Home</a><a href='/api/notes'>JSON API</a><a href='/api/health'>Health</a>"
-        JOINED WITH "</nav></header>".
+        "<a href='/'>Home</a><a href='/api/notes'>JSON API</a><a href='/api/export'>Export</a>"
+        JOINED WITH "<a href='/api/health'>Health</a></nav></header>".
 END FUNCTION.
 
 DEFINE FUNCTION siteFooter GIVING String.
@@ -1214,6 +1224,41 @@ DEFINE UNCONFINED FUNCTION siteApiTags TAKING state AS Space<Database> GIVING Re
     GIVE json(200, renderJson(siteAllTagsJson(notes))).
 END FUNCTION.
 
+DEFINE FUNCTION siteDropNotes TAKING notes AS List<Note> AND n AS Int GIVING List<Note>.
+    IF n IS AT MOST 0 THEN
+        GIVE notes.
+    OTHERWISE
+        CONSIDER notes
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(ANY, rest)
+                GIVE siteDropNotes(rest, n MINUS 1).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteTakeNotes TAKING notes AS List<Note> AND n AS Int GIVING List<Note>.
+    IF n IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+    IF n IS LESS THAN 0 THEN
+        GIVE notes.
+    OTHERWISE
+        CONSIDER notes
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, siteTakeNotes(rest, n MINUS 1)).
+        END CONSIDER.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION siteSliceNotes TAKING notes AS List<Note> AND offset AS Int AND limit AS Int
+    GIVING List<Note>.
+    GIVE siteTakeNotes(siteDropNotes(notes, offset), limit).
+END FUNCTION.
+
 DEFINE UNCONFINED FUNCTION siteApiListNotes TAKING req AS Request AND state AS Space<Database>
     GIVING Response.
     LET db BE dbStateGet(state).
@@ -1222,7 +1267,17 @@ DEFINE UNCONFINED FUNCTION siteApiListNotes TAKING req AS Request AND state AS S
     LET tag BE siteQueryOr(req, "tag", "").
     LET status BE siteQueryOr(req, "filter", "all").
     LET filtered BE siteFilterNotes(notes, q, tag, status).
-    GIVE json(200, renderJson(siteNotesJson(filtered))).
+    LET offset BE siteQueryIntOr(req, "offset", 0).
+    LET limit BE siteQueryIntOr(req, "limit", NEGATIVE 1).
+    LET paged BE siteSliceNotes(filtered, offset, limit).
+    GIVE json(200, renderJson(siteNotesJson(paged))).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION siteApiExport TAKING state AS Space<Database> GIVING Response.
+    LET db BE dbStateGet(state).
+    LET notes BE siteRowsToNotes(selectAll(db, "notes")).
+    LET resp BE json(200, renderJson(siteNotesJson(notes))).
+    GIVE withHeader(resp, "Content-Disposition", "attachment; filename=\"frottle-notes.json\"").
 END FUNCTION.
 
 DEFINE UNCONFINED FUNCTION siteApiGetNote TAKING req AS Request AND state AS Space<Database>
@@ -1387,6 +1442,7 @@ DEFINE UNCONFINED FUNCTION main GIVING Unit.
     LET app BE route(app, "GET", "/api/health", WITH req AS Request GIVE siteApiHealth(state)).
     LET app BE route(app, "GET", "/api/stats", WITH req AS Request GIVE siteApiStats(state)).
     LET app BE route(app, "GET", "/api/tags", WITH req AS Request GIVE siteApiTags(state)).
+    LET app BE route(app, "GET", "/api/export", WITH req AS Request GIVE siteApiExport(state)).
     LET app BE route(app, "GET", "/api/notes", WITH req AS Request GIVE siteApiListNotes(req,
         state)).
     LET app BE route(app, "POST", "/api/notes", WITH req AS Request GIVE siteApiCreate(req, state,
