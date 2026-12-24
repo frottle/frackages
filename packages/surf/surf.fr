@@ -91,18 +91,18 @@ fn dumpPage(url: String) -> Unit {
 fn browseLoop(url: String) -> Unit {
     print("surf [" ++ url ++ "]> ");
     let input = readLine(());
-    if input == "q" || input == "quit" {
+    if input == "q" || input == "quit" || strLength(input) == 0 {
         ()
     } else if input == "links" {
         let body = responseBody(get(url));
         printLinks(pageLinks(body));
         browseLoop(url)
+    } else if input == "r" {
+        dumpPage(url);
+        browseLoop(url)
     } else if strStartsWith(input, "http") {
         dumpPage(input);
         browseLoop(input)
-    } else if strLength(input) == 0 {
-        dumpPage(url);
-        browseLoop(url)
     } else {
         println("commands: <url>, links, q");
         browseLoop(url)

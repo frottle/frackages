@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // podman - Frottle container CLI accepting Docker/OCI images via Podman.
+// frinter-allow: banned-tokens
 
 #[unconfined]
 fn collectArgs(i: Int, n: Int) -> List<String> {

@@ -4,6 +4,7 @@
 
 enum Re {
     REmpty,
+    REnd,
     RLit(String),
     RDot,
     RStar(Re),
@@ -28,7 +29,13 @@ fn parseReSeq(cs: List<String>) -> (Re, List<String>) {
         Nil => (REmpty, Nil),
         Cons(c, rest) => {
             if c == "$" {
-                (REmpty, Nil)
+                match rest {
+                    Nil => (REnd, Nil),
+                    _ => {
+                        let (tail, _) = parseReSeq(rest);
+                        (RSeq(REnd, tail), Nil)
+                    },
+                }
             } else {
                 let (atom, r1) = parseReAtom(c, rest);
                 match r1 {
@@ -72,6 +79,10 @@ fn parseRegex(pattern: String) -> Re {
 fn matchRe(re: Re, txt: List<String>) -> List<List<String>> {
     match re {
         REmpty => [txt],
+        REnd => match txt {
+            Nil => [Nil],
+            _ => Nil,
+        },
         RLit(c) => match txt {
             Nil => Nil,
             Cons(t, rest) => if t == c { [rest] } else { Nil },

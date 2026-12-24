@@ -95,12 +95,16 @@ fn command(parsed: ParsedArgs) -> Option<String> {
     }
 }
 
-fn flagNames(parsed: ParsedArgs) -> String {
-    match parsed.flags {
+fn joinFlagNames(flags: List<String>) -> String {
+    match flags {
         Nil => "",
         Cons(f, rest) => match rest {
             Nil => f,
-            _ => f ++ ", " ++ flagNames(parsed),
+            _ => f ++ ", " ++ joinFlagNames(rest),
         },
     }
+}
+
+fn flagNames(parsed: ParsedArgs) -> String {
+    joinFlagNames(parsed.flags)
 }

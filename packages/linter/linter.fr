@@ -16,6 +16,7 @@
 //   FR0011 spaceUpdateNormal without a normal-space allow directive
 //   FR0012 banned escape hatch comments
 //   FR0013 missing final newline
+//   FR0014 runCommand banned in frackages
 
 // frinter-allow: normal-space
 
@@ -25,6 +26,7 @@ struct LintState {
     bytes: Int,
 }
 
+#[unconfined]
 fn forEach<T>(f: fn(T) -> Unit, xs: List<T>) -> Unit {
     match xs {
         Nil => (),
@@ -144,6 +146,11 @@ fn checkLine(
     } else {
         ()
     };
+    if !allowBanned && strContains(line, "run" ++ "Command") {
+        addIssue(state, path, lineNo, "FR0014", "runCommand is banned in frackages")
+    } else {
+        ()
+    };
     line == ""
 }
 
@@ -243,6 +250,7 @@ fn printRules() -> Unit {
     println("FR0010 missing -> return type on fn declarations");
     println("FR0011 spaceUpdateNormal without allow directive");
     println("FR0012 banned escape hatches");
+    println("FR0014 runCommand banned in frackages");
     println("FR0013 missing final newline");
 }
 

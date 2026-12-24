@@ -32,40 +32,64 @@ fn arangeFrom(x: Float, stop: Float, step: Float) -> List<Float> {
 }
 
 fn arange(start: Float, stop: Float, step: Float) -> List<Float> {
-    if step == 0.0 {
-        error("numpy: arange step must not be zero")
+    if step == 0.0 || step != step || start != start || stop != stop {
+        error("numpy: arange requires finite nonzero step")
     } else {
         arangeFrom(start, stop, step)
     }
 }
 
-fn add(a: List<Float>, b: List<Float>) -> List<Float> {
+fn addLoop(a: List<Float>, b: List<Float>) -> List<Float> {
     match a {
         Nil => Nil,
         Cons(x, xr) => match b {
             Nil => Nil,
-            Cons(y, yr) => Cons(x + y, add(xr, yr)),
+            Cons(y, yr) => Cons(x + y, addLoop(xr, yr)),
+        },
+    }
+}
+
+fn add(a: List<Float>, b: List<Float>) -> List<Float> {
+    if length(a) != length(b) {
+        error("numpy: add shape mismatch")
+    } else {
+        addLoop(a, b)
+    }
+}
+
+fn subLoop(a: List<Float>, b: List<Float>) -> List<Float> {
+    match a {
+        Nil => Nil,
+        Cons(x, xr) => match b {
+            Nil => Nil,
+            Cons(y, yr) => Cons(x - y, subLoop(xr, yr)),
         },
     }
 }
 
 fn sub(a: List<Float>, b: List<Float>) -> List<Float> {
+    if length(a) != length(b) {
+        error("numpy: sub shape mismatch")
+    } else {
+        subLoop(a, b)
+    }
+}
+
+fn mulLoop(a: List<Float>, b: List<Float>) -> List<Float> {
     match a {
         Nil => Nil,
         Cons(x, xr) => match b {
             Nil => Nil,
-            Cons(y, yr) => Cons(x - y, sub(xr, yr)),
+            Cons(y, yr) => Cons(x * y, mulLoop(xr, yr)),
         },
     }
 }
 
 fn mul(a: List<Float>, b: List<Float>) -> List<Float> {
-    match a {
-        Nil => Nil,
-        Cons(x, xr) => match b {
-            Nil => Nil,
-            Cons(y, yr) => Cons(x * y, mul(xr, yr)),
-        },
+    if length(a) != length(b) {
+        error("numpy: mul shape mismatch")
+    } else {
+        mulLoop(a, b)
     }
 }
 
@@ -93,7 +117,11 @@ fn dotLoop(a: List<Float>, b: List<Float>, acc: Float) -> Float {
 }
 
 fn dot(a: List<Float>, b: List<Float>) -> Float {
-    dotLoop(a, b, 0.0)
+    if length(a) != length(b) {
+        error("numpy: dot shape mismatch")
+    } else {
+        dotLoop(a, b, 0.0)
+    }
 }
 
 fn norm(a: List<Float>) -> Float {
@@ -162,7 +190,11 @@ fn arrayDotLoop(a: Array<Float>, b: Array<Float>, i: Int, acc: Float) -> Float {
 }
 
 fn arrayDot(a: Array<Float>, b: Array<Float>) -> Float {
-    arrayDotLoop(a, b, 0, 0.0)
+    if arrayLength(a) != arrayLength(b) {
+        error("numpy: arrayDot shape mismatch")
+    } else {
+        arrayDotLoop(a, b, 0, 0.0)
+    }
 }
 
 fn variance(a: List<Float>) -> Float {

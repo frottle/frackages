@@ -247,13 +247,9 @@ fn arrayCrossEntropy(logits: Array<Float>, target: Int) -> Float {
     if target < 0 || target >= n || n == 0 {
         error("ml: crossEntropy target out of range")
     } else {
-        let probs = arraySoftmax(logits);
-        let p = arrayGet(probs, target);
-        if p <= 0.0 {
-            0.0
-        } else {
-            -floatLog(p)
-        }
+        let m = arrayMaxLoop(logits, 1, n, arrayGet(logits, 0));
+        let sumExp = arrayFold(|acc: Float, x: Float| acc + floatExp(x - m), 0.0, logits);
+        m + floatLog(sumExp) - arrayGet(logits, target)
     }
 }
 
