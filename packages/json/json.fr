@@ -152,7 +152,11 @@ DEFINE FUNCTION parseStringRec TAKING s AS String AND i AS Int AND acc AS String
             LET (decoded, next) BE decodeJsonEscape(s, i).
             GIVE parseStringRec(s, next, acc JOINED WITH decoded).
         OTHERWISE
+        IF charCode(c) IS LESS THAN 32 THEN
+            GIVE error("unescaped control character in JSON string").
+        OTHERWISE
             GIVE parseStringRec(s, i PLUS 1, acc JOINED WITH c).
+        END IF.
         END IF.
         END IF.
     END IF.
@@ -175,12 +179,108 @@ DEFINE FUNCTION scanNumberEnd TAKING s AS String AND i AS Int GIVING Int.
     END IF.
 END FUNCTION.
 
+DEFINE FUNCTION jsonDigitAt TAKING s AS String AND i AS Int GIVING Bool.
+    IF i IS LESS THAN 0 OR i IS AT LEAST strLength(s) THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET n BE charCode(strSlice(s, i, i PLUS 1)).
+        GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonAllDigitsFrom TAKING s AS String AND i AS Int GIVING Int.
+    IF jsonDigitAt(s, i) THEN
+        GIVE jsonAllDigitsFrom(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonValidExponentTail TAKING s AS String AND i AS Int GIVING Bool.
+    LET n BE strLength(s).
+    IF i IS EQUAL TO n THEN
+        GIVE TRUE.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO "e" OR c IS EQUAL TO "E" THEN
+            LET start BE i PLUS 1.
+            IF start IS AT LEAST n THEN
+                GIVE FALSE.
+            OTHERWISE
+                LET next BE strSlice(s, start, start PLUS 1).
+                LET start2 BE IF next IS EQUAL TO "+" OR next IS EQUAL TO "-" THEN start PLUS 1
+                    OTHERWISE start END IF.
+                LET j BE jsonAllDigitsFrom(s, start2).
+                IF j IS EQUAL TO start2 THEN
+                    GIVE FALSE.
+                OTHERWISE
+                    GIVE j IS EQUAL TO n.
+                END IF.
+            END IF.
+        OTHERWISE
+            GIVE FALSE.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonValidNumberTail TAKING s AS String AND i AS Int GIVING Bool.
+    LET n BE strLength(s).
+    IF i IS EQUAL TO n THEN
+        GIVE TRUE.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO "." THEN
+            LET j BE jsonAllDigitsFrom(s, i PLUS 1).
+            IF j IS EQUAL TO i PLUS 1 THEN
+                GIVE FALSE.
+            OTHERWISE
+                GIVE jsonValidExponentTail(s, j).
+            END IF.
+        OTHERWISE
+            GIVE jsonValidExponentTail(s, i).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION isValidJsonNumber TAKING s AS String GIVING Bool.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET i0 BE IF strSlice(s, 0, 1) IS EQUAL TO "-" THEN 1 OTHERWISE 0 END IF.
+        IF i0 IS AT LEAST n THEN
+            GIVE FALSE.
+        OTHERWISE
+            LET c0 BE strSlice(s, i0, i0 PLUS 1).
+            IF c0 IS EQUAL TO "0" THEN
+                IF jsonDigitAt(s, i0 PLUS 1) THEN
+                    GIVE FALSE.
+                OTHERWISE
+                    GIVE jsonValidNumberTail(s, i0 PLUS 1).
+                END IF.
+            OTHERWISE
+                LET i1 BE jsonAllDigitsFrom(s, i0).
+                IF i1 IS EQUAL TO i0 THEN
+                    GIVE FALSE.
+                OTHERWISE
+                    GIVE jsonValidNumberTail(s, i1).
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
 DEFINE FUNCTION parseNumber TAKING s AS String AND i AS Int GIVING (JValue, Int).
     LET end BE scanNumberEnd(s, i).
     IF end IS EQUAL TO i THEN
         GIVE error("invalid JSON value").
     OTHERWISE
-        GIVE (JNum(strToFloat(strSlice(s, i, end))), end).
+        LET numText BE strSlice(s, i, end).
+        IF NOT isValidJsonNumber(numText) THEN
+            GIVE error("invalid JSON number").
+        OTHERWISE
+            GIVE (JNum(strToFloat(numText)), end).
+        END IF.
     END IF.
 END FUNCTION.
 
