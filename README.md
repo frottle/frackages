@@ -64,6 +64,7 @@ Container tooling:
 - `bits` - bitwise AND/OR/XOR/NOT, shifts, popcount, power-of-two
 - `path` - basename, dirname, extension, stem, join/split paths
 - `hash` - FNV-1a/djb2 string hashing and hex rendering
+- `semver` - semantic version parsing, comparison, constraints, bumping
 
 ## Install
 

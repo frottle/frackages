@@ -35,3 +35,4 @@ yaml
 bits
 path
 hash
+semver

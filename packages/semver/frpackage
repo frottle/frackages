@@ -1,0 +1,5 @@
+name: semver
+license: AGPL-3.0-or-later
+entry: semver.fr
+sources: semver.fr
+description: semantic version parsing, comparison, and bumping in Frottle

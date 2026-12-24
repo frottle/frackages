@@ -55,3 +55,5 @@ copied from them:
   (BSD-3-Clause)
 - path: inspired by Python os.path (PSF-2.0) and Go path/filepath (BSD-3-Clause)
 - hash: inspired by FNV-1a and djb2 public-domain algorithms
+- semver: inspired by Rust semver (MIT/Apache-2.0) and Python packaging
+  versions (MIT/Apache-2.0)
