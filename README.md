@@ -53,6 +53,8 @@ Container tooling:
   Frottle's diff memory; includes stats/compaction/demo
 - `diffkv` - versioned document store showing diff updates, compaction, and
   diff-memory stats
+- `datetime` - leap years, days-in-month, weekday, date/time formatting,
+  unix timestamps
 
 ## Install
 

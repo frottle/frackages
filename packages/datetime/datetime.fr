@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// datetime - date arithmetic and formatting written in Frottle.
+
+fn isLeapYear(year: Int) -> Bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn daysInMonth(year: Int, month: Int) -> Int {
+    if month == 2 {
+        if isLeapYear(year) { 29 } else { 28 }
+    } else if month == 4 || month == 6 || month == 9 || month == 11 {
+        30
+    } else if month >= 1 && month <= 12 {
+        31
+    } else {
+        error("datetime: month must be 1..12")
+    }
+}
+
+fn daysInYear(year: Int) -> Int {
+    if isLeapYear(year) { 366 } else { 365 }
+}
+
+fn dayOfWeek(year: Int, month: Int, day: Int) -> Int {
+    let offsets = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if month < 3 { year - 1 } else { year };
+    let idx = match listGet(offsets, month - 1) {
+        Some(v) => v,
+        None => error("datetime: month must be 1..12"),
+    };
+    let d = (y + y / 4 - y / 100 + y / 400 + idx + day) % 7;
+    if d < 0 { d + 7 } else { d }
+}
+
+fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
+    if i < 0 {
+        None
+    } else {
+        match xs {
+            Nil => None,
+            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
+        }
+    }
+}
+
+fn pad2(n: Int) -> String {
+    if n < 10 { "0" ++ intToStr(n) } else { intToStr(n) }
+}
+
+fn formatDate(year: Int, month: Int, day: Int) -> String {
+    intToStr(year) ++ "-" ++ pad2(month) ++ "-" ++ pad2(day)
+}
+
+fn formatTime(hour: Int, minute: Int, second: Int) -> String {
+    pad2(hour) ++ ":" ++ pad2(minute) ++ ":" ++ pad2(second)
+}
+
+fn formatDateTime(
+    year: Int,
+    month: Int,
+    day: Int,
+    hour: Int,
+    minute: Int,
+    second: Int,
+) -> String {
+    formatDate(year, month, day) ++ "T" ++ formatTime(hour, minute, second)
+}
+
+fn weekdayName(year: Int, month: Int, day: Int) -> String {
+    match dayOfWeek(year, month, day) {
+        0 => "Sunday",
+        1 => "Monday",
+        2 => "Tuesday",
+        3 => "Wednesday",
+        4 => "Thursday",
+        5 => "Friday",
+        _ => "Saturday",
+    }
+}
+
+#[unconfined]
+fn unixMillis() -> Int {
+    nowNanos(()) / 1000000
+}
+
+#[unconfined]
+fn unixSeconds() -> Int {
+    nowNanos(()) / 1000000000
+}

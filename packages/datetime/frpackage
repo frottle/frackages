@@ -1,0 +1,5 @@
+name: datetime
+license: AGPL-3.0-or-later
+entry: datetime.fr
+sources: datetime.fr
+description: date arithmetic and formatting written in Frottle
