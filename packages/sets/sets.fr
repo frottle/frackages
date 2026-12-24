@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// sets - persistent set operations written in Frottle.
+
+fn setFromList<T>(xs: List<T>) -> List<T> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => if elem(x, rest) {
+            setFromList(rest)
+        } else {
+            Cons(x, setFromList(rest))
+        },
+    }
+}
+
+fn setInsert<T>(s: List<T>, x: T) -> List<T> {
+    if elem(x, s) { s } else { Cons(x, s) }
+}
+
+fn setContains<T>(s: List<T>, x: T) -> Bool {
+    elem(x, s)
+}
+
+fn setRemove<T>(s: List<T>, x: T) -> List<T> {
+    filter(|y: T| y != x, s)
+}
+
+fn setUnion<T>(a: List<T>, b: List<T>) -> List<T> {
+    foldl(|acc: List<T>, x: T| setInsert(acc, x), a, b)
+}
+
+fn setIntersection<T>(a: List<T>, b: List<T>) -> List<T> {
+    filter(|x: T| elem(x, b), a)
+}
+
+fn setDifference<T>(a: List<T>, b: List<T>) -> List<T> {
+    filter(|x: T| !elem(x, b), a)
+}
+
+fn setSymmetricDifference<T>(a: List<T>, b: List<T>) -> List<T> {
+    append(
+        setDifference(a, b),
+        setDifference(b, a)
+    )
+}
+
+fn setSubset<T>(a: List<T>, b: List<T>) -> Bool {
+    all(|x: T| elem(x, b), a)
+}
+
+fn setDisjoint<T>(a: List<T>, b: List<T>) -> Bool {
+    !any(|x: T| elem(x, b), a)
+}
+
+fn setSize<T>(s: List<T>) -> Int {
+    length(s)
+}
+
+fn setToList<T>(s: List<T>) -> List<T> {
+    s
+}
+
+fn setMap<T, U>(f: fn(T) -> U, s: List<T>) -> List<U> {
+    setFromList(map(f, s))
+}

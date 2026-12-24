@@ -57,6 +57,7 @@ Container tooling:
   unix timestamps
 - `random` - deterministic PRNG (ints, floats, bools, choices, shuffle)
 - `logging` - leveled logger with prefixes and key=value fields
+- `sets` - persistent set operations (union, intersection, difference, subset)
 
 ## Install
 

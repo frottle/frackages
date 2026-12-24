@@ -1,0 +1,5 @@
+name: sets
+license: AGPL-3.0-or-later
+entry: sets.fr
+sources: sets.fr
+description: persistent set operations written in Frottle
