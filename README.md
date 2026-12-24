@@ -31,6 +31,12 @@ Python-inspired top packages rewritten in Frottle:
 - `beautifulsoup4` - simple HTML tag/attribute/text extraction
 - `tqdm` - progress bars and timing
 
+Container tooling:
+
+- `podman` - Frottle container CLI accepting Docker/OCI images via Podman,
+  including `fresh-test` to verify the Frottle one-line install in a fresh
+  image
+
 ## Install
 
 ```sh

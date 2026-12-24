@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// podman - Frottle container CLI accepting Docker/OCI images via Podman.
+
+fn collectArgs(i: Int, n: Int) -> List<String> {
+    if i >= n {
+        Nil
+    } else {
+        Cons(argAt(i), collectArgs(i + 1, n))
+    }
+}
+
+fn printUsage() -> Unit {
+    println("podman (Frottle) - container CLI for Docker/OCI images");
+    println("usage: frottle run podman.fr <command> [args...]");
+    println("  pull <image>              pull a Docker/OCI image");
+    println("  images                    list images");
+    println("  ps                        list containers");
+    println("  rm <container>            remove a container");
+    println("  run <image> [args...]     run an image with --rm");
+    println("  run-raw [podman args...]  pass args straight to podman");
+    println("  fresh-test [image]        test Frottle one-line install in a fresh image");
+}
+
+fn pull(image: String) -> Unit {
+    println(runCommand("podman", ["pull", image]))
+}
+
+fn images() -> Unit {
+    println(runCommand("podman", ["images"]))
+}
+
+fn ps() -> Unit {
+    println(runCommand("podman", ["ps"]))
+}
+
+fn remove(container: String) -> Unit {
+    println(runCommand("podman", ["rm", container]))
+}
+
+fn runImage(image: String, extra: List<String>) -> Unit {
+    let args = append(["run", "--rm", image], extra);
+    println(runCommand("podman", args))
+}
+
+fn runRaw(extra: List<String>) -> Unit {
+    println(runCommand("podman", extra))
+}
+
+fn freshInstallScript() -> String {
+    "set -eu; export DEBIAN_FRONTEND=noninteractive; "
+        ++ "apt-get update -qq >/dev/null 2>&1; "
+        ++ "apt-get install -y -qq curl git ca-certificates >/dev/null 2>&1; "
+        ++ "SHA=$(curl -fsSL https://api.github.com/repos/frottle/frmanager/commits/main "
+        ++ "| sed -n 's/^  \"sha\": \"\\([0-9a-f]*\\)\".*/\\1/p' | head -n 1); "
+        ++ "curl -fsSL \"https://raw.githubusercontent.com/frottle/frmanager/$SHA/install\" "
+        ++ "| FRMANAGER_PREFIX=/opt/frottle sh; "
+        ++ "/opt/frottle/bin/frmanager list"
+}
+
+fn freshTest(image: String) -> Unit {
+    let script = freshInstallScript();
+    let args = ["run", "--rm", image, "sh", "-c", script];
+    println(runCommand("podman", args))
+}
+
+fn main() -> Unit {
+    let n = argCount(());
+    if n == 0 {
+        printUsage()
+    } else {
+        let cmd = argAt(0);
+        let rest = collectArgs(1, n);
+        if cmd == "pull" {
+            match rest {
+                Cons(image, _) => pull(image),
+                Nil => error("podman: pull requires an image"),
+            }
+        } else if cmd == "images" {
+            images()
+        } else if cmd == "ps" {
+            ps()
+        } else if cmd == "rm" {
+            match rest {
+                Cons(container, _) => remove(container),
+                Nil => error("podman: rm requires a container"),
+            }
+        } else if cmd == "run" {
+            match rest {
+                Cons(image, extra) => runImage(image, extra),
+                Nil => error("podman: run requires an image"),
+            }
+        } else if cmd == "run-raw" {
+            runRaw(rest)
+        } else if cmd == "fresh-test" {
+            match rest {
+                Cons(image, _) => freshTest(image),
+                Nil => freshTest("docker.io/library/debian:stable-slim"),
+            }
+        } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
+            printUsage()
+        } else {
+            error("podman: unknown command `" ++ cmd ++ "`")
+        }
+    }
+}

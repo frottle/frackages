@@ -25,3 +25,4 @@ copied from them:
 - pydantic: inspired by pydantic/pydantic (MIT)
 - beautifulsoup4: inspired by wention/beautifulsoup (MIT)
 - tqdm: inspired by tqdm/tqdm (MPL-2.0 and MIT)
+- podman: inspired by containers/podman (Apache-2.0) and docker CLI (Apache-2.0)

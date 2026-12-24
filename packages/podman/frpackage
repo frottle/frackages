@@ -1,0 +1,6 @@
+name: podman
+version: 0.1.0
+license: AGPL-3.0-or-later
+entry: podman.fr
+sources: podman.fr
+description: Frottle container CLI accepting Docker/OCI images via Podman
