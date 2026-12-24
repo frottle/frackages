@@ -59,6 +59,8 @@ Container tooling:
 - `logging` - leveled logger with prefixes and key=value fields
 - `sets` - persistent set operations (union, intersection, difference, subset)
 - `toml` - TOML subset parser/renderer (strings, ints, bools, arrays, sections)
+- `frfmt` - Frottle source formatter (tabs, trailing whitespace, blank lines)
+- `yaml` - flat YAML subset parser/renderer (strings, ints, bools, lists)
 
 ## Install
 

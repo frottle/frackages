@@ -1,0 +1,5 @@
+name: frfmt
+license: AGPL-3.0-or-later
+entry: frfmt.fr
+sources: frfmt.fr
+description: formatter for Frottle source files

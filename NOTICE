@@ -49,3 +49,5 @@ copied from them:
 - sets: inspired by Python set (PSF-2.0), Rust HashSet (MIT/Apache-2.0), and
   Haskell containers Data.Set (BSD-3-Clause)
 - toml: inspired by Python tomllib (PSF-2.0) and Rust toml (MIT/Apache-2.0)
+- frfmt: inspired by gofmt (BSD-3-Clause) and rustfmt (MIT/Apache-2.0)
+- yaml: inspired by Python PyYAML (MIT) and Rust serde_yaml (MIT/Apache-2.0)

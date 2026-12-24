@@ -1,0 +1,5 @@
+name: yaml
+license: AGPL-3.0-or-later
+entry: yaml.fr
+sources: yaml.fr
+description: flat YAML subset parser and renderer written in Frottle

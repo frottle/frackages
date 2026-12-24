@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// frfmt - formatter for Frottle source files.
+
+fn repeatSpaces(n: Int) -> String {
+    if n <= 0 { "" } else { " " ++ repeatSpaces(n - 1) }
+}
+
+fn expandTabsChars(cs: List<String>, col: Int, acc: String) -> String {
+    match cs {
+        Nil => acc,
+        Cons(c, rest) => if c == "\t" {
+            let width = 4 - (col % 4);
+            expandTabsChars(rest, col + width, acc ++ repeatSpaces(width))
+        } else {
+            expandTabsChars(rest, col + 1, acc ++ c)
+        },
+    }
+}
+
+fn trimTrailing(s: String) -> String {
+    let n = strLength(s);
+    if n == 0 {
+        s
+    } else {
+        let last = strSlice(s, n - 1, n);
+        if last == " " || last == "\t" || last == "\r" {
+            trimTrailing(strSlice(s, 0, n - 1))
+        } else {
+            s
+        }
+    }
+}
+
+fn formatLine(line: String) -> String {
+    trimTrailing(expandTabsChars(strChars(line), 0, ""))
+}
+
+fn formatLines(lines: List<String>, blankRun: Int, acc: List<String>) -> List<String> {
+    match lines {
+        Nil => reverse(acc),
+        Cons(line, rest) => {
+            let clean = formatLine(line);
+            if clean == "" {
+                if blankRun >= 1 {
+                    formatLines(rest, blankRun + 1, acc)
+                } else {
+                    formatLines(rest, 1, Cons("", acc))
+                }
+            } else {
+                formatLines(rest, 0, Cons(clean, acc))
+            }
+        },
+    }
+}
+
+fn joinLines(lines: List<String>) -> String {
+    match lines {
+        Nil => "",
+        Cons(l, rest) => l ++ "\n" ++ joinLines(rest),
+    }
+}
+
+fn formatSource(src: String) -> String {
+    let lines = formatLines(splitLines(src), 0, Nil);
+    joinLines(lines)
+}
+
+#[unconfined]
+fn formatFile(path: String) -> Unit {
+    let src = readFile(path);
+    let formatted = formatSource(src);
+    if formatted == src {
+        ()
+    } else {
+        writeFile(path, formatted);
+        println("formatted " ++ path)
+    }
+}
+
+#[unconfined]
+fn checkFormatted(path: String) -> Bool {
+    formatSource(readFile(path)) == readFile(path)
+}

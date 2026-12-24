@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// yaml - flat YAML subset parser/renderer written in Frottle.
+
+enum YamlValue {
+    YStr(String),
+    YInt(Int),
+    YBool(Bool),
+    YList(List<YamlValue>),
+}
+
+struct YamlDoc {
+    entries: List<(String, YamlValue)>,
+}
+
+fn trimLeft(s: String) -> String {
+    if strLength(s) == 0 {
+        s
+    } else if strSlice(s, 0, 1) == " " || strSlice(s, 0, 1) == "\t" {
+        trimLeft(strSlice(s, 1, strLength(s)))
+    } else {
+        s
+    }
+}
+
+fn trimRight(s: String) -> String {
+    let n = strLength(s);
+    if n == 0 {
+        s
+    } else if strSlice(s, n - 1, n) == " " || strSlice(s, n - 1, n) == "\t" {
+        trimRight(strSlice(s, 0, n - 1))
+    } else {
+        s
+    }
+}
+
+fn trim(s: String) -> String {
+    trimRight(trimLeft(s))
+}
+
+fn parseYamlValue(raw: String) -> YamlValue {
+    let s = trim(raw);
+    if s == "true" {
+        YBool(true)
+    } else if s == "false" {
+        YBool(false)
+    } else if strLength(s) >= 2 && strSlice(s, 0, 1) == "\""
+        && strSlice(s, strLength(s) - 1, strLength(s)) == "\"" {
+        YStr(strSlice(s, 1, strLength(s) - 1))
+    } else if strContains(s, ".") {
+        YStr(s)
+    } else {
+        match strToIntSafe(s) {
+            Some(n) => YInt(n),
+            None => YStr(s),
+        }
+    }
+}
+
+fn isNumericFrom(s: String, i: Int) -> Bool {
+    if i >= strLength(s) {
+        true
+    } else {
+        let c = strSlice(s, i, i + 1);
+        let n = charCode(c);
+        if n >= 48 && n <= 57 {
+            isNumericFrom(s, i + 1)
+        } else if c == "-" && i == 0 {
+            isNumericFrom(s, i + 1)
+        } else {
+            false
+        }
+    }
+}
+
+fn strToIntSafe(s: String) -> Option<Int> {
+    if strLength(s) == 0 || s == "-" {
+        None
+    } else if isNumericFrom(s, 0) {
+        Some(strToInt(s))
+    } else {
+        None
+    }
+}
+
+#[unconfined]
+fn findColon(s: String) -> Int {
+    let n = strLength(s);
+    let i = spaceNew(0);
+    let found = spaceNew(-1);
+    whileLoop(
+        || spaceRead(i) < n && spaceRead(found) < 0,
+        || if strSlice(s, spaceRead(i), spaceRead(i) + 1) == ":" {
+            spaceUpdate(found, spaceRead(i))
+        } else {
+            spaceUpdate(i, spaceRead(i) + 1)
+        }
+    );
+    spaceRead(found)
+}
+
+#[unconfined]
+fn parseYaml(src: String) -> YamlDoc {
+    let entries = spaceNew(Nil);
+    forEach(
+        |raw: String| {
+            let line = trim(raw);
+            if strLength(line) == 0 || strSlice(line, 0, 1) == "#" {
+                ()
+            } else {
+                let colon = findColon(line);
+                if colon < 0 {
+                    error("yaml: expected key: value")
+                } else {
+                    let key = trim(strSlice(line, 0, colon));
+                    let val = parseYamlValue(strSlice(line, colon + 1, strLength(line)));
+                    spaceUpdate(entries, Cons((key, val), spaceRead(entries)))
+                }
+            }
+        },
+        splitLines(src)
+    );
+    YamlDoc { entries: reverse(spaceRead(entries)) }
+}
+
+#[unconfined]
+fn forEach<T>(f: fn(T) -> Unit, xs: List<T>) -> Unit {
+    match xs {
+        Nil => (),
+        Cons(x, rest) => {
+            f(x);
+            forEach(f, rest)
+        },
+    }
+}
+
+fn yamlGet(doc: YamlDoc, key: String) -> Option<YamlValue> {
+    lookup(key, doc.entries)
+}
+
+fn yamlGetString(doc: YamlDoc, key: String) -> Option<String> {
+    match yamlGet(doc, key) {
+        Some(YStr(s)) => Some(s),
+        _ => None,
+    }
+}
+
+fn yamlGetInt(doc: YamlDoc, key: String) -> Option<Int> {
+    match yamlGet(doc, key) {
+        Some(YInt(n)) => Some(n),
+        _ => None,
+    }
+}
+
+fn yamlGetBool(doc: YamlDoc, key: String) -> Option<Bool> {
+    match yamlGet(doc, key) {
+        Some(YBool(b)) => Some(b),
+        _ => None,
+    }
+}
+
+fn renderYamlValue(v: YamlValue) -> String {
+    match v {
+        YStr(s) => "\"" ++ s ++ "\"",
+        YInt(n) => intToStr(n),
+        YBool(b) => if b { "true" } else { "false" },
+        YList(xs) => "[" ++ joinValues(map(renderYamlValue, xs)) ++ "]",
+    }
+}
+
+fn joinValues(xs: List<String>) -> String {
+    match xs {
+        Nil => "",
+        Cons(x, rest) => match rest {
+            Nil => x,
+            _ => x ++ ", " ++ joinValues(rest),
+        },
+    }
+}
+
+fn renderYaml(doc: YamlDoc) -> String {
+    joinLines(map(
+        |entry: (String, YamlValue)| entry.0 ++ ": " ++ renderYamlValue(entry.1),
+        doc.entries
+    ))
+}
+
+fn joinLines(xs: List<String>) -> String {
+    match xs {
+        Nil => "",
+        Cons(x, rest) => match rest {
+            Nil => x ++ "\n",
+            _ => x ++ "\n" ++ joinLines(rest),
+        },
+    }
+}
