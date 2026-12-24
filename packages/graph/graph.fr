@@ -151,3 +151,62 @@ DEFINE FUNCTION graphHasPath TAKING adj AS List<(Int, List<Int>)> AND start AS I
             GIVE TRUE.
     END CONSIDER.
 END FUNCTION.
+
+DEFINE FUNCTION graphInDegreeFrom TAKING adj AS List<(Int, List<Int>)> AND nodes AS List<Int> AND
+    target AS Int AND acc AS Int GIVING Int.
+    CONSIDER nodes
+        WHEN []
+            GIVE acc.
+        WHEN Cons(n, rest)
+            LET add BE IF elem(target, graphNeighbors(adj, n)) THEN 1 OTHERWISE 0 END IF.
+            GIVE graphInDegreeFrom(adj, rest, target, acc PLUS add).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION graphZeroNodeLoop TAKING adj AS List<(Int, List<Int>)> AND remaining AS List<Int>
+    AND candidates AS List<Int> GIVING Option<Int>.
+    CONSIDER candidates
+        WHEN []
+            GIVE None.
+        WHEN Cons(n, rest)
+            IF graphInDegreeFrom(adj, remaining, n, 0) IS EQUAL TO 0 THEN
+                GIVE Some(n).
+            OTHERWISE
+                GIVE graphZeroNodeLoop(adj, remaining, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION graphZeroNode TAKING adj AS List<(Int, List<Int>)> AND remaining AS List<Int>
+    GIVING Option<Int>.
+    GIVE graphZeroNodeLoop(adj, remaining, remaining).
+END FUNCTION.
+
+DEFINE FUNCTION graphTopoLoop TAKING adj AS List<(Int, List<Int>)> AND remaining AS List<Int> AND
+    acc AS List<Int> GIVING Option<List<Int>>.
+    CONSIDER remaining
+        WHEN []
+            GIVE Some(reverse(acc)).
+        WHEN Cons(ANY, ANY)
+            CONSIDER graphZeroNode(adj, remaining)
+                WHEN None
+                    GIVE None.
+                WHEN Some(n)
+                    LET rest BE filter(WITH x AS Int GIVE x IS NOT EQUAL TO n, remaining).
+                    GIVE graphTopoLoop(adj, rest, Cons(n, acc)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION graphTopologicalSort TAKING adj AS List<(Int, List<Int>)> GIVING Option<List<Int>>.
+    GIVE graphTopoLoop(adj, graphNodes(adj), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION graphHasCycle TAKING adj AS List<(Int, List<Int>)> GIVING Bool.
+    CONSIDER graphTopologicalSort(adj)
+        WHEN None
+            GIVE TRUE.
+        WHEN Some(ANY)
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
