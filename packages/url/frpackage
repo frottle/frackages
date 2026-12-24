@@ -1,0 +1,5 @@
+name: url
+license: AGPL-3.0-or-later
+entry: url.fr
+sources: url.fr
+description: URL parsing, query strings, and percent-encoding in Frottle
