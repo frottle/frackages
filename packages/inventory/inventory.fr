@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// inventory - exam paper id parsing and directory classification helpers.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. inventory.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD InventoryPaper WITH
+    subject AS String,
+    subject_label AS String,
+    category AS String,
+    year AS Int,
+    month AS Option<String>,
+    level AS Option<String>,
+    variant AS Option<String>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION inventorySplitLoop TAKING s AS String AND i AS Int AND start AS Int AND acc AS
+    List<String> GIVING List<String>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE reverse(Cons(strSlice(s, start, strLength(s)), acc)).
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "-" THEN
+        GIVE inventorySplitLoop(s, i PLUS 1, i PLUS 1, Cons(strSlice(s, start, i), acc)).
+    OTHERWISE
+        GIVE inventorySplitLoop(s, i PLUS 1, start, acc).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION inventorySplitHyphen TAKING s AS String GIVING List<String>.
+    GIVE inventorySplitLoop(s, 0, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION inventoryJoinHyphen TAKING parts AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN p
+        OTHERWISE acc JOINED WITH "-" JOINED WITH p END IF, "", arrayNew(parts)).
+END FUNCTION.
+
+DEFINE FUNCTION inventoryListGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+    IF i IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE None.
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE Some(x).
+                OTHERWISE
+                    GIVE inventoryListGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryTake<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, inventoryTake(n MINUS 1, rest)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryStripKind TAKING name AS String GIVING (String, String, Int).
+    LET n BE strLength(name).
+    IF n IS AT LEAST 2 THEN
+        LET last BE strSlice(name, n MINUS 1, n).
+        LET prev BE strSlice(name, n MINUS 2, n MINUS 1).
+        IF prev IS EQUAL TO "-" AND (last IS EQUAL TO "2" OR last IS EQUAL TO "3") THEN
+            LET seq2 BE strToInt(last).
+            GIVE inventoryStripKindEnd2(strSlice(name, 0, n MINUS 2), seq2).
+        OTHERWISE
+            GIVE inventoryStripKindEnd2(name, 0).
+        END IF.
+    OTHERWISE
+        GIVE inventoryStripKindEnd2(name, 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryStripKindEnd2 TAKING base AS String AND seq AS Int GIVING (String, String,
+    Int).
+    LET transcript BE "-transkrypcja".
+    LET answers BE "-odpowiedzi".
+    LET rubric BE "-zasady-oceniania".
+    IF strLength(base) IS AT LEAST strLength(transcript) AND strSlice(base, strLength(base) MINUS
+        strLength(transcript), strLength(base)) IS EQUAL TO transcript THEN
+        GIVE (strSlice(base, 0, strLength(base) MINUS strLength(transcript)), "transcript", seq).
+    OTHERWISE
+    IF strLength(base) IS AT LEAST strLength(answers) AND strSlice(base, strLength(base) MINUS
+        strLength(answers), strLength(base)) IS EQUAL TO answers THEN
+        GIVE (strSlice(base, 0, strLength(base) MINUS strLength(answers)), "answer", seq).
+    OTHERWISE
+    IF strLength(base) IS AT LEAST strLength(rubric) AND strSlice(base, strLength(base) MINUS
+        strLength(rubric), strLength(base)) IS EQUAL TO rubric THEN
+        GIVE (strSlice(base, 0, strLength(base) MINUS strLength(rubric)), "answer", seq).
+    OTHERWISE
+        GIVE (base, "exam", seq).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryMonths GIVING List<String>.
+    GIVE ["styczen", "luty", "marzec", "kwiecien", "maj", "czerwiec", "lipiec", "sierpien",
+        "wrzesien", "pazdziernik", "listopad", "grudzien"].
+END FUNCTION.
+
+DEFINE FUNCTION inventoryLevels GIVING List<String>.
+    GIVE ["podstawowa", "rozszerzona"].
+END FUNCTION.
+
+DEFINE FUNCTION inventorySubjects GIVING List<String>.
+    GIVE ["jezyk-polski-i-matematyka", "matematyczno-przyrodniczy", "historia-i-wos",
+        "jezyk-angielski", "jezyk-niemiecki", "jezyk-hiszpanski", "jezyk-wloski", "jezyk-polski",
+        "historia-sztuki", "informatyka", "matematyka", "geografia", "biologia", "filozofia",
+        "historia", "chemia", "fizyka", "wos", "przyrodniczy", "humanistyczny",
+        "wiedza-o-spoleczenstwie"].
+END FUNCTION.
+
+DEFINE FUNCTION inventoryCategoryKeywords GIVING List<(String, String)>.
+    GIVE [("informator-egzamin-zawodowy", "informator-zawodowy"), ("informator-maturalny",
+        "informator-maturalny"), ("egzamin-osmoklasisty", "egzamin-osmoklasisty"),
+        ("egzamin-gimnazjalny", "egzamin-gimnazjalny"), ("sprawdzian-szostoklasisty",
+        "sprawdzian-szostoklasisty"), ("egzaminy-zawodowe", "egzamin-zawodowy"),
+        ("egzamin-zawodowy", "egzamin-zawodowy"), ("probna", "probna"), ("pruobna", "probna"),
+        ("przykladowy", "przykladowy"), ("matura", "matura"), ("tablice", "tablice"), ("wzory",
+        "tablice")].
+END FUNCTION.
+
+DEFINE FUNCTION inventoryParseCategory TAKING text AS String GIVING String.
+    CONSIDER inventoryCategoryKeywords()
+        WHEN []
+            GIVE "inne".
+        WHEN Cons((needle, cat), rest)
+            IF strContains(text, needle) THEN
+                GIVE cat.
+            OTHERWISE
+                GIVE inventoryParseCategoryFrom(rest, text).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryParseCategoryFrom TAKING pairs AS List<(String, String)> AND text AS
+    String GIVING String.
+    CONSIDER pairs
+        WHEN []
+            GIVE "inne".
+        WHEN Cons((needle, cat), rest)
+            IF strContains(text, needle) THEN
+                GIVE cat.
+            OTHERWISE
+                GIVE inventoryParseCategoryFrom(rest, text).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryYearOfPart TAKING p AS String GIVING Int.
+    IF strLength(p) IS NOT EQUAL TO 4 THEN
+        GIVE 0.
+    OTHERWISE
+        LET a BE charCode(strSlice(p, 0, 1)).
+        LET b BE charCode(strSlice(p, 1, 2)).
+        LET c BE charCode(strSlice(p, 2, 3)).
+        LET d BE charCode(strSlice(p, 3, 4)).
+        LET ok BE a IS AT LEAST 48 AND a IS AT MOST 57 AND b IS AT LEAST 48 AND b IS AT MOST 57
+            AND c IS AT LEAST 48 AND c IS AT MOST 57 AND d IS AT LEAST 48 AND d IS AT MOST 57.
+        IF NOT ok THEN
+            GIVE 0.
+        OTHERWISE
+            LET y BE strToInt(p).
+            IF y IS AT LEAST 1900 AND y IS AT MOST 2099 THEN
+                GIVE y.
+            OTHERWISE
+                GIVE 0.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFindYear TAKING parts AS List<String> GIVING (Int, Int).
+    CONSIDER parts
+        WHEN []
+            GIVE (0, NEGATIVE 1).
+        WHEN Cons(p, rest)
+            LET y BE inventoryYearOfPart(p).
+            IF y IS GREATER THAN 0 THEN
+                GIVE (y, 0).
+            OTHERWISE
+                CONSIDER inventoryFindYear(rest)
+                    WHEN (ry, ri)
+                        GIVE (ry, IF ri IS LESS THAN 0 THEN NEGATIVE 1 OTHERWISE ri PLUS 1 END IF).
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFindYearWithIndex TAKING parts AS List<String> GIVING (Int, Int).
+    GIVE inventoryFindYearIdx(parts, 0).
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFindYearIdx TAKING parts AS List<String> AND i AS Int GIVING (Int, Int).
+    CONSIDER parts
+        WHEN []
+            GIVE (0, NEGATIVE 1).
+        WHEN Cons(p, rest)
+            LET y BE inventoryYearOfPart(p).
+            IF y IS GREATER THAN 0 THEN
+                GIVE (y, i).
+            OTHERWISE
+                GIVE inventoryFindYearIdx(rest, i PLUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryParsePaperId TAKING paperId AS String GIVING InventoryPaper.
+    LET parts BE inventorySplitHyphen(paperId).
+    CONSIDER inventoryFindYearWithIndex(parts)
+        WHEN (year, yearIdx)
+            LET month BE inventoryFindMonth(parts).
+            LET level BE inventoryFindLevel(parts).
+            LET variant BE IF elem("stara", parts) THEN Some("stara") OTHERWISE None END IF.
+            LET prefix BE IF yearIdx IS GREATER THAN 0 THEN inventoryJoinHyphen(inventoryTake(
+                yearIdx, parts)) OTHERWISE paperId END IF.
+            LET category BE inventoryParseCategory(paperId).
+            LET subject0 BE inventoryFindSubject(prefix).
+            LET subject BE IF subject0 IS NOT EQUAL TO "" THEN subject0 OTHERWISE
+                inventoryFallbackSubject(category, parts) END IF.
+            GIVE InventoryPaper WITH subject AS subject, subject_label AS prefix, category AS
+                category, year AS year, month AS month, level AS level, variant AS variant END WITH.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFindMonth TAKING parts AS List<String> GIVING Option<String>.
+    GIVE inventoryFindMonthLoop(parts, None).
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFindMonthLoop TAKING parts AS List<String> AND found AS Option<String>
+    GIVING Option<String>.
+    CONSIDER parts
+        WHEN []
+            GIVE found.
+        WHEN Cons(p, rest)
+            IF elem(p, inventoryMonths()) THEN
+                GIVE inventoryFindMonthLoop(rest, Some(p)).
+            OTHERWISE
+                GIVE inventoryFindMonthLoop(rest, found).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFindLevel TAKING parts AS List<String> GIVING Option<String>.
+    GIVE inventoryFindLevelLoop(parts, None).
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFindLevelLoop TAKING parts AS List<String> AND found AS Option<String>
+    GIVING Option<String>.
+    CONSIDER parts
+        WHEN []
+            GIVE found.
+        WHEN Cons(p, rest)
+            IF elem(p, inventoryLevels()) THEN
+                GIVE inventoryFindLevelLoop(rest, Some(p)).
+            OTHERWISE
+                GIVE inventoryFindLevelLoop(rest, found).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFindSubject TAKING prefix AS String GIVING String.
+    CONSIDER inventorySubjects()
+        WHEN []
+            GIVE "".
+        WHEN Cons(s, rest)
+            IF strStartsWith(prefix, s) THEN
+                GIVE s.
+            OTHERWISE
+                GIVE inventoryFindSubjectFrom(rest, prefix).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFindSubjectFrom TAKING subjects AS List<String> AND prefix AS String
+    GIVING String.
+    CONSIDER subjects
+        WHEN []
+            GIVE "".
+        WHEN Cons(s, rest)
+            IF strStartsWith(prefix, s) THEN
+                GIVE s.
+            OTHERWISE
+                GIVE inventoryFindSubjectFrom(rest, prefix).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFallbackSubject TAKING category AS String AND parts AS List<String> GIVING
+    String.
+    IF category IS EQUAL TO "informator-zawodowy" THEN
+        GIVE "egzamin-zawodowy".
+    OTHERWISE
+    IF category IS EQUAL TO "informator-maturalny" THEN
+        LET found BE inventoryFindSubjectInList(inventorySubjects(), parts).
+        IF strLength(found) IS GREATER THAN 0 THEN
+            GIVE found.
+        OTHERWISE
+            GIVE "egzamin-maturalny".
+        END IF.
+    OTHERWISE
+        GIVE inventoryFirstOrInne(parts).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFindSubjectInList TAKING subjects AS List<String> AND parts AS
+    List<String> GIVING String.
+    CONSIDER parts
+        WHEN []
+            GIVE "".
+        WHEN Cons(p, rest)
+            IF elem(p, subjects) THEN
+                GIVE p.
+            OTHERWISE
+                GIVE inventoryFindSubjectInList(subjects, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION inventoryFirstOrInne TAKING parts AS List<String> GIVING String.
+    CONSIDER parts
+        WHEN Cons(p, rest)
+            GIVE p.
+        WHEN []
+            GIVE "inne".
+    END CONSIDER.
+END FUNCTION.

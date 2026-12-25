@@ -100,6 +100,7 @@ Container tooling:
 - `difflib` - longest common subsequence, similarity ratios, line diff operations, and unified diffs
 - `froshdb` - memory-mapped fixed-record binary table reader with big-endian integer fields and UTF-8 string blobs
 - `normalize` - legacy Polish mojibake repair, cp1250 mapping, display cleanup/artifact stripping, diacritic folding, search text/tokens, sanitization, and safe-token checks
+- `inventory` - exam paper id parsing, subject/category/year/month/level/variant extraction, and directory kind/sequence classification
 
 ## Install
 
