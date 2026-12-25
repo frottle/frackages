@@ -73,6 +73,7 @@ Container tooling:
 - `deque` - persistent double-ended queue with amortized O(1) operations at both ends
 - `itertools` - iterator-style list combinators: enumerate, zip, chain, flatten, cycle, repeat, take/drop while, slice, product, combinations, permutations, groupBy, pairwise, accumulate, range
 - `glob` - fnmatch-style wildcard matching (`*`, `?`, `[abc]`, `[a-z]`, `[!...]`) with filtering and magic detection
+- `configparser` - INI-style configuration parser/renderer with sections, typed getters, set/remove, and round-trip rendering
 
 ## Install
 

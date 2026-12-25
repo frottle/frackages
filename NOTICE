@@ -71,3 +71,4 @@ copied from them:
 - itertools: inspired by Python itertools (PSF-2.0) and Rust itertools
   (MIT/Apache-2.0)
 - glob: inspired by Python fnmatch (PSF-2.0) and POSIX shell glob patterns
+- configparser: inspired by Python configparser (PSF-2.0) and INI configuration files

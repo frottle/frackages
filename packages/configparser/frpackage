@@ -1,0 +1,5 @@
+name: configparser
+license: AGPL-3.0-or-later
+entry: configparser.fr
+sources: configparser.fr
+description: INI-style configuration parser/renderer with typed getters and setters

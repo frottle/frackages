@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// configparser - INI-style configuration parser and renderer written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. configparser.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD Config WITH
+    sections AS List<(String, List<(String, String)>)>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION configNew GIVING Config.
+    GIVE Config WITH sections AS Nil END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION configTrimLeftFrom TAKING s AS String AND i AS Int GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" THEN
+            GIVE configTrimLeftFrom(s, i PLUS 1).
+        OTHERWISE
+            GIVE strSlice(s, i, strLength(s)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configTrimRightFrom TAKING s AS String AND n AS Int GIVING String.
+    LET len BE strLength(s).
+    LET limit BE IF n IS GREATER THAN len THEN len OTHERWISE n END IF.
+    IF limit IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, limit MINUS 1, limit).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" THEN
+            GIVE configTrimRightFrom(s, limit MINUS 1).
+        OTHERWISE
+            GIVE strSlice(s, 0, limit).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configTrim TAKING s AS String GIVING String.
+    LET left BE configTrimLeftFrom(s, 0).
+    GIVE configTrimRightFrom(left, strLength(left)).
+END FUNCTION.
+
+DEFINE FUNCTION configStripCr TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS GREATER THAN 0 AND strSlice(s, n MINUS 1, n) IS EQUAL TO "\r" THEN
+        GIVE strSlice(s, 0, n MINUS 1).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configSplitLoop TAKING cs AS List<String> AND cur AS String AND acc AS List<String>
+    GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            IF strLength(cur) IS GREATER THAN 0 THEN
+                GIVE reverse(Cons(configStripCr(cur), acc)).
+            OTHERWISE
+                GIVE reverse(acc).
+            END IF.
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "\n" THEN
+                GIVE configSplitLoop(rest, "", Cons(configStripCr(cur), acc)).
+            OTHERWISE
+                GIVE configSplitLoop(rest, cur JOINED WITH c, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configSplitLines TAKING s AS String GIVING List<String>.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE configSplitLoop(strChars(s), "", Nil).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION configIsBlankOrComment TAKING line AS String GIVING Bool.
+    LET t BE configTrim(line).
+    IF strLength(t) IS EQUAL TO 0 THEN
+        GIVE TRUE.
+    OTHERWISE
+        LET c BE strSlice(t, 0, 1).
+        GIVE c IS EQUAL TO "#" OR c IS EQUAL TO ";".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configIsSectionLine TAKING line AS String GIVING Bool.
+    LET t BE configTrim(line).
+    LET n BE strLength(t).
+    GIVE n IS AT LEAST 2 AND strSlice(t, 0, 1) IS EQUAL TO "[" AND strSlice(t, n MINUS 1, n) IS
+        EQUAL TO "]".
+END FUNCTION.
+
+DEFINE FUNCTION configSectionName TAKING line AS String GIVING String.
+    LET t BE configTrim(line).
+    GIVE configTrim(strSlice(t, 1, strLength(t) MINUS 1)).
+END FUNCTION.
+
+DEFINE FUNCTION configDelimFrom TAKING line AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(line) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+        LET c BE strSlice(line, i, i PLUS 1).
+        IF c IS EQUAL TO "=" OR c IS EQUAL TO ":" THEN
+            GIVE i.
+        OTHERWISE
+            GIVE configDelimFrom(line, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configParseKV TAKING line AS String GIVING Option<(String, String)>.
+    LET idx BE configDelimFrom(line, 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET key BE configTrim(strSlice(line, 0, idx)).
+        IF strLength(key) IS EQUAL TO 0 THEN
+            GIVE None.
+        OTHERWISE
+            LET val BE configTrim(strSlice(line, idx PLUS 1, strLength(line))).
+            GIVE Some((key, val)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configUpsertItem TAKING items AS List<(String, String)> AND key AS String AND val
+    AS String GIVING List<(String, String)>.
+    CONSIDER items
+        WHEN []
+            GIVE [(key, val)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, val), rest).
+            OTHERWISE
+                GIVE Cons((k, v), configUpsertItem(rest, key, val)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configAddSection TAKING sections AS List<(String, List<(String, String)>)> AND name
+    AS String GIVING List<(String, List<(String, String)>)>.
+    CONSIDER sections
+        WHEN []
+            GIVE [(name, Nil)].
+        WHEN Cons((k, items), rest)
+            IF k IS EQUAL TO name THEN
+                GIVE sections.
+            OTHERWISE
+                GIVE Cons((k, items), configAddSection(rest, name)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configAddKey TAKING sections AS List<(String, List<(String, String)>)> AND name AS
+    String AND key AS String AND val AS String GIVING List<(String, List<(String, String)>)>.
+    CONSIDER sections
+        WHEN []
+            GIVE [(name, [(key, val)])].
+        WHEN Cons((k, items), rest)
+            IF k IS EQUAL TO name THEN
+                GIVE Cons((k, configUpsertItem(items, key, val)), rest).
+            OTHERWISE
+                GIVE Cons((k, items), configAddKey(rest, name, key, val)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configParseLines TAKING lines AS List<String> AND section AS String AND sections AS
+    List<(String, List<(String, String)>)> GIVING Config.
+    CONSIDER lines
+        WHEN []
+            GIVE Config WITH sections AS sections END WITH.
+        WHEN Cons(line, rest)
+            IF configIsBlankOrComment(line) THEN
+                GIVE configParseLines(rest, section, sections).
+            OTHERWISE
+            IF configIsSectionLine(line) THEN
+                LET name BE configSectionName(line).
+                GIVE configParseLines(rest, name, configAddSection(sections, name)).
+            OTHERWISE
+                CONSIDER configParseKV(line)
+                    WHEN Some((key, val))
+                        GIVE configParseLines(rest, section, configAddKey(sections, section, key,
+                            val)).
+                    WHEN None
+                        GIVE configParseLines(rest, section, sections).
+                END CONSIDER.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configParse TAKING text AS String GIVING Config.
+    GIVE configParseLines(configSplitLines(text), "DEFAULT", Nil).
+END FUNCTION.
+
+DEFINE FUNCTION configRenderItems TAKING items AS List<(String, String)> GIVING String.
+    CONSIDER items
+        WHEN []
+            GIVE "".
+        WHEN Cons((k, v), rest)
+            LET line BE k JOINED WITH " = " JOINED WITH v.
+            CONSIDER rest
+                WHEN []
+                    GIVE line.
+                WHEN ANY
+                    GIVE line JOINED WITH "\n" JOINED WITH configRenderItems(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configRenderSection TAKING name AS String AND items AS List<(String, String)>
+    GIVING String.
+    LET header BE IF strLength(name) IS EQUAL TO 0 THEN "" OTHERWISE "[" JOINED WITH name JOINED
+        WITH "]\n" END IF.
+    GIVE header JOINED WITH configRenderItems(items).
+END FUNCTION.
+
+DEFINE FUNCTION configRenderSections TAKING sections AS List<(String, List<(String, String)>)>
+    GIVING String.
+    CONSIDER sections
+        WHEN []
+            GIVE "".
+        WHEN Cons((name, items), rest)
+            LET part BE configRenderSection(name, items).
+            CONSIDER rest
+                WHEN []
+                    GIVE part.
+                WHEN ANY
+                    GIVE part JOINED WITH "\n\n" JOINED WITH configRenderSections(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configRender TAKING cfg AS Config GIVING String.
+    LET body BE configRenderSections(sections OF cfg).
+    IF strLength(body) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        GIVE body JOINED WITH "\n".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configGet TAKING cfg AS Config AND section AS String AND key AS String GIVING
+    Option<String>.
+    CONSIDER sections OF cfg
+        WHEN []
+            GIVE None.
+        WHEN Cons((name, items), rest)
+            IF name IS EQUAL TO section THEN
+                CONSIDER lookup(key, items)
+                    WHEN Some(v)
+                        GIVE Some(v).
+                    WHEN None
+                        GIVE None.
+                END CONSIDER.
+            OTHERWISE
+                GIVE configGet(Config WITH sections AS rest END WITH, section, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configGetOr TAKING cfg AS Config AND section AS String AND key AS String AND
+    fallback AS String GIVING String.
+    CONSIDER configGet(cfg, section, key)
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configHasSection TAKING cfg AS Config AND section AS String GIVING Bool.
+    CONSIDER sections OF cfg
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons((name, items), rest)
+            IF name IS EQUAL TO section THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE configHasSection(Config WITH sections AS rest END WITH, section).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configHasKey TAKING cfg AS Config AND section AS String AND key AS String GIVING
+    Bool.
+    CONSIDER configGet(cfg, section, key)
+        WHEN Some(ANY)
+            GIVE TRUE.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configSet TAKING cfg AS Config AND section AS String AND key AS String AND value
+    AS String GIVING Config.
+    GIVE Config WITH sections AS configAddKey(sections OF cfg, section, key, value) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION configRemoveKey TAKING items AS List<(String, String)> AND key AS String GIVING
+    List<(String, String)>.
+    CONSIDER items
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE rest.
+            OTHERWISE
+                GIVE Cons((k, v), configRemoveKey(rest, key)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configRemoveSection TAKING sections AS List<(String, List<(String, String)>)> AND
+    section AS String AND key AS String GIVING List<(String, List<(String, String)>)>.
+    CONSIDER sections
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((name, items), rest)
+            IF name IS EQUAL TO section THEN
+                GIVE Cons((name, configRemoveKey(items, key)), rest).
+            OTHERWISE
+                GIVE Cons((name, items), configRemoveSection(rest, section, key)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configRemove TAKING cfg AS Config AND section AS String AND key AS String GIVING
+    Config.
+    GIVE Config WITH sections AS configRemoveSection(sections OF cfg, section, key) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION configSections TAKING cfg AS Config GIVING List<String>.
+    GIVE map(WITH p AS (String, List<(String, String)>) GIVE ITEM 0 OF p, sections OF cfg).
+END FUNCTION.
+
+DEFINE FUNCTION configKeys TAKING cfg AS Config AND section AS String GIVING List<String>.
+    CONSIDER sections OF cfg
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((name, items), rest)
+            IF name IS EQUAL TO section THEN
+                GIVE map(WITH p AS (String, String) GIVE ITEM 0 OF p, items).
+            OTHERWISE
+                GIVE configKeys(Config WITH sections AS rest END WITH, section).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configParseIntLoop TAKING s AS String AND i AS Int AND acc AS Int GIVING
+    Option<Int>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE Some(acc).
+    OTHERWISE
+        LET n BE charCode(strSlice(s, i, i PLUS 1)).
+        IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+            GIVE configParseIntLoop(s, i PLUS 1, acc TIMES 10 PLUS n MINUS 48).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configParseIntOpt TAKING raw AS String GIVING Option<Int>.
+    LET s BE configTrim(raw).
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+    IF strSlice(s, 0, 1) IS EQUAL TO "-" THEN
+        CONSIDER configParseIntLoop(s, 1, 0)
+            WHEN Some(n)
+                GIVE Some(0 MINUS n).
+            WHEN None
+                GIVE None.
+        END CONSIDER.
+    OTHERWISE
+        GIVE configParseIntLoop(s, 0, 0).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configGetInt TAKING cfg AS Config AND section AS String AND key AS String AND
+    fallback AS Int GIVING Int.
+    CONSIDER configGet(cfg, section, key)
+        WHEN Some(v)
+            CONSIDER configParseIntOpt(v)
+                WHEN Some(n)
+                    GIVE n.
+                WHEN None
+                    GIVE fallback.
+            END CONSIDER.
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configGetBool TAKING cfg AS Config AND section AS String AND key AS String AND
+    fallback AS Bool GIVING Bool.
+    CONSIDER configGet(cfg, section, key)
+        WHEN Some(v)
+            LET low BE configLower(configTrim(v)).
+            IF elem(low, ["true", "yes", "on", "1", "t", "y"]) THEN
+                GIVE TRUE.
+            OTHERWISE
+            IF elem(low, ["false", "no", "off", "0", "f", "n"]) THEN
+                GIVE FALSE.
+            OTHERWISE
+                GIVE fallback.
+            END IF.
+            END IF.
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
