@@ -1,0 +1,1277 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// zadaniazmatur_import - HTML/LaTeX cleaning, site id parsing, and paper matching.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. zadaniazmatur_import.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "normalize".
+IMPORT "html".
+
+DEFINE RECORD ZzTagState WITH
+    acc AS String,
+    in_tag AS Bool,
+    inner AS String
+END RECORD.
+
+DEFINE RECORD ZzPlaceholderState WITH
+    acc AS String,
+    buf AS String,
+    phase AS Int
+END RECORD.
+
+DEFINE RECORD ZzCleanState WITH
+    acc AS String,
+    mode AS Int
+END RECORD.
+
+DEFINE RECORD ZzKeyEntry WITH
+    subject AS String,
+    level AS String,
+    year AS Int,
+    month AS String,
+    category AS String,
+    papers AS List<JValue>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION zzScalarText TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN JInt(n)
+            GIVE intToStr(n).
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN JBool(b)
+            GIVE IF b THEN "True" OTHERWISE "False" END IF.
+        WHEN JNull
+            GIVE "".
+        WHEN ANY
+            GIVE renderJson(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzFieldValue TAKING v AS JValue AND key AS String GIVING JValue.
+    CONSIDER getField(v, key)
+        WHEN Some(x)
+            GIVE x.
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzFieldText TAKING v AS JValue AND key AS String GIVING String.
+    GIVE zzScalarText(zzFieldValue(v, key)).
+END FUNCTION.
+
+DEFINE FUNCTION zzTruthy TAKING v AS JValue GIVING Bool.
+    CONSIDER v
+        WHEN JNull
+            GIVE FALSE.
+        WHEN JStr(s)
+            GIVE strLength(s) IS GREATER THAN 0.
+        WHEN JArr(items)
+            GIVE length(items) IS GREATER THAN 0.
+        WHEN JObj(fields)
+            GIVE length(fields) IS GREATER THAN 0.
+        WHEN JBool(b)
+            GIVE b.
+        WHEN JInt(n)
+            GIVE n IS NOT EQUAL TO 0.
+        WHEN JNum(f)
+            GIVE f IS NOT EQUAL TO 0.0.
+        WHEN ANY
+            GIVE TRUE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzLowerCode TAKING n AS Int GIVING Int.
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE n PLUS 32.
+    OTHERWISE
+        CONSIDER lookup(intToStr(n), [("260", "261"), ("198", "263"), ("280", "281"), ("321",
+            "322"), ("323", "324"), ("211", "243"), ("346", "347"), ("377", "378"), ("379",
+            "380")])
+            WHEN Some(code)
+                GIVE strToInt(code).
+            WHEN None
+                GIVE n.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH charFromCode(
+        zzLowerCode(charCode(c))), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION zzIsDigit TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+END FUNCTION.
+
+DEFINE FUNCTION zzIsAsciiLetter TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n IS AT LEAST 97 AND n IS AT MOST 122).
+END FUNCTION.
+
+DEFINE FUNCTION zzIsAlnumLower TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 97 AND n IS AT MOST 122) OR (n IS AT LEAST 48 AND n IS AT MOST 57).
+END FUNCTION.
+
+DEFINE FUNCTION zzIsSpaceCode TAKING n AS Int GIVING Bool.
+    GIVE n IS EQUAL TO 32 OR n IS EQUAL TO 9 OR n IS EQUAL TO 10 OR n IS EQUAL TO 11 OR n
+        IS EQUAL TO 12 OR n IS EQUAL TO 13.
+END FUNCTION.
+
+DEFINE FUNCTION zzIsSpaceChar TAKING c AS String GIVING Bool.
+    GIVE zzIsSpaceCode(charCode(c)).
+END FUNCTION.
+
+DEFINE FUNCTION zzNormKeyLoop TAKING cs AS List<String> AND prevDash AS Bool AND acc AS String
+    GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF zzIsAlnumLower(c) THEN
+                GIVE zzNormKeyLoop(rest, FALSE, acc JOINED WITH c).
+            OTHERWISE
+                IF prevDash THEN
+                    GIVE zzNormKeyLoop(rest, TRUE, acc).
+                OTHERWISE
+                    GIVE zzNormKeyLoop(rest, TRUE, acc JOINED WITH "-").
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzTrimDashLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS GREATER THAN 0 AND strSlice(s, 0, 1) IS EQUAL TO "-" THEN
+        GIVE zzTrimDashLeft(strSlice(s, 1, strLength(s))).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzTrimDashRight TAKING s AS String GIVING String.
+    IF strLength(s) IS GREATER THAN 0 AND strSlice(s, strLength(s) MINUS 1, strLength(s)) IS
+        EQUAL TO "-" THEN
+        GIVE zzTrimDashRight(strSlice(s, 0, strLength(s) MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzNormKey TAKING value AS String GIVING String.
+    LET folded BE normalizeFoldChars(zzLower(value)).
+    LET dashed BE zzNormKeyLoop(strChars(folded), TRUE, "").
+    GIVE zzTrimDashRight(zzTrimDashLeft(dashed)).
+END FUNCTION.
+
+DEFINE FUNCTION zzStripPdfSuffix TAKING name AS String GIVING String.
+    LET n BE strLength(name).
+    IF n IS AT LEAST 4 AND zzLower(strSlice(name, n MINUS 4, n)) IS EQUAL TO ".pdf" THEN
+        GIVE strSlice(name, 0, n MINUS 4).
+    OTHERWISE
+        GIVE name.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzFindLastChar TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE zzFindLastChar(s, ch, i MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzAllDigits TAKING s AS String GIVING Bool.
+    GIVE strLength(s) IS GREATER THAN 0 AND all(WITH c AS String GIVE zzIsDigit(c), strChars(s)).
+END FUNCTION.
+
+DEFINE FUNCTION zzStripParenSuffix TAKING s AS String GIVING String.
+    LET trimmed BE normalizeTrimRight(s).
+    LET n BE strLength(trimmed).
+    IF n IS EQUAL TO 0 OR strSlice(trimmed, n MINUS 1, n) IS NOT EQUAL TO ")" THEN
+        GIVE s.
+    OTHERWISE
+        LET open BE zzFindLastChar(trimmed, "(", n MINUS 2).
+        IF open IS LESS THAN 0 THEN
+            GIVE s.
+        OTHERWISE
+            LET inner BE strSlice(trimmed, open PLUS 1, n MINUS 1).
+            IF zzAllDigits(inner) THEN
+                GIVE normalizeTrimRight(strSlice(trimmed, 0, open)).
+            OTHERWISE
+                GIVE s.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzNormStem TAKING name AS String GIVING String.
+    LET noPdf BE zzStripPdfSuffix(name).
+    LET noParen BE zzStripParenSuffix(noPdf).
+    GIVE zzNormKey(noParen).
+END FUNCTION.
+
+DEFINE FUNCTION zzFindCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE zzFindCharFrom(s, ch, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzStartsWithCI TAKING s AS String AND i AS Int AND lit AS String GIVING Bool.
+    IF i PLUS strLength(lit) IS GREATER THAN strLength(s) THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE zzLower(strSlice(s, i, i PLUS strLength(lit))) IS EQUAL TO zzLower(lit).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzFindSubCI TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF zzStartsWithCI(s, i, needle) THEN
+        GIVE i.
+    OTHERWISE
+        GIVE zzFindSubCI(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzStripSlashTail TAKING s AS String GIVING String.
+    LET trimmed BE normalizeTrim(s).
+    LET n BE strLength(trimmed).
+    IF n IS GREATER THAN 0 AND strSlice(trimmed, n MINUS 1, n) IS EQUAL TO "/" THEN
+        GIVE normalizeTrim(strSlice(trimmed, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE trimmed.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzIsBlockTag TAKING name AS String GIVING Bool.
+    GIVE elem(name, ["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul",
+        "ol"]).
+END FUNCTION.
+
+DEFINE FUNCTION zzTagName TAKING inner AS String GIVING String.
+    LET trimmed BE normalizeTrim(inner).
+    LET body BE IF strLength(trimmed) IS GREATER THAN 0 AND strSlice(trimmed, 0, 1) IS EQUAL TO
+        "/" THEN normalizeTrim(strSlice(trimmed, 1, strLength(trimmed))) OTHERWISE trimmed END IF.
+    GIVE zzTagNameLoop(strChars(body), "").
+END FUNCTION.
+
+DEFINE FUNCTION zzTagNameLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF zzIsAsciiLetter(c) THEN
+                GIVE zzTagNameLoop(rest, acc JOINED WITH zzLower(c)).
+            OTHERWISE
+                GIVE acc.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzTagReplacement TAKING inner AS String GIVING String.
+    LET trimmed BE normalizeTrim(inner).
+    IF strLength(trimmed) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+    IF zzStripSlashTail(trimmed) IS EQUAL TO "br" THEN
+        GIVE "\n".
+    OTHERWISE
+        LET isClose BE strSlice(trimmed, 0, 1) IS EQUAL TO "/".
+        LET name BE zzTagName(trimmed).
+        IF isClose AND zzIsBlockTag(name) THEN
+            GIVE "\n".
+        OTHERWISE
+        IF isClose AND (name IS EQUAL TO "td" OR name IS EQUAL TO "th") THEN
+            GIVE " | ".
+        OTHERWISE
+            GIVE "".
+        END IF.
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzTagStep TAKING st AS ZzTagState AND c AS String GIVING ZzTagState.
+    IF in_tag OF st THEN
+        IF c IS EQUAL TO ">" THEN
+            GIVE ZzTagState WITH acc AS acc OF st JOINED WITH zzTagReplacement(inner OF st),
+                in_tag AS FALSE, inner AS "" END WITH.
+        OTHERWISE
+            GIVE ZzTagState WITH acc AS acc OF st, in_tag AS TRUE, inner AS inner OF st JOINED
+                WITH c END WITH.
+        END IF.
+    OTHERWISE
+        IF c IS EQUAL TO "<" THEN
+            GIVE ZzTagState WITH acc AS acc OF st, in_tag AS TRUE, inner AS "" END WITH.
+        OTHERWISE
+            GIVE ZzTagState WITH acc AS acc OF st JOINED WITH c, in_tag AS FALSE, inner AS ""
+                END WITH.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzStripTags TAKING s AS String GIVING String.
+    LET st BE arrayFold(WITH acc AS ZzTagState AND c AS String GIVE zzTagStep(acc, c), ZzTagState
+        WITH acc AS "", in_tag AS FALSE, inner AS "" END WITH, arrayNew(strChars(s))).
+    IF in_tag OF st THEN
+        GIVE acc OF st JOINED WITH "<" JOINED WITH inner OF st.
+    OTHERWISE
+        GIVE acc OF st.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzFlushPlaceholder TAKING st AS ZzPlaceholderState GIVING ZzPlaceholderState.
+    GIVE ZzPlaceholderState WITH acc AS acc OF st JOINED WITH buf OF st, buf AS "", phase AS 0
+        END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION zzPlaceholderStep TAKING st AS ZzPlaceholderState AND c AS String GIVING
+    ZzPlaceholderState.
+    LET phase BE phase OF st.
+    IF phase IS EQUAL TO 0 THEN
+        IF c IS EQUAL TO "[" THEN
+            GIVE ZzPlaceholderState WITH acc AS acc OF st, buf AS "[", phase AS 1 END WITH.
+        OTHERWISE
+            GIVE ZzPlaceholderState WITH acc AS acc OF st JOINED WITH c, buf AS "", phase AS 0
+                END WITH.
+        END IF.
+    OTHERWISE
+        IF phase IS EQUAL TO 1 THEN
+            IF zzIsAsciiLetter(c) THEN
+                GIVE ZzPlaceholderState WITH acc AS acc OF st, buf AS buf OF st JOINED WITH c,
+                    phase AS 2 END WITH.
+            OTHERWISE
+                LET flushed BE zzFlushPlaceholder(st).
+                GIVE zzPlaceholderStep(ZzPlaceholderState WITH acc AS acc OF flushed, buf AS "",
+                    phase AS 0 END WITH, c).
+            END IF.
+        OTHERWISE
+            IF c IS EQUAL TO "]" THEN
+                GIVE ZzPlaceholderState WITH acc AS acc OF st JOINED WITH " ", buf AS "", phase
+                    AS 0 END WITH.
+            OTHERWISE
+                IF phase IS EQUAL TO 2 AND zzIsAsciiLetter(c) THEN
+                    GIVE ZzPlaceholderState WITH acc AS acc OF st, buf AS buf OF st JOINED WITH c,
+                        phase AS 2 END WITH.
+                OTHERWISE
+                    IF phase IS EQUAL TO 2 AND zzIsDigit(c) THEN
+                        GIVE ZzPlaceholderState WITH acc AS acc OF st, buf AS buf OF st JOINED
+                            WITH c, phase AS 3 END WITH.
+                    OTHERWISE
+                        IF phase IS EQUAL TO 3 AND zzIsDigit(c) THEN
+                            GIVE ZzPlaceholderState WITH acc AS acc OF st, buf AS buf OF st
+                                JOINED WITH c, phase AS 3 END WITH.
+                        OTHERWISE
+                            LET flushed BE zzFlushPlaceholder(st).
+                            GIVE zzPlaceholderStep(ZzPlaceholderState WITH acc AS acc OF flushed,
+                                buf AS "", phase AS 0 END WITH, c).
+                        END IF.
+                    END IF.
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzStripPlaceholders TAKING s AS String GIVING String.
+    LET st BE arrayFold(WITH acc AS ZzPlaceholderState AND c AS String GIVE
+        zzPlaceholderStep(acc, c), ZzPlaceholderState WITH acc AS "", buf AS "", phase AS 0 END
+        WITH, arrayNew(strChars(s))).
+    GIVE acc OF st JOINED WITH buf OF st.
+END FUNCTION.
+
+DEFINE FUNCTION zzCleanCharStep TAKING st AS ZzCleanState AND c AS String GIVING ZzCleanState.
+    LET mode BE mode OF st.
+    IF mode IS EQUAL TO 0 THEN
+        IF c IS EQUAL TO "\\" THEN
+            GIVE ZzCleanState WITH acc AS acc OF st, mode AS 1 END WITH.
+        OTHERWISE
+        IF c IS EQUAL TO "$" OR c IS EQUAL TO "{" OR c IS EQUAL TO "}" THEN
+            GIVE ZzCleanState WITH acc AS acc OF st JOINED WITH " ", mode AS 0 END WITH.
+        OTHERWISE
+            GIVE ZzCleanState WITH acc AS acc OF st JOINED WITH c, mode AS 0 END WITH.
+        END IF.
+        END IF.
+    OTHERWISE
+        IF mode IS EQUAL TO 1 THEN
+            IF zzIsAsciiLetter(c) THEN
+                GIVE ZzCleanState WITH acc AS acc OF st JOINED WITH " ", mode AS 2 END WITH.
+            OTHERWISE
+                LET st2 BE ZzCleanState WITH acc AS acc OF st JOINED WITH " ", mode AS 0 END WITH.
+                GIVE zzCleanCharStep(st2, c).
+            END IF.
+        OTHERWISE
+            IF zzIsAsciiLetter(c) THEN
+                GIVE ZzCleanState WITH acc AS acc OF st, mode AS 2 END WITH.
+            OTHERWISE
+                LET st2 BE ZzCleanState WITH acc AS acc OF st, mode AS 0 END WITH.
+                GIVE zzCleanCharStep(st2, c).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzStripLatex TAKING s AS String GIVING String.
+    LET st BE arrayFold(WITH acc AS ZzCleanState AND c AS String GIVE zzCleanCharStep(acc, c),
+        ZzCleanState WITH acc AS "", mode AS 0 END WITH, arrayNew(strChars(s))).
+    IF mode OF st IS EQUAL TO 1 THEN
+        GIVE acc OF st JOINED WITH " ".
+    OTHERWISE
+        GIVE acc OF st.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzSkipSpacesFrom TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF zzIsSpaceChar(strSlice(s, i, i PLUS 1)) THEN
+        GIVE zzSkipSpacesFrom(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzSkipDigitsFrom TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF zzIsDigit(strSlice(s, i, i PLUS 1)) THEN
+        GIVE zzSkipDigitsFrom(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzSkipDottedNumbers TAKING s AS String AND i AS Int GIVING Int.
+    LET j BE zzSkipDigitsFrom(s, i).
+    IF j IS EQUAL TO i THEN
+        GIVE i.
+    OTHERWISE
+    IF j IS LESS THAN strLength(s) AND strSlice(s, j, j PLUS 1) IS EQUAL TO "." AND j PLUS 1 IS
+        LESS THAN strLength(s) AND zzIsDigit(strSlice(s, j PLUS 1, j PLUS 2)) THEN
+        GIVE zzSkipDottedNumbers(s, j PLUS 1).
+    OTHERWISE
+        GIVE j.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzStripLeadingTask TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    LET i BE zzSkipSpacesFrom(s, 0).
+    LET kwEnd BE zzTaskKeywordEnd(s, i).
+    IF kwEnd IS LESS THAN 0 THEN
+        GIVE s.
+    OTHERWISE
+        LET j BE zzSkipSpacesFrom(s, kwEnd).
+        IF j IS AT LEAST n OR NOT zzIsDigit(strSlice(s, j, j PLUS 1)) THEN
+            GIVE s.
+        OTHERWISE
+            LET k BE zzSkipDottedNumbers(s, j).
+            LET p BE zzSkipSpacesFrom(s, k).
+            IF p IS LESS THAN n AND strSlice(s, p, p PLUS 1) IS EQUAL TO "." THEN
+                LET p2 BE zzSkipSpacesFrom(s, p PLUS 1).
+                GIVE zzStripTaskTail(s, p2).
+            OTHERWISE
+                GIVE zzStripTaskTail(s, p).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzTaskKeywordEnd TAKING s AS String AND i AS Int GIVING Int.
+    IF zzStartsWithCI(s, i, "zadanie") THEN
+        GIVE i PLUS 7.
+    OTHERWISE
+    IF zzStartsWithCI(s, i, "zad") THEN
+        GIVE i PLUS 3.
+    OTHERWISE
+    IF zzStartsWithCI(s, i, "task") THEN
+        GIVE i PLUS 4.
+    OTHERWISE
+        GIVE NEGATIVE 1.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzStripTaskTail TAKING s AS String AND i AS Int GIVING String.
+    LET n BE strLength(s).
+    IF i IS LESS THAN n AND strSlice(s, i, i PLUS 1) IS EQUAL TO "(" THEN
+        LET close BE zzFindCharFrom(s, ")", i PLUS 1).
+        IF close IS GREATER THAN OR EQUAL TO 0 THEN
+            GIVE zzDropTaskTail(s, close PLUS 1).
+        OTHERWISE
+            GIVE zzDropTaskTail(s, i).
+        END IF.
+    OTHERWISE
+        GIVE zzDropTaskTail(s, i).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzDropTaskTail TAKING s AS String AND i AS Int GIVING String.
+    LET n BE strLength(s).
+    IF i IS LESS THAN n AND (strSlice(s, i, i PLUS 1) IS EQUAL TO "." OR zzIsSpaceChar(
+        strSlice(s, i, i PLUS 1))) THEN
+        GIVE zzDropTaskTail(s, i PLUS 1).
+    OTHERWISE
+        GIVE strSlice(s, i, n).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzCleanSiteText TAKING raw AS String GIVING String.
+    IF strLength(raw) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET noTags BE zzStripTags(raw).
+        LET unescaped BE htmlUnescape(noTags).
+        LET noPlaceholders BE zzStripPlaceholders(unescaped).
+        LET noLatex BE zzStripLatex(noPlaceholders).
+        LET noLeading BE zzStripLeadingTask(noLatex).
+        GIVE normalizeCleanDisplay(noLeading).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzParseSiteTail TAKING s AS String AND start AS Int GIVING Option<String>.
+    LET n BE strLength(s).
+    IF start IS AT LEAST n OR NOT zzIsDigit(strSlice(s, start, start PLUS 1)) THEN
+        GIVE None.
+    OTHERWISE
+        LET j BE zzSkipDigitsFrom(s, start).
+        IF zzSiteGroupsOk(s, j) THEN
+            GIVE Some(zzUnderscoresToDots(strSlice(s, start, n))).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzSiteGroupsOk TAKING s AS String AND i AS Int GIVING Bool.
+    LET n BE strLength(s).
+    IF i IS AT LEAST n THEN
+        GIVE TRUE.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS NOT EQUAL TO "_" THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET j BE i PLUS 1.
+        IF j IS AT LEAST n OR NOT zzIsAlnumLower(strSlice(s, j, j PLUS 1)) THEN
+            GIVE FALSE.
+        OTHERWISE
+            LET k BE zzSkipAlnumLower(s, j).
+            GIVE zzSiteGroupsOk(s, k).
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzSkipAlnumLower TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF zzIsAlnumLower(strSlice(s, i, i PLUS 1)) THEN
+        GIVE zzSkipAlnumLower(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzUnderscoresToDots TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO "_" THEN acc JOINED
+        WITH "." OTHERWISE acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION zzSiteNumberFrom TAKING low AS String AND from AS Int GIVING Option<String>.
+    LET pos BE zzFindSubCI(low, "_zad", from).
+    IF pos IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET j BE pos PLUS 4.
+        LET j2 BE IF zzStartsWithCI(low, j, "anie") THEN j PLUS 4 OTHERWISE j END IF.
+        CONSIDER zzParseSiteTail(low, j2)
+            WHEN Some(num)
+                GIVE Some(num).
+            WHEN None
+                GIVE zzSiteNumberFrom(low, pos PLUS 1).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzSiteNumber TAKING taskId AS String GIVING Option<String>.
+    GIVE zzSiteNumberFrom(zzLower(taskId), 0).
+END FUNCTION.
+
+DEFINE FUNCTION zzJoinWith TAKING xs AS List<String> AND sep AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND x AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN x
+        OTHERWISE acc JOINED WITH sep JOINED WITH x END IF, "", arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION zzTopicsItems TAKING v AS JValue GIVING List<String>.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE [s].
+        WHEN JArr(items)
+            GIVE map(WITH item AS JValue GIVE zzScalarText(item), items).
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzTopics TAKING row AS JValue GIVING Option<String>.
+    LET raw BE zzTopicsItems(zzFieldValue(row, "dzial")).
+    LET clean BE filter(WITH s AS String GIVE strLength(normalizeTrim(s)) IS GREATER THAN 0,
+        map(WITH s AS String GIVE normalizeTrim(s), raw)).
+    IF length(clean) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(zzJoinWith(clean, ", ")).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzTopicsOrEmpty TAKING row AS JValue GIVING String.
+    CONSIDER zzTopics(row)
+        WHEN Some(s)
+            GIVE s.
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzTagsItems TAKING row AS JValue GIVING List<String>.
+    CONSIDER zzFieldValue(row, "tagi")
+        WHEN JStr(s)
+            GIVE [s].
+        WHEN JArr(items)
+            GIVE map(WITH item AS JValue GIVE zzScalarText(item), items).
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzImagesList TAKING row AS JValue GIVING List<JValue>.
+    CONSIDER zzFieldValue(row, "obrazki_zadania")
+        WHEN JNull
+            GIVE Nil.
+        WHEN JArr(items)
+            GIVE items.
+        WHEN ANY
+            GIVE [zzFieldValue(row, "obrazki_zadania")].
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzImageAlt TAKING value AS JValue GIVING Option<String>.
+    CONSIDER value
+        WHEN JStr(s)
+            LET trimmed BE normalizeTrim(s).
+            IF strLength(trimmed) IS GREATER THAN 0 AND strSlice(trimmed, 0, 1) IS EQUAL TO "{" THEN
+                CONSIDER tryParseJson(trimmed)
+                    WHEN Some(parsed)
+                        GIVE zzObjAlt(parsed).
+                    WHEN None
+                        GIVE None.
+                END CONSIDER.
+            OTHERWISE
+                GIVE None.
+            END IF.
+        WHEN JObj(ANY)
+            GIVE zzObjAlt(value).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzObjAlt TAKING v AS JValue GIVING Option<String>.
+    LET alt BE zzFieldValue(v, "alt").
+    IF zzTruthy(alt) THEN
+        GIVE Some(zzScalarText(alt)).
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzImageAlts TAKING images AS List<JValue> GIVING List<String>.
+    GIVE mapFilterAlts(images, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION mapFilterAlts TAKING images AS List<JValue> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER images
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(v, rest)
+            CONSIDER zzImageAlt(v)
+                WHEN Some(alt)
+                    GIVE mapFilterAlts(rest, Cons(alt, acc)).
+                WHEN None
+                    GIVE mapFilterAlts(rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzSearchExtra TAKING row AS JValue AND text AS String GIVING String.
+    LET parts0 BE [text, zzTopicsOrEmpty(row)].
+    LET parts1 BE append(parts0, zzTagsItems(row)).
+    LET parts2 BE append(parts1, zzImageAlts(zzImagesList(row))).
+    GIVE normalizeSearchText(zzJoinWith(parts2, " ")).
+END FUNCTION.
+
+DEFINE FUNCTION zzFieldStrOrEmpty TAKING row AS JValue AND key AS String GIVING String.
+    LET v BE zzFieldValue(row, key).
+    IF zzTruthy(v) THEN
+        GIVE zzScalarText(v).
+    OTHERWISE
+        GIVE "".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzNormalizedLetters TAKING value AS String GIVING Option<String>.
+    LET s BE normalizeTrim(value).
+    IF strLength(s) IS EQUAL TO 0 OR NOT zzIsLetterAF(strSlice(s, 0, 1)) THEN
+        GIVE None.
+    OTHERWISE
+        IF zzLettersSyntaxOk(s, 1) THEN
+            GIVE Some(zzNormalizeLetterText(s)).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzIsLetterAF TAKING c AS String GIVING Bool.
+    LET low BE zzLower(c).
+    GIVE strLength(low) IS EQUAL TO 1 AND charCode(low) IS AT LEAST 97 AND charCode(low) IS AT
+        MOST 102.
+END FUNCTION.
+
+DEFINE FUNCTION zzLettersSyntaxOk TAKING s AS String AND pos AS Int GIVING Bool.
+    LET n BE strLength(s).
+    IF pos IS AT LEAST n THEN
+        GIVE TRUE.
+    OTHERWISE
+        LET c BE strSlice(s, pos, pos PLUS 1).
+        IF c IS EQUAL TO "." AND pos PLUS 1 IS EQUAL TO n THEN
+            GIVE TRUE.
+        OTHERWISE
+            LET p BE zzSkipSpacesFrom(s, pos).
+            IF p IS AT LEAST n THEN
+                GIVE FALSE.
+            OTHERWISE
+                LET sep BE strSlice(s, p, p PLUS 1).
+                IF NOT (sep IS EQUAL TO "," OR sep IS EQUAL TO ";" OR sep IS EQUAL TO "/") THEN
+                    GIVE FALSE.
+                OTHERWISE
+                    LET q BE zzSkipSpacesFrom(s, p PLUS 1).
+                    IF q IS AT LEAST n OR NOT zzIsLetterAF(strSlice(s, q, q PLUS 1)) THEN
+                        GIVE FALSE.
+                    OTHERWISE
+                        GIVE zzLettersSyntaxOk(s, q PLUS 1).
+                    END IF.
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzNormalizeLetterText TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF zzIsSpaceChar(c) THEN acc OTHERWISE
+        IF c IS EQUAL TO ";" OR c IS EQUAL TO "/" THEN acc JOINED WITH "," OTHERWISE acc JOINED
+        WITH zzUpperLetter(c) END IF END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION zzUpperLetter TAKING c AS String GIVING String.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 97 AND n IS AT MOST 122 THEN
+        GIVE charFromCode(n MINUS 32).
+    OTHERWISE
+        GIVE c.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzIsClosedType TAKING typ AS String GIVING Bool.
+    GIVE elem(zzLower(normalizeTrim(typ)), zzClosedTypes()).
+END FUNCTION.
+
+DEFINE FUNCTION zzAnswerFields TAKING row AS JValue GIVING (Option<String>, Option<String>).
+    LET raw BE normalizeTrim(zzFieldStrOrEmpty(row, "odpowiedz_krotka")).
+    IF strLength(raw) IS EQUAL TO 0 THEN
+        GIVE (None, None).
+    OTHERWISE
+        LET closed BE zzIsClosedType(zzFieldStrOrEmpty(row, "typ")).
+        CONSIDER zzNormalizedLetters(raw)
+            WHEN Some(letters)
+                GIVE (Some(raw), None).
+            WHEN None
+                IF closed THEN
+                    GIVE (Some(raw), None).
+                OTHERWISE
+                    GIVE (None, Some(raw)).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzPtype TAKING row AS JValue GIVING String.
+    IF zzIsClosedType(zzFieldStrOrEmpty(row, "typ")) THEN
+        GIVE "closed".
+    OTHERWISE
+        GIVE "open".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzObjPlik TAKING v AS JValue GIVING Option<String>.
+    LET plik BE zzFieldValue(v, "plik").
+    IF zzTruthy(plik) THEN
+        GIVE Some("img/zz/" JOINED WITH zzScalarText(plik)).
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzImageFromValue TAKING value AS JValue GIVING Option<String>.
+    CONSIDER value
+        WHEN JStr(s)
+            LET trimmed BE normalizeTrim(s).
+            IF strLength(trimmed) IS GREATER THAN 0 AND strSlice(trimmed, 0, 1) IS EQUAL TO "{" THEN
+                CONSIDER tryParseJson(trimmed)
+                    WHEN Some(parsed)
+                        GIVE zzObjPlik(parsed).
+                    WHEN None
+                        GIVE None.
+                END CONSIDER.
+            OTHERWISE
+                IF strLength(trimmed) IS GREATER THAN 0 THEN
+                    GIVE Some("img/zz/" JOINED WITH trimmed).
+                OTHERWISE
+                    GIVE None.
+                END IF.
+            END IF.
+        WHEN JObj(ANY)
+            GIVE zzObjPlik(value).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzImageLoop TAKING images AS List<JValue> GIVING Option<String>.
+    CONSIDER images
+        WHEN []
+            GIVE None.
+        WHEN Cons(v, rest)
+            CONSIDER zzImageFromValue(v)
+                WHEN Some(path)
+                    GIVE Some(path).
+                WHEN None
+                    GIVE zzImageLoop(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzImage TAKING row AS JValue GIVING Option<String>.
+    GIVE zzImageLoop(zzImagesList(row)).
+END FUNCTION.
+
+DEFINE FUNCTION zzLookup3 TAKING key AS String AND triples AS List<(String, String, String)>
+    GIVING Option<(String, String)>.
+    CONSIDER triples
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, a, b), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some((a, b)).
+            OTHERWISE
+                GIVE zzLookup3(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzPrefixOf TAKING s AS String GIVING String.
+    GIVE zzPrefixLoop(strChars(s), "").
+END FUNCTION.
+
+DEFINE FUNCTION zzPrefixLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF zzIsAsciiLetter(c) THEN
+                GIVE zzPrefixLoop(rest, acc JOINED WITH c).
+            OTHERWISE
+                GIVE acc.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzSubjectLevel TAKING row AS JValue GIVING Option<(String, String)>.
+    CONSIDER zzLookup3(zzFoldField(row, "przedmiot"), zzSubjects())
+        WHEN Some(found)
+            GIVE Some(found).
+        WHEN None
+            GIVE zzSubjectLevelEgzamin(row).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzFoldField TAKING row AS JValue AND key AS String GIVING String.
+    GIVE normalizeSearchText(zzFieldText(row, key)).
+END FUNCTION.
+
+DEFINE FUNCTION zzSubjectLevelEgzamin TAKING row AS JValue GIVING Option<(String, String)>.
+    LET egzamin BE zzFoldField(row, "egzamin").
+    IF strStartsWith(egzamin, "matematyka") THEN
+        IF strContains(egzamin, "rozszerz") THEN
+            GIVE Some(("matematyka", "rozszerzona")).
+        OTHERWISE
+        IF strContains(egzamin, "podstaw") THEN
+            GIVE Some(("matematyka", "podstawowa")).
+        OTHERWISE
+            GIVE zzSubjectLevelPrefix(row).
+        END IF.
+        END IF.
+    OTHERWISE
+        GIVE zzSubjectLevelPrefix(row).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzSubjectLevelPrefix TAKING row AS JValue GIVING Option<(String, String)>.
+    LET prefix BE zzPrefixOf(zzFieldText(row, "id")).
+    IF strLength(prefix) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE zzLookup3(prefix, zzPrefixes()).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzCategory TAKING row AS JValue GIVING String.
+    LET blob BE normalizeSearchText(zzFieldText(row, "zrodlo") JOINED WITH " " JOINED WITH
+        zzFieldText(row, "plik_pdf")).
+    IF strContains(blob, "informator") THEN
+        GIVE "informator-maturalny".
+    OTHERWISE
+    IF strContains(blob, "probna") OR strContains(blob, "operon") OR strContains(blob, "smwp") OR
+        strContains(blob, "nowa era") THEN
+        GIVE "probna".
+    OTHERWISE
+        GIVE "matura".
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzMonth TAKING row AS JValue GIVING Option<String>.
+    LET folded BE zzFoldField(row, "miesiac").
+    IF strLength(folded) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(folded).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzFindYearFrom TAKING s AS String AND i AS Int GIVING Int.
+    IF i PLUS 4 IS GREATER THAN strLength(s) THEN
+        GIVE 0.
+    OTHERWISE
+        LET chunk BE strSlice(s, i, i PLUS 4).
+        IF all(WITH c AS String GIVE zzIsDigit(c), strChars(chunk)) AND (strSlice(chunk, 0, 2) IS
+            EQUAL TO "19" OR strSlice(chunk, 0, 2) IS EQUAL TO "20") THEN
+            GIVE strToInt(chunk).
+        OTHERWISE
+            GIVE zzFindYearFrom(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzYear TAKING row AS JValue GIVING Int.
+    CONSIDER zzFieldValue(row, "rok")
+        WHEN JInt(n)
+            GIVE n.
+        WHEN ANY
+            GIVE zzFindYearFrom(zzFieldStrOrEmpty(row, "zrodlo"), 0).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzPathStem TAKING path AS String GIVING String.
+    LET slash BE zzFindLastChar(path, "/", strLength(path) MINUS 1).
+    LET name BE IF slash IS GREATER THAN OR EQUAL TO 0 THEN strSlice(path, slash PLUS 1,
+        strLength(path)) OTHERWISE path END IF.
+    LET dot BE zzFindLastChar(name, ".", strLength(name) MINUS 1).
+    IF dot IS GREATER THAN 0 THEN
+        GIVE strSlice(name, 0, dot).
+    OTHERWISE
+        GIVE name.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzPairHasKey TAKING pairs AS List<(String, JValue)> AND key AS String GIVING Bool.
+    CONSIDER pairs
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE zzPairHasKey(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzLookup2 TAKING key AS String AND pairs AS List<(String, JValue)> GIVING
+    Option<JValue>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE zzLookup2(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzIndexAdd TAKING pairs AS List<(String, JValue)> AND key AS String AND paper AS
+    JValue GIVING List<(String, JValue)>.
+    LET k BE zzNormKey(key).
+    IF strLength(k) IS EQUAL TO 0 OR zzPairHasKey(pairs, k) THEN
+        GIVE pairs.
+    OTHERWISE
+        GIVE append(pairs, [(k, paper)]).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzPaperIndexLoop TAKING papers AS List<JValue> AND acc AS List<(String, JValue)>
+    GIVING List<(String, JValue)>.
+    CONSIDER papers
+        WHEN []
+            GIVE acc.
+        WHEN Cons(paper, rest)
+            LET acc1 BE zzIndexAdd(acc, zzFieldText(paper, "id"), paper).
+            LET acc2 BE zzIndexAdd(acc1, zzFieldText(paper, "dir_name"), paper).
+            LET acc3 BE zzIndexAddPdf(acc2, paper, "exam_pdf").
+            LET acc4 BE zzIndexAddPdf(acc3, paper, "key_pdf").
+            GIVE zzPaperIndexLoop(rest, acc4).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzIndexAddPdf TAKING pairs AS List<(String, JValue)> AND paper AS JValue AND field
+    AS String GIVING List<(String, JValue)>.
+    LET path BE zzFieldText(paper, field).
+    IF strLength(path) IS EQUAL TO 0 THEN
+        GIVE pairs.
+    OTHERWISE
+        GIVE zzIndexAdd(pairs, zzPathStem(path), paper).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzPaperIndex TAKING inventory AS JValue GIVING List<(String, JValue)>.
+    CONSIDER getField(inventory, "papers")
+        WHEN Some(JArr(papers))
+            GIVE zzPaperIndexLoop(papers, Nil).
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzPaperYearKey TAKING paper AS JValue GIVING Int.
+    CONSIDER zzFieldValue(paper, "year")
+        WHEN JInt(n)
+            GIVE n.
+        WHEN ANY
+            GIVE NEGATIVE 999999.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzKeyMatch TAKING e AS ZzKeyEntry AND subject AS String AND level AS String AND
+    year AS Int AND month AS String AND category AS String GIVING Bool.
+    GIVE subject OF e IS EQUAL TO subject AND level OF e IS EQUAL TO level AND year OF e IS EQUAL
+        TO year AND month OF e IS EQUAL TO month AND category OF e IS EQUAL TO category.
+END FUNCTION.
+
+DEFINE FUNCTION zzFallbackAdd TAKING entries AS List<ZzKeyEntry> AND subject AS String AND level
+    AS String AND year AS Int AND month AS String AND category AS String AND paper AS JValue
+    GIVING List<ZzKeyEntry>.
+    CONSIDER entries
+        WHEN []
+            GIVE [ZzKeyEntry WITH subject AS subject, level AS level, year AS year, month AS
+                month, category AS category, papers AS [paper] END WITH].
+        WHEN Cons(e, rest)
+            IF zzKeyMatch(e, subject, level, year, month, category) THEN
+                GIVE Cons(ZzKeyEntry WITH subject AS subject OF e, level AS level OF e, year AS
+                    year OF e, month AS month OF e, category AS category OF e, papers AS append(
+                    papers OF e, [paper]) END WITH, rest).
+            OTHERWISE
+                GIVE Cons(e, zzFallbackAdd(rest, subject, level, year, month, category, paper)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzFallbackLoop TAKING papers AS List<JValue> AND acc AS List<ZzKeyEntry> GIVING
+    List<ZzKeyEntry>.
+    CONSIDER papers
+        WHEN []
+            GIVE acc.
+        WHEN Cons(paper, rest)
+            IF zzTruthy(zzFieldValue(paper, "variant")) THEN
+                GIVE zzFallbackLoop(rest, acc).
+            OTHERWISE
+                LET acc2 BE zzFallbackAdd(acc, zzFieldText(paper, "subject"), zzFieldText(paper,
+                    "level"), zzPaperYearKey(paper), zzFoldField(paper, "month"), zzFieldText(
+                    paper, "category"), paper).
+                GIVE zzFallbackLoop(rest, acc2).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzFallbackPapers TAKING inventory AS JValue GIVING List<ZzKeyEntry>.
+    CONSIDER getField(inventory, "papers")
+        WHEN Some(JArr(papers))
+            GIVE zzFallbackLoop(papers, Nil).
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzFindFallback TAKING entries AS List<ZzKeyEntry> AND subject AS String AND level
+    AS String AND year AS Int AND month AS String AND category AS String GIVING List<JValue>.
+    CONSIDER entries
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(e, rest)
+            IF zzKeyMatch(e, subject, level, year, month, category) THEN
+                GIVE papers OF e.
+            OTHERWISE
+                GIVE zzFindFallback(rest, subject, level, year, month, category).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzRowMonthKey TAKING row AS JValue GIVING String.
+    CONSIDER zzMonth(row)
+        WHEN Some(m)
+            GIVE m.
+        WHEN None
+            GIVE "__none__".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzResolvePaper TAKING row AS JValue AND pdfIndex AS List<(String, JValue)> AND
+    fallback AS List<ZzKeyEntry> GIVING (Option<JValue>, Option<String>).
+    LET key BE zzNormStem(zzFieldText(row, "plik_pdf")).
+    CONSIDER zzLookup2(key, pdfIndex)
+        WHEN Some(paper)
+            GIVE (Some(paper), None).
+        WHEN None
+            GIVE zzResolveFallback(row, fallback).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzResolveFallback TAKING row AS JValue AND fallback AS List<ZzKeyEntry> GIVING
+    (Option<JValue>, Option<String>).
+    CONSIDER zzSubjectLevel(row)
+        WHEN None
+            GIVE (None, Some("subject")).
+        WHEN Some(found)
+            LET subject BE ITEM 0 OF found.
+            LET level BE ITEM 1 OF found.
+            LET candidates BE zzFindFallback(fallback, subject, level, zzYear(row), zzRowMonthKey(
+                row), zzCategory(row)).
+            CONSIDER candidates
+                WHEN Cons(only, rest)
+                    IF length(rest) IS EQUAL TO 0 THEN
+                        GIVE (Some(only), None).
+                    OTHERWISE
+                        GIVE (None, Some("no_paper")).
+                    END IF.
+                WHEN []
+                    GIVE (None, Some("no_paper")).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzSubjects GIVING List<(String, String, String)>.
+    GIVE [
+        ("matematyka podstawowa", "matematyka", "podstawowa"),
+        ("matematyka rozszerzona", "matematyka", "rozszerzona"),
+        ("biologia rozszerzona", "biologia", "rozszerzona"),
+        ("geografia rozszerzona", "geografia", "rozszerzona"),
+        ("fizyka podstawowa", "fizyka", "podstawowa"),
+        ("fizyka rozszerzona", "fizyka", "rozszerzona"),
+        ("chemia rozszerzona", "chemia", "rozszerzona"),
+        ("angielski rozszerzona", "jezyk-angielski", "rozszerzona"),
+        ("informatyka rozszerzona", "informatyka", "rozszerzona"),
+        ("wos rozszerzona", "wos", "rozszerzona"),
+        ("polski rozszerzona", "jezyk-polski", "rozszerzona")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION zzPrefixes GIVING List<(String, String, String)>.
+    GIVE [
+        ("MatP", "matematyka", "podstawowa"),
+        ("MatR", "matematyka", "rozszerzona"),
+        ("BioR", "biologia", "rozszerzona"),
+        ("GeoR", "geografia", "rozszerzona"),
+        ("FizP", "fizyka", "podstawowa"),
+        ("FizR", "fizyka", "rozszerzona"),
+        ("CheR", "chemia", "rozszerzona"),
+        ("AngR", "jezyk-angielski", "rozszerzona"),
+        ("InfR", "informatyka", "rozszerzona"),
+        ("WosR", "wos", "rozszerzona"),
+        ("PolR", "jezyk-polski", "rozszerzona")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION zzSubjectLabels GIVING List<(String, String)>.
+    GIVE [
+        ("matematyka", "Matematyka"),
+        ("biologia", "Biologia"),
+        ("geografia", "Geografia"),
+        ("fizyka", "Fizyka"),
+        ("chemia", "Chemia"),
+        ("jezyk-angielski", "J" JOINED WITH charFromCode(281) JOINED WITH
+            "zyk angielski"),
+        ("informatyka", "Informatyka"),
+        ("wos", "Wiedza o spo" JOINED WITH charFromCode(322) JOINED WITH "ecze" JOINED WITH
+            charFromCode(324) JOINED WITH "stwie"),
+        ("jezyk-polski", "J" JOINED WITH charFromCode(281) JOINED WITH "zyk polski")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION zzClosedTypes GIVING List<String>.
+    GIVE [
+        "ab_bo_123",
+        "abcd",
+        "kolejnosc",
+        "podkreslenie",
+        "prawda_falsz",
+        "prawdaflasz",
+        "wybor_z_listy",
+        "zamkniete"
+    ].
+END FUNCTION.

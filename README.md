@@ -140,6 +140,7 @@ Container tooling:
 - `pytania_scrape` - facet query payload enumeration, result decoding, canonical hit IDs, and topic-merging task aggregation
 - `maturazai_scrape` - math/open question normalization, CKE answer extraction, Polish question flattening, and embedded arkusze code parsing
 - `maturazai_import` - maturazai metadata normalization, content-verified paper matching with ambiguity rejection, subpoint aggregation, and pseudo-paper construction
+- `zadaniazmatur_import` - zadaniazmatur HTML/LaTeX cleaning, site id parsing, answer routing, subject/level resolution, and paper index matching
 
 ## Install
 

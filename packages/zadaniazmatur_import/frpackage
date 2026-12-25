@@ -1,0 +1,6 @@
+name: zadaniazmatur_import
+license: AGPL-3.0-or-later
+entry: zadaniazmatur_import.fr
+sources: zadaniazmatur_import.fr
+deps: json, normalize, html
+description: HTML/LaTeX cleaning, site id parsing, answer routing, and paper matching for zadaniazmatur
