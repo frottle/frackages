@@ -73,3 +73,4 @@ copied from them:
 - glob: inspired by Python fnmatch (PSF-2.0) and POSIX shell glob patterns
 - configparser: inspired by Python configparser (PSF-2.0) and INI configuration files
 - decimal: inspired by Python decimal (PSF-2.0) and fixed-point decimal arithmetic
+- uuid: inspired by Python uuid (PSF-2.0) and RFC 4122/9562 UUID formats

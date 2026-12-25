@@ -1,0 +1,5 @@
+name: uuid
+license: AGPL-3.0-or-later
+entry: uuid.fr
+sources: uuid.fr
+description: UUID parsing, validation, formatting, and deterministic v4 generation

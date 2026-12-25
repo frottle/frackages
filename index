@@ -46,3 +46,4 @@ itertools
 glob
 configparser
 decimal
+uuid

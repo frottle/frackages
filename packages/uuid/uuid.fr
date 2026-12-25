@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// uuid - UUID parsing, formatting, and deterministic v4 generation in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. uuid.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION uuidHexVal TAKING c AS String GIVING Int.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+        GIVE n MINUS 48.
+    OTHERWISE
+    IF n IS AT LEAST 65 AND n IS AT MOST 70 THEN
+        GIVE n MINUS 55.
+    OTHERWISE
+    IF n IS AT LEAST 97 AND n IS AT MOST 102 THEN
+        GIVE n MINUS 87.
+    OTHERWISE
+        GIVE NEGATIVE 1.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION uuidLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION uuidAllHex TAKING s AS String AND i AS Int GIVING Bool.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE TRUE.
+    OTHERWISE
+        IF uuidHexVal(strSlice(s, i, i PLUS 1)) IS LESS THAN 0 THEN
+            GIVE FALSE.
+        OTHERWISE
+            GIVE uuidAllHex(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION uuidStripHyphens TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO "-" THEN acc
+        OTHERWISE acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION uuidFormat TAKING hex32 AS String GIVING String.
+    LET h BE uuidLower(hex32).
+    IF strLength(h) IS NOT EQUAL TO 32 OR NOT uuidAllHex(h, 0) THEN
+        GIVE error("uuid: expected 32 hex digits").
+    OTHERWISE
+        GIVE strSlice(h, 0, 8) JOINED WITH "-" JOINED WITH strSlice(h, 8, 12) JOINED WITH "-"
+            JOINED WITH strSlice(h, 12, 16) JOINED WITH "-" JOINED WITH strSlice(h, 16, 20)
+            JOINED WITH "-" JOINED WITH strSlice(h, 20, 32).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION uuidIsValid TAKING s AS String GIVING Bool.
+    IF strLength(s) IS NOT EQUAL TO 36 THEN
+        GIVE FALSE.
+    OTHERWISE
+    IF strSlice(s, 8, 9) IS NOT EQUAL TO "-" OR strSlice(s, 13, 14) IS NOT EQUAL TO "-" OR
+        strSlice(s, 18, 19) IS NOT EQUAL TO "-" OR strSlice(s, 23, 24) IS NOT EQUAL TO "-" THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET h BE uuidStripHyphens(s).
+        GIVE strLength(h) IS EQUAL TO 32 AND uuidAllHex(h, 0).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION uuidParse TAKING s AS String GIVING Option<String>.
+    IF uuidIsValid(s) THEN
+        GIVE Some(uuidStripHyphens(uuidLower(s))).
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION uuidVersion TAKING s AS String GIVING Int.
+    IF NOT uuidIsValid(s) THEN
+        GIVE error("uuid: invalid uuid").
+    OTHERWISE
+        GIVE uuidHexVal(strSlice(s, 14, 15)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION uuidVariant TAKING s AS String GIVING String.
+    IF NOT uuidIsValid(s) THEN
+        GIVE error("uuid: invalid uuid").
+    OTHERWISE
+        GIVE strSlice(uuidLower(s), 19, 20).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION uuidNil GIVING String.
+    GIVE "00000000-0000-0000-0000-000000000000".
+END FUNCTION.
+
+DEFINE FUNCTION uuidV4HexLoop TAKING state AS Int AND count AS Int AND acc AS String GIVING
+    (String, Int).
+    IF count IS AT MOST 0 THEN
+        GIVE (acc, state).
+    OTHERWISE
+        LET next BE (state TIMES 1103515245 PLUS 12345) MODULO 2147483648.
+        LET nibble BE (next DIVIDED BY 65536) MODULO 16.
+        LET digits BE "0123456789abcdef".
+        LET ch BE strSlice(digits, nibble, nibble PLUS 1).
+        GIVE uuidV4HexLoop(next, count MINUS 1, acc JOINED WITH ch).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION uuidV4FromSeed TAKING seed AS Int GIVING String.
+    LET s0 BE seed MODULO 2147483648.
+    LET s1 BE IF s0 IS LESS THAN 0 THEN s0 PLUS 2147483648 OTHERWISE s0 END IF.
+    LET s2 BE IF s1 IS EQUAL TO 0 THEN 1 OTHERWISE s1 END IF.
+    CONSIDER uuidV4HexLoop(s2, 32, "")
+        WHEN (hex0, state)
+            LET hex1 BE strSlice(hex0, 0, 12) JOINED WITH "4" JOINED WITH strSlice(hex0, 13, 32).
+            LET varNibble BE uuidHexVal(strSlice(hex1, 16, 17)) MODULO 4.
+            LET varChar BE strSlice("89ab", varNibble, varNibble PLUS 1).
+            LET hex2 BE strSlice(hex1, 0, 16) JOINED WITH varChar JOINED WITH strSlice(hex1, 17,
+                32).
+            GIVE uuidFormat(hex2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION uuidV4 GIVING String.
+    GIVE uuidV4FromSeed(nowNanos()).
+END FUNCTION.
