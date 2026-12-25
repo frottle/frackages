@@ -1,0 +1,805 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// maturaonline_import - arkusz matching, MDX flattening, and entry construction.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. maturaonline_import.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "normalize".
+
+DEFINE RECORD MoPaper WITH
+    id AS String,
+    subject AS String,
+    year AS Int,
+    month AS String,
+    level AS String,
+    category AS String,
+    variant AS Option<String>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION moFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE moFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moTrimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, 0, 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE moTrimLeft(strSlice(s, 1, strLength(s))).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moTrimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, n MINUS 1, n).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE moTrimRight(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moTrim TAKING s AS String GIVING String.
+    GIVE moTrimRight(moTrimLeft(s)).
+END FUNCTION.
+
+DEFINE FUNCTION moOneLine TAKING s AS String GIVING String.
+    GIVE moCollapseWhitespaceLoop(s, 0, FALSE, FALSE, "").
+END FUNCTION.
+
+DEFINE FUNCTION moIsWhitespace TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS EQUAL TO 32 OR n IS EQUAL TO 9 OR n IS EQUAL TO 10 OR n IS EQUAL TO 11 OR n IS
+        EQUAL TO 12 OR n IS EQUAL TO 13.
+END FUNCTION.
+
+DEFINE FUNCTION moCollapseWhitespaceLoop TAKING s AS String AND i AS Int AND started AS Bool AND
+    pending AS Bool AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF moIsWhitespace(c) THEN
+            IF started THEN
+                GIVE moCollapseWhitespaceLoop(s, i PLUS 1, TRUE, TRUE, acc).
+            OTHERWISE
+                GIVE moCollapseWhitespaceLoop(s, i PLUS 1, FALSE, FALSE, acc).
+            END IF.
+        OTHERWISE
+            IF pending THEN
+                GIVE moCollapseWhitespaceLoop(s, i PLUS 1, TRUE, FALSE, acc JOINED WITH " " JOINED
+                    WITH c).
+            OTHERWISE
+                GIVE moCollapseWhitespaceLoop(s, i PLUS 1, TRUE, FALSE, acc JOINED WITH c).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moSplitHyphenLoop TAKING s AS String AND i AS Int AND start AS Int AND acc AS
+    List<String> GIVING List<String>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE reverse(Cons(strSlice(s, start, strLength(s)), acc)).
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "-" THEN
+        GIVE moSplitHyphenLoop(s, i PLUS 1, i PLUS 1, Cons(strSlice(s, start, i), acc)).
+    OTHERWISE
+        GIVE moSplitHyphenLoop(s, i PLUS 1, start, acc).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moSplitHyphen TAKING s AS String GIVING List<String>.
+    GIVE moSplitHyphenLoop(s, 0, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION moJoinHyphen TAKING parts AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN p
+        OTHERWISE acc JOINED WITH "-" JOINED WITH p END IF, "", arrayNew(parts)).
+END FUNCTION.
+
+DEFINE FUNCTION moParseSlug TAKING slug AS String GIVING (String, Int, String, String).
+    LET parts BE moSplitHyphen(slug).
+    LET n BE length(parts).
+    CONSIDER n
+        WHEN 0
+            GIVE ("", 0, "", "").
+        WHEN 1
+            GIVE (moListGet(parts, 0), 0, "", "").
+        WHEN 2
+            GIVE (moListGet(parts, 0), 0, moListGet(parts, 1), "").
+        WHEN ANY
+            LET subjectParts BE take(n MINUS 3, parts).
+            LET tail BE drop(n MINUS 3, parts).
+            LET year BE strToInt(moListGet(tail, 0)).
+            GIVE (moJoinHyphen(subjectParts), year, moListGet(tail, 1), moListGet(tail, 2)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moListGet TAKING xs AS List<String> AND i AS Int GIVING String.
+    CONSIDER xs
+        WHEN []
+            GIVE "".
+        WHEN Cons(x, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE x.
+            OTHERWISE
+                GIVE moListGet(rest, i MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moRank TAKING paper AS MoPaper AND level AS String AND month AS String GIVING
+    (Int, Int, Int, Int).
+    IF level OF paper IS NOT EQUAL TO level OR category OF paper IS NOT EQUAL TO "matura" THEN
+        GIVE (NEGATIVE 1, NEGATIVE 1, NEGATIVE 1, NEGATIVE 1).
+    OTHERWISE
+        LET monthScore BE IF month OF paper IS EQUAL TO month THEN 3 OTHERWISE IF month IS EQUAL TO
+            "maj" AND month OF paper IS EQUAL TO "czerwiec" THEN 2 OTHERWISE IF month OF paper IS
+            EQUAL TO "maj" THEN 1 OTHERWISE 0 END IF END IF END IF.
+        LET variantScore BE IF variant OF paper IS EQUAL TO None THEN 2 OTHERWISE 1 END IF.
+        LET primary BE IF moEndsWith(id OF paper, "-2") THEN 0 OTHERWISE 1 END IF.
+        GIVE (monthScore, variantScore, primary, 0 MINUS strLength(id OF paper)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moEndsWith TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moRankGreater TAKING a AS (Int, Int, Int, Int) AND b AS (Int, Int, Int, Int)
+    GIVING Bool.
+    CONSIDER a
+        WHEN (a1, a2, a3, a4)
+            CONSIDER b
+                WHEN (b1, b2, b3, b4)
+                    IF a1 IS NOT EQUAL TO b1 THEN
+                        GIVE a1 IS GREATER THAN b1.
+                    OTHERWISE
+                    IF a2 IS NOT EQUAL TO b2 THEN
+                        GIVE a2 IS GREATER THAN b2.
+                    OTHERWISE
+                    IF a3 IS NOT EQUAL TO b3 THEN
+                        GIVE a3 IS GREATER THAN b3.
+                    OTHERWISE
+                        GIVE a4 IS GREATER THAN b4.
+                    END IF.
+                    END IF.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moInsertPaper TAKING acc AS List<(MoPaper, (Int, Int, Int, Int))> AND item AS
+    (MoPaper, (Int, Int, Int, Int)) GIVING List<(MoPaper, (Int, Int, Int, Int))>.
+    CONSIDER acc
+        WHEN []
+            GIVE [item].
+        WHEN Cons(x, rest)
+            IF moRankGreater(ITEM 1 OF item, ITEM 1 OF x) THEN
+                GIVE Cons(item, acc).
+            OTHERWISE
+                GIVE Cons(x, moInsertPaper(rest, item)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moSortRankedLoop TAKING items AS List<(MoPaper, (Int, Int, Int, Int))> AND acc AS
+    List<(MoPaper, (Int, Int, Int, Int))> GIVING List<(MoPaper, (Int, Int, Int, Int))>.
+    CONSIDER items
+        WHEN []
+            GIVE acc.
+        WHEN Cons(x, rest)
+            GIVE moSortRankedLoop(rest, moInsertPaper(acc, x)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moCandidatesLoop TAKING papers AS List<MoPaper> AND subject AS String AND year AS
+    Int AND level AS String AND month AS String AND acc AS List<(MoPaper, (Int, Int, Int, Int))>
+    GIVING List<(MoPaper, (Int, Int, Int, Int))>.
+    CONSIDER papers
+        WHEN []
+            GIVE acc.
+        WHEN Cons(p, rest)
+            IF subject OF p IS EQUAL TO subject AND year OF p IS EQUAL TO year THEN
+                LET r BE moRank(p, level, month).
+                CONSIDER r
+                    WHEN (r1, r2, r3, r4)
+                        IF r1 IS GREATER THAN 0 THEN
+                            GIVE moCandidatesLoop(rest, subject, year, level, month, Cons((p, r),
+                                acc)).
+                        OTHERWISE
+                            GIVE moCandidatesLoop(rest, subject, year, level, month, acc).
+                        END IF.
+                END CONSIDER.
+            OTHERWISE
+                GIVE moCandidatesLoop(rest, subject, year, level, month, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moNumbersHas TAKING numbers AS List<(String, List<String>)> AND id AS String
+    GIVING Bool.
+    CONSIDER numbers
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons((key, values), rest)
+            IF key IS EQUAL TO id THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE moNumbersHas(rest, id).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moPickSegmented TAKING ranked AS List<(MoPaper, (Int, Int, Int, Int))> AND numbers
+    AS List<(String, List<String>)> GIVING Option<String>.
+    CONSIDER ranked
+        WHEN []
+            GIVE None.
+        WHEN Cons(item, rest)
+            LET paper BE ITEM 0 OF item.
+            IF moNumbersHas(numbers, id OF paper) THEN
+                GIVE Some(id OF paper).
+            OTHERWISE
+                GIVE moPickSegmented(rest, numbers).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moMatchPaper TAKING subject AS String AND year AS Int AND level AS String AND
+    month AS String AND papers AS List<MoPaper> AND numbers AS List<(String, List<String>)>
+    GIVING Option<String>.
+    LET candidates BE moCandidatesLoop(papers, subject, year, level, month, Nil).
+    LET ranked BE moSortRankedLoop(candidates, Nil).
+    CONSIDER ranked
+        WHEN []
+            GIVE None.
+        WHEN Cons(head, rest)
+            IF length(numbers) IS GREATER THAN 0 THEN
+                CONSIDER moPickSegmented(ranked, numbers)
+                    WHEN Some(id)
+                        GIVE Some(id).
+                    WHEN None
+                        GIVE Some(id OF ITEM 0 OF head).
+                END CONSIDER.
+            OTHERWISE
+                GIVE Some(id OF ITEM 0 OF head).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moReplaceAll TAKING s AS String AND needle AS String AND repl AS String GIVING
+    String.
+    LET idx BE moFindSub(s, needle, 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE s.
+    OTHERWISE
+        GIVE strSlice(s, 0, idx) JOINED WITH repl JOINED WITH moReplaceAll(strSlice(s, idx PLUS
+            strLength(needle), strLength(s)), needle, repl).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moStripMaterialLoop TAKING s AS String AND acc AS String GIVING String.
+    LET idx BE moFindSub(s, "<MaterialZrodlowy", 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE acc JOINED WITH s.
+    OTHERWISE
+        LET end BE moFindSub(s, "/>", idx).
+        IF end IS LESS THAN 0 THEN
+            GIVE acc JOINED WITH strSlice(s, 0, idx).
+        OTHERWISE
+            GIVE moStripMaterialLoop(strSlice(s, end PLUS 2, strLength(s)), acc JOINED WITH
+                strSlice(s, 0, idx)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moStripSvgLoop TAKING s AS String AND acc AS String GIVING String.
+    LET idx BE moFindSub(s, "<svg", 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE acc JOINED WITH s.
+    OTHERWISE
+        LET end BE moFindSub(s, "</svg>", idx).
+        IF end IS LESS THAN 0 THEN
+            GIVE acc JOINED WITH strSlice(s, 0, idx).
+        OTHERWISE
+            GIVE moStripSvgLoop(strSlice(s, end PLUS 6, strLength(s)), acc JOINED WITH strSlice(s,
+                0, idx)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moReplaceKrokLabelsLoop TAKING s AS String AND acc AS String GIVING String.
+    LET open BE "<div class=\"krok-label\">".
+    LET idx BE moFindSub(s, open, 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE acc JOINED WITH s.
+    OTHERWISE
+        LET start BE idx PLUS strLength(open).
+        LET end BE moFindSub(s, "</div>", start).
+        IF end IS LESS THAN 0 THEN
+            GIVE acc JOINED WITH s.
+        OTHERWISE
+            LET label BE strSlice(s, start, end).
+            GIVE moReplaceKrokLabelsLoop(strSlice(s, end PLUS 6, strLength(s)), acc JOINED WITH
+                strSlice(s, 0, idx) JOINED WITH "\n**" JOINED WITH label JOINED WITH "**\n").
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moIsBlockTagName TAKING name AS String GIVING Bool.
+    GIVE elem(name, ["div", "section", "p", "br", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol",
+        "li", "table", "thead", "tbody", "tr", "blockquote"]).
+END FUNCTION.
+
+DEFINE FUNCTION moTagNameEnd TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        LET n BE charCode(c).
+        IF (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n IS AT LEAST 97 AND n IS AT MOST 122) OR
+            (n IS AT LEAST 48 AND n IS AT MOST 57) THEN
+            GIVE moTagNameEnd(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moLowerAscii TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF charCode(c) IS AT LEAST 65 AND
+        charCode(c) IS AT MOST 90 THEN acc JOINED WITH charFromCode(charCode(c) PLUS 32) OTHERWISE
+        acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION moReplaceBlockTagsLoop TAKING s AS String AND i AS Int AND acc AS String GIVING
+    String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "<" THEN
+        LET j BE i PLUS 1.
+        IF strSlice(s, j, j PLUS 1) IS EQUAL TO "/" THEN
+            LET j2 BE j PLUS 1.
+            GIVE moHandleBlockTag(s, i, j2, acc).
+        OTHERWISE
+            GIVE moHandleBlockTag(s, i, j, acc).
+        END IF.
+    OTHERWISE
+        GIVE moReplaceBlockTagsLoop(s, i PLUS 1, acc JOINED WITH strSlice(s, i, i PLUS 1)).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moHandleBlockTag TAKING s AS String AND i AS Int AND nameStart AS Int AND acc AS
+    String GIVING String.
+    LET nameEnd BE moTagNameEnd(s, nameStart).
+    LET name BE moLowerAscii(strSlice(s, nameStart, nameEnd)).
+    IF moIsBlockTagName(name) THEN
+        LET close BE moFindSub(s, ">", nameEnd).
+        IF close IS LESS THAN 0 THEN
+            GIVE acc JOINED WITH strSlice(s, i, strLength(s)).
+        OTHERWISE
+            GIVE moReplaceBlockTagsLoop(s, close PLUS 1, acc JOINED WITH "\n").
+        END IF.
+    OTHERWISE
+        GIVE moReplaceBlockTagsLoop(s, i PLUS 1, acc JOINED WITH strSlice(s, i, i PLUS 1)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moStripRemainingTagsLoop TAKING s AS String AND i AS Int AND acc AS String GIVING
+    String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "<" THEN
+        LET j BE i PLUS 1.
+        LET start BE IF strSlice(s, j, j PLUS 1) IS EQUAL TO "/" THEN j PLUS 1 OTHERWISE j END IF.
+        LET nameEnd BE moTagNameEnd(s, start).
+        IF nameEnd IS GREATER THAN start THEN
+            LET close BE moFindSub(s, ">", nameEnd).
+            IF close IS GREATER THAN 0 THEN
+                GIVE moStripRemainingTagsLoop(s, close PLUS 1, acc).
+            OTHERWISE
+                GIVE acc JOINED WITH strSlice(s, i, strLength(s)).
+            END IF.
+        OTHERWISE
+            GIVE moStripRemainingTagsLoop(s, i PLUS 1, acc JOINED WITH "<").
+        END IF.
+    OTHERWISE
+        GIVE moStripRemainingTagsLoop(s, i PLUS 1, acc JOINED WITH strSlice(s, i, i PLUS 1)).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moInlineLinksLoop TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO "!" AND strSlice(s, i PLUS 1, i PLUS 2) IS EQUAL TO "[" THEN
+            GIVE moInlineLinkAt(s, i PLUS 1, i, acc).
+        OTHERWISE
+        IF c IS EQUAL TO "[" THEN
+            GIVE moInlineLinkAt(s, i, i, acc).
+        OTHERWISE
+            GIVE moInlineLinksLoop(s, i PLUS 1, acc JOINED WITH c).
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moInlineLinkAt TAKING s AS String AND bracket AS Int AND start AS Int AND acc AS
+    String GIVING String.
+    LET closeBracket BE moFindSub(s, "]", bracket PLUS 1).
+    IF closeBracket IS LESS THAN 0 OR strSlice(s, closeBracket PLUS 1, closeBracket PLUS 2) IS NOT
+        EQUAL TO "(" THEN
+        GIVE moInlineLinksLoop(s, start PLUS 1, acc JOINED WITH strSlice(s, start, start PLUS 1)).
+    OTHERWISE
+        LET closeParen BE moFindSub(s, ")", closeBracket PLUS 2).
+        IF closeParen IS LESS THAN 0 THEN
+            GIVE moInlineLinksLoop(s, start PLUS 1, acc JOINED WITH strSlice(s, start, start PLUS
+                1)).
+        OTHERWISE
+            LET label BE strSlice(s, bracket PLUS 1, closeBracket).
+            GIVE moInlineLinksLoop(s, closeParen PLUS 1, acc JOINED WITH label).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moInline TAKING line AS String GIVING String.
+    LET l1 BE moInlineLinksLoop(line, 0, "").
+    LET l2 BE moReplaceAll(moReplaceAll(l1, "**", ""), "__", "").
+    GIVE moReplaceAll(l2, "`", "").
+END FUNCTION.
+
+DEFINE FUNCTION moIsTableSep TAKING line AS String GIVING Bool.
+    LET t BE moTrim(line).
+    IF strLength(t) IS EQUAL TO 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET chars BE strChars(t).
+        GIVE all(WITH c AS String GIVE c IS EQUAL TO "|" OR c IS EQUAL TO "-" OR c IS EQUAL TO
+            ":" OR c IS EQUAL TO " ", chars).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moIsRule TAKING line AS String GIVING Bool.
+    LET t BE moTrim(line).
+    IF strLength(t) IS LESS THAN 3 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET c0 BE strSlice(t, 0, 1).
+        GIVE (c0 IS EQUAL TO "-" OR c0 IS EQUAL TO "*" OR c0 IS EQUAL TO "_") AND all(WITH c AS
+            String GIVE c IS EQUAL TO c0, strChars(t)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moTableCells TAKING line AS String GIVING List<String>.
+    LET t BE moTrim(line).
+    LET trimmed BE IF strStartsWith(t, "|") THEN strSlice(t, 1, strLength(t)) OTHERWISE t END IF.
+    LET trimmed2 BE IF moEndsWith(trimmed, "|") THEN strSlice(trimmed, 0, strLength(trimmed) MINUS
+        1) OTHERWISE trimmed END IF.
+    GIVE filter(WITH c AS String GIVE strLength(c) IS GREATER THAN 0, map(WITH c AS String GIVE
+        moInline(moTrim(c)), moSplitBar(trimmed2))).
+END FUNCTION.
+
+DEFINE FUNCTION moSplitBarLoop TAKING s AS String AND i AS Int AND start AS Int AND acc AS
+    List<String> GIVING List<String>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE reverse(Cons(strSlice(s, start, strLength(s)), acc)).
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "|" THEN
+        GIVE moSplitBarLoop(s, i PLUS 1, i PLUS 1, Cons(strSlice(s, start, i), acc)).
+    OTHERWISE
+        GIVE moSplitBarLoop(s, i PLUS 1, start, acc).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moSplitBar TAKING s AS String GIVING List<String>.
+    GIVE moSplitBarLoop(s, 0, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION moJoinCellSep TAKING cells AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN c
+        OTHERWISE acc JOINED WITH " | " JOINED WITH c END IF, "", arrayNew(cells)).
+END FUNCTION.
+
+DEFINE FUNCTION moStripHeading TAKING line AS String GIVING String.
+    LET t BE moTrimLeft(line).
+    LET i BE moCountHeadingHashes(t, 0).
+    IF i IS GREATER THAN 0 AND i IS AT MOST 6 THEN
+        GIVE moTrimLeft(strSlice(t, i, strLength(t))).
+    OTHERWISE
+        GIVE t.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moCountHeadingHashes TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) OR strSlice(s, i, i PLUS 1) IS NOT EQUAL TO "#" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE moCountHeadingHashes(s, i PLUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moStripQuote TAKING line AS String GIVING String.
+    LET t BE moTrimLeft(line).
+    IF strStartsWith(t, ">") THEN
+        LET rest BE strSlice(t, 1, strLength(t)).
+        IF strStartsWith(rest, " ") THEN
+            GIVE strSlice(rest, 1, strLength(rest)).
+        OTHERWISE
+            GIVE rest.
+        END IF.
+    OTHERWISE
+        GIVE t.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION moMdxLinesLoop TAKING lines AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER lines
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(raw, rest)
+            LET line BE moTrim(raw).
+            IF strLength(line) IS EQUAL TO 0 THEN
+                GIVE moMdxLinesLoop(rest, Cons("", acc)).
+            OTHERWISE
+            IF strStartsWith(line, "|") THEN
+                IF moIsTableSep(line) THEN
+                    GIVE moMdxLinesLoop(rest, acc).
+                OTHERWISE
+                    GIVE moMdxLinesLoop(rest, Cons(moJoinCellSep(moTableCells(line)), acc)).
+                END IF.
+            OTHERWISE
+            IF moIsRule(line) THEN
+                GIVE moMdxLinesLoop(rest, Cons("", acc)).
+            OTHERWISE
+                GIVE moMdxLinesLoop(rest, Cons(moInline(moStripQuote(moStripHeading(line))), acc)).
+            END IF.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moMdxToText TAKING body AS String GIVING String.
+    LET noImports BE moDropImportLines(splitLines(body)).
+    LET text0 BE moJoinNewlines(noImports).
+    LET text1 BE moStripMaterialLoop(text0, "").
+    LET text2 BE moStripSvgLoop(text1, "").
+    LET text3 BE moReplaceKrokLabelsLoop(text2, "").
+    LET text4 BE moReplaceBlockTagsLoop(text3, 0, "").
+    LET text5 BE moStripRemainingTagsLoop(text4, 0, "").
+    LET processed BE moMdxLinesLoop(splitLines(text5), Nil).
+    GIVE normalizeTidyWhitespace(moJoinNewlines(processed)).
+END FUNCTION.
+
+DEFINE FUNCTION moDropImportLinesLoop TAKING lines AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER lines
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(line, rest)
+            LET t BE moTrim(line).
+            IF strStartsWith(t, "import ") OR strStartsWith(t, "export ") THEN
+                GIVE moDropImportLinesLoop(rest, acc).
+            OTHERWISE
+                GIVE moDropImportLinesLoop(rest, Cons(line, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moDropImportLines TAKING lines AS List<String> GIVING List<String>.
+    GIVE moDropImportLinesLoop(lines, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION moJoinNewlines TAKING lines AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND line AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN
+        line OTHERWISE acc JOINED WITH "\n" JOINED WITH line END IF, "", arrayNew(lines)).
+END FUNCTION.
+
+DEFINE FUNCTION moTaskStr TAKING task AS JValue AND key AS String GIVING Option<String>.
+    CONSIDER getField(task, key)
+        WHEN Some(JStr(s))
+            GIVE Some(s).
+        WHEN Some(JInt(n))
+            GIVE Some(intToStr(n)).
+        WHEN Some(JNum(f))
+            GIVE Some(floatToStr(f)).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moOneLineTaskField TAKING task AS JValue AND key AS String GIVING String.
+    CONSIDER moTaskStr(task, key)
+        WHEN Some(s)
+            GIVE moOneLine(s).
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moBodyTaskField TAKING task AS JValue GIVING String.
+    CONSIDER moTaskStr(task, "body")
+        WHEN Some(s)
+            GIVE moMdxToText(s).
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moTaskPoints TAKING task AS JValue GIVING JValue.
+    CONSIDER getField(task, "punkty")
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moAnswerPrefix GIVING String.
+    GIVE "Odpowied" JOINED WITH charFromCode(378) JOINED WITH ": ".
+END FUNCTION.
+
+DEFINE FUNCTION moTrapPrefix GIVING String.
+    GIVE "Typowy b" JOINED WITH charFromCode(322) JOINED WITH charFromCode(261) JOINED WITH "d: ".
+END FUNCTION.
+
+DEFINE FUNCTION moSolutionText TAKING task AS JValue GIVING String.
+    LET answer BE moOneLineTaskField(task, "odpowiedz").
+    LET body BE moBodyTaskField(task).
+    LET trap BE moOneLineTaskField(task, "pulapka").
+    LET parts0 BE IF strLength(answer) IS GREATER THAN 0 THEN [moAnswerPrefix() JOINED WITH answer]
+        OTHERWISE Nil END IF.
+    LET parts1 BE IF strLength(body) IS GREATER THAN 0 THEN append(parts0, [body]) OTHERWISE parts0
+        END IF.
+    LET parts2 BE IF strLength(trap) IS GREATER THAN 0 THEN append(parts1, [moTrapPrefix() JOINED
+        WITH trap]) OTHERWISE parts1 END IF.
+    GIVE moJoinDoubleNewline(parts2).
+END FUNCTION.
+
+DEFINE FUNCTION moJoinDoubleNewline TAKING parts AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN p
+        OTHERWISE acc JOINED WITH "\n\n" JOINED WITH p END IF, "", arrayNew(parts)).
+END FUNCTION.
+
+DEFINE FUNCTION moShortAnswer TAKING value AS Option<String> GIVING Option<String>.
+    CONSIDER value
+        WHEN None
+            GIVE None.
+        WHEN Some(v)
+            LET text BE moOneLine(v).
+            IF strLength(text) IS EQUAL TO 0 OR strLength(text) IS GREATER THAN 16 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some(text).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moCleanText TAKING value AS Option<String> GIVING Option<String>.
+    CONSIDER value
+        WHEN None
+            GIVE None.
+        WHEN Some(v)
+            LET out BE moMdxToText(v).
+            IF strLength(out) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some(out).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moTaskUrl TAKING task AS JValue GIVING Option<String>.
+    CONSIDER moTaskStr(task, "subject")
+        WHEN None
+            GIVE None.
+        WHEN Some(subject)
+            IF strLength(subject) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                CONSIDER moTaskStr(task, "arkusz")
+                    WHEN None
+                        GIVE None.
+                    WHEN Some(arkusz)
+                        CONSIDER moTaskStr(task, "nr")
+                            WHEN None
+                                GIVE None.
+                            WHEN Some(nr)
+                                IF strLength(nr) IS EQUAL TO 0 OR NOT strStartsWith(arkusz, subject
+                                    JOINED WITH "-") THEN
+                                    GIVE None.
+                                OTHERWISE
+                                    GIVE Some("https://www.matura-online.pl/" JOINED WITH subject
+                                        JOINED WITH "/" JOINED WITH strSlice(arkusz, strLength(
+                                        subject) PLUS 1, strLength(arkusz)) JOINED WITH
+                                        "/zadanie-" JOINED WITH nr JOINED WITH "/").
+                                END IF.
+                        END CONSIDER.
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moPtype TAKING typ AS Option<String> GIVING Option<String>.
+    CONSIDER typ
+        WHEN Some(t)
+            IF t IS EQUAL TO "zamkniete-abcd" OR t IS EQUAL TO "zamkniete-pf" OR t IS EQUAL TO
+                "zamkniete-dobierz" THEN
+                GIVE Some("closed").
+            OTHERWISE
+            IF t IS EQUAL TO "otwarte-krotkie" OR t IS EQUAL TO "otwarte-rozszerzone" OR t IS
+                EQUAL TO "dowod" THEN
+                GIVE Some("open").
+            OTHERWISE
+                GIVE None.
+            END IF.
+            END IF.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION moEntry TAKING task AS JValue GIVING JValue.
+    LET sourceUrl BE moOptJStr(moTaskUrl(task)).
+    LET answer BE moOptJStr(moShortAnswer(moTaskStr(task, "odpowiedz"))).
+    LET solution BE moSolutionText(task).
+    LET answerText BE IF strLength(solution) IS GREATER THAN 0 THEN JStr(solution) OTHERWISE JNull
+        END IF.
+    LET topics0 BE moOneLineTaskField(task, "topic").
+    LET topics BE IF strLength(topics0) IS GREATER THAN 0 THEN JStr(topics0) OTHERWISE JNull END
+        IF.
+    LET ptype BE moOptJStr(moPtype(moTaskStr(task, "typ"))).
+    LET points BE moTaskPoints(task).
+    LET text BE moOptJStr(moCleanText(moTaskStr(task, "tresc"))).
+    GIVE JObj([("source_url", sourceUrl), ("answer", answer), ("answer_text", answerText),
+        ("topics", topics), ("ptype", ptype), ("points", points), ("text", text)]).
+END FUNCTION.
+
+DEFINE FUNCTION moOptJStr TAKING value AS Option<String> GIVING JValue.
+    CONSIDER value
+        WHEN Some(s)
+            GIVE JStr(s).
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+

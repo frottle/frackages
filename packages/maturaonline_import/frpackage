@@ -1,0 +1,6 @@
+name: maturaonline_import
+license: AGPL-3.0-or-later
+entry: maturaonline_import.fr
+sources: maturaonline_import.fr
+deps: json, normalize
+description: arkusz matching, MDX flattening, and entry construction for matura-online tasks
