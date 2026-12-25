@@ -1,0 +1,6 @@
+name: assets
+license: AGPL-3.0-or-later
+entry: assets.fr
+sources: assets.fr
+deps: hashlib, codecs
+description: CSS/JS asset minification, media types, and strong ETags

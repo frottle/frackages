@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// assets - CSS/JS asset minification, media types, and strong ETags.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. assets.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "hashlib".
+IMPORT "codecs".
+
+DEFINE RECORD AssetsState WITH
+    out AS String,
+    mode AS String,
+    quote AS String,
+    escape AS Bool,
+    blockStar AS Bool,
+    pendingSpace AS Bool,
+    prevSig AS String,
+    prevWord AS String,
+    pendingSlash AS Bool,
+    result AS String
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION assetsCharAt TAKING s AS String AND i AS Int GIVING String.
+    IF i IS LESS THAN 0 OR i IS AT LEAST strLength(s) THEN
+        GIVE "".
+    OTHERWISE
+        GIVE strSlice(s, i, i PLUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsEndsWith TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsStateNew GIVING AssetsState.
+    GIVE AssetsState WITH out AS "", mode AS "normal", quote AS "", escape AS FALSE, blockStar AS
+        FALSE, pendingSpace AS FALSE, prevSig AS "", prevWord AS "", pendingSlash AS FALSE,
+        result AS "" END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION assetsStateCore TAKING st AS AssetsState AND out AS String AND mode AS String AND
+    quote AS String AND escape AS Bool AND blockStar AS Bool AND pendingSpace AS Bool AND prevSig
+    AS String AND prevWord AS String AND pendingSlash AS Bool GIVING AssetsState.
+    GIVE AssetsState WITH out AS out, mode AS mode, quote AS quote, escape AS escape, blockStar AS
+        blockStar, pendingSpace AS pendingSpace, prevSig AS prevSig, prevWord AS prevWord,
+        pendingSlash AS pendingSlash, result AS result OF st END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION assetsStateWithResult TAKING st AS AssetsState AND result AS String GIVING
+    AssetsState.
+    GIVE AssetsState WITH out AS out OF st, mode AS mode OF st, quote AS quote OF st, escape AS
+        escape OF st, blockStar AS blockStar OF st, pendingSpace AS pendingSpace OF st, prevSig AS
+        prevSig OF st, prevWord AS prevWord OF st, pendingSlash AS pendingSlash OF st, result AS
+        result END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION assetsStateNextLine TAKING st AS AssetsState GIVING AssetsState.
+    LET mode2 BE IF mode OF st IS EQUAL TO "linecomment" THEN "normal" OTHERWISE mode OF st END IF.
+    GIVE assetsStateCore(st, "", mode2, quote OF st, escape OF st, blockStar OF st, FALSE,
+        prevSig OF st, prevWord OF st, FALSE).
+END FUNCTION.
+
+DEFINE FUNCTION assetsIsWhitespace TAKING c AS String GIVING Bool.
+    IF strLength(c) IS EQUAL TO 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET n BE charCode(c).
+        GIVE n IS EQUAL TO 32 OR n IS EQUAL TO 9 OR n IS EQUAL TO 10 OR n IS EQUAL TO 11 OR n IS
+            EQUAL TO 12 OR n IS EQUAL TO 13.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsIsOmitChar TAKING c AS String AND cssOnly AS Bool GIVING Bool.
+    IF strLength(c) IS EQUAL TO 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET n BE charCode(c).
+        GIVE n IS EQUAL TO 59 OR n IS EQUAL TO 44 OR n IS EQUAL TO 40 OR n IS EQUAL TO 41 OR n IS
+            EQUAL TO 91 OR n IS EQUAL TO 93 OR (NOT cssOnly AND (n IS EQUAL TO 123 OR n IS EQUAL
+            TO 125)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsEmitSpace TAKING st AS AssetsState AND nextChar AS String AND cssOnly AS Bool
+    GIVING AssetsState.
+    IF NOT (pendingSpace OF st) THEN
+        GIVE st.
+    OTHERWISE
+        LET out BE out OF st.
+        IF strLength(out) IS EQUAL TO 0 OR assetsIsOmitChar(nextChar, cssOnly) OR
+            assetsIsOmitChar(prevSig OF st, cssOnly) THEN
+            GIVE assetsStateCore(st, out, mode OF st, quote OF st, escape OF st, blockStar OF st,
+                FALSE, prevSig OF st, prevWord OF st, pendingSlash OF st).
+        OTHERWISE
+            GIVE assetsStateCore(st, out JOINED WITH " ", mode OF st, quote OF st, escape OF st,
+                blockStar OF st, FALSE, prevSig OF st, prevWord OF st, pendingSlash OF st).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsIsWordChar TAKING c AS String GIVING Bool.
+    IF strLength(c) IS EQUAL TO 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET n BE charCode(c).
+        GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 65 AND n IS AT MOST 90) OR
+            (n IS AT LEAST 97 AND n IS AT MOST 122) OR n IS EQUAL TO 95 OR n IS EQUAL TO 36.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsPrevWordNext TAKING st AS AssetsState AND c AS String GIVING String.
+    IF assetsIsWordChar(c) THEN
+        IF assetsIsWordChar(prevSig OF st) THEN
+            GIVE prevWord OF st JOINED WITH c.
+        OTHERWISE
+            GIVE c.
+        END IF.
+    OTHERWISE
+        GIVE "".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsAppendChar TAKING st AS AssetsState AND c AS String AND cssOnly AS Bool GIVING
+    AssetsState.
+    LET st1 BE assetsEmitSpace(st, c, cssOnly).
+    LET out BE out OF st1 JOINED WITH c.
+    LET word BE IF cssOnly THEN "" OTHERWISE assetsPrevWordNext(st1, c) END IF.
+    GIVE assetsStateCore(st1, out, mode OF st1, quote OF st1, escape OF st1, blockStar OF st1,
+        FALSE, c, word, FALSE).
+END FUNCTION.
+
+DEFINE FUNCTION assetsAppendLine TAKING acc AS String AND line AS String GIVING String.
+    IF strLength(acc) IS EQUAL TO 0 THEN
+        GIVE line.
+    OTHERWISE
+        GIVE acc JOINED WITH "\n" JOINED WITH line.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsCssNormalChar TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    IF c IS EQUAL TO charFromCode(39) OR c IS EQUAL TO charFromCode(34) THEN
+        LET st1 BE assetsAppendChar(st, c, TRUE).
+        GIVE assetsStateCore(st1, out OF st1, "string", c, FALSE, FALSE, FALSE, c, "", FALSE).
+    OTHERWISE
+    IF assetsIsWhitespace(c) THEN
+        GIVE assetsStateCore(st, out OF st, mode OF st, quote OF st, escape OF st, blockStar OF st,
+            TRUE, prevSig OF st, prevWord OF st, pendingSlash OF st).
+    OTHERWISE
+        GIVE assetsAppendChar(st, c, TRUE).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsCssCharStep TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    IF mode OF st IS EQUAL TO "block" THEN
+        GIVE assetsCssBlockChar(st, c).
+    OTHERWISE
+    IF mode OF st IS EQUAL TO "string" THEN
+        GIVE assetsCssStringChar(st, c).
+    OTHERWISE
+        GIVE assetsCssNormalStep(st, c).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsCssBlockChar TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    IF c IS EQUAL TO "*" THEN
+        GIVE assetsStateCore(st, out OF st, mode OF st, quote OF st, escape OF st, TRUE,
+            pendingSpace OF st, prevSig OF st, prevWord OF st, pendingSlash OF st).
+    OTHERWISE
+    IF c IS EQUAL TO "/" AND blockStar OF st THEN
+        GIVE assetsStateCore(st, out OF st, "normal", "", FALSE, FALSE, TRUE, prevSig OF st,
+            prevWord OF st, FALSE).
+    OTHERWISE
+        GIVE assetsStateCore(st, out OF st, mode OF st, quote OF st, escape OF st, FALSE,
+            pendingSpace OF st, prevSig OF st, prevWord OF st, pendingSlash OF st).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsCssStringChar TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    LET out BE out OF st JOINED WITH c.
+    IF escape OF st THEN
+        GIVE assetsStateCore(st, out, "string", quote OF st, FALSE, FALSE, FALSE, prevSig OF st,
+            prevWord OF st, FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO charFromCode(92) THEN
+        GIVE assetsStateCore(st, out, "string", quote OF st, TRUE, FALSE, FALSE, prevSig OF st,
+            prevWord OF st, FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO quote OF st THEN
+        GIVE assetsStateCore(st, out, "normal", "", FALSE, FALSE, FALSE, c, "", FALSE).
+    OTHERWISE
+        GIVE assetsStateCore(st, out, "string", quote OF st, FALSE, FALSE, FALSE, prevSig OF st,
+            prevWord OF st, FALSE).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsCssNormalStep TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    IF pendingSlash OF st THEN
+        IF c IS EQUAL TO "*" THEN
+            GIVE assetsStateCore(st, out OF st, "block", "", FALSE, FALSE, TRUE, prevSig OF st,
+                prevWord OF st, FALSE).
+        OTHERWISE
+            LET st1 BE assetsAppendChar(assetsStateCore(st, out OF st, mode OF st, quote OF st,
+                escape OF st, blockStar OF st, pendingSpace OF st, prevSig OF st, prevWord OF st,
+                FALSE), "/", TRUE).
+            GIVE assetsCssNormalChar(st1, c).
+        END IF.
+    OTHERWISE
+    IF c IS EQUAL TO "/" THEN
+        GIVE assetsStateCore(st, out OF st, mode OF st, quote OF st, escape OF st, blockStar OF st,
+            pendingSpace OF st, prevSig OF st, prevWord OF st, TRUE).
+    OTHERWISE
+        GIVE assetsCssNormalChar(st, c).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsCssLineStep TAKING st AS AssetsState AND line AS String GIVING AssetsState.
+    LET st0 BE assetsStateNextLine(st).
+    LET st1 BE arrayFold(WITH acc AS AssetsState AND c AS String GIVE assetsCssCharStep(acc, c),
+        st0, arrayNew(strChars(line))).
+    LET st2 BE IF pendingSlash OF st1 THEN assetsAppendChar(assetsStateCore(st1, out OF st1, mode OF
+        st1, quote OF st1, escape OF st1, blockStar OF st1, pendingSpace OF st1, prevSig OF st1,
+        prevWord OF st1, FALSE), "/", TRUE) OTHERWISE st1 END IF.
+    LET out BE out OF st2.
+    LET keep BE strLength(out) IS GREATER THAN 0 OR mode OF st2 IS EQUAL TO "string".
+    LET result2 BE IF keep THEN assetsAppendLine(result OF st2, out) OTHERWISE result OF st2 END IF.
+    GIVE assetsStateWithResult(assetsStateCore(st2, "", mode OF st2, quote OF st2, escape OF st2,
+        blockStar OF st2, FALSE, prevSig OF st2, prevWord OF st2, FALSE), result2).
+END FUNCTION.
+
+DEFINE FUNCTION assetsMinifyCss TAKING text AS String GIVING String.
+    IF strLength(text) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET lines BE splitLines(text).
+        LET st BE arrayFold(WITH acc AS AssetsState AND line AS String GIVE assetsCssLineStep(acc,
+            line), assetsStateNew(), arrayNew(lines)).
+        GIVE result OF st.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsJsRegexAllowed TAKING st AS AssetsState GIVING Bool.
+    LET ps BE prevSig OF st.
+    IF strLength(ps) IS EQUAL TO 0 THEN
+        GIVE TRUE.
+    OTHERWISE
+    IF elem(charCode(ps), [40, 44, 61, 58, 91, 33, 38, 124, 63, 123, 125, 59, 43, 45, 42, 37, 94,
+        126, 60, 62]) THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE elem(prevWord OF st, ["return", "case", "throw", "typeof", "delete", "void", "in",
+            "of", "instanceof", "new", "do", "else", "yield", "await"]).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsJsBlockChar TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    IF c IS EQUAL TO "*" THEN
+        GIVE assetsStateCore(st, out OF st, mode OF st, quote OF st, escape OF st, TRUE,
+            pendingSpace OF st, prevSig OF st, prevWord OF st, pendingSlash OF st).
+    OTHERWISE
+    IF c IS EQUAL TO "/" AND blockStar OF st THEN
+        GIVE assetsStateCore(st, out OF st, "normal", "", FALSE, FALSE, TRUE, prevSig OF st,
+            prevWord OF st, FALSE).
+    OTHERWISE
+        GIVE assetsStateCore(st, out OF st, mode OF st, quote OF st, escape OF st, FALSE,
+            pendingSpace OF st, prevSig OF st, prevWord OF st, pendingSlash OF st).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsJsQuotedChar TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    LET out BE out OF st JOINED WITH c.
+    IF escape OF st THEN
+        GIVE assetsStateCore(st, out, mode OF st, quote OF st, FALSE, FALSE, FALSE, prevSig OF st,
+            prevWord OF st, FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO charFromCode(92) THEN
+        GIVE assetsStateCore(st, out, mode OF st, quote OF st, TRUE, FALSE, FALSE, prevSig OF st,
+            prevWord OF st, FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO quote OF st THEN
+        GIVE assetsStateCore(st, out, "normal", "", FALSE, FALSE, FALSE, c, "", FALSE).
+    OTHERWISE
+        GIVE assetsStateCore(st, out, mode OF st, quote OF st, FALSE, FALSE, FALSE, prevSig OF st,
+            prevWord OF st, FALSE).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsJsRegexChar TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    LET out BE out OF st JOINED WITH c.
+    IF escape OF st THEN
+        GIVE assetsStateCore(st, out, "regex", quote OF st, FALSE, blockStar OF st, FALSE,
+            prevSig OF st, prevWord OF st, FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO charFromCode(92) THEN
+        GIVE assetsStateCore(st, out, "regex", quote OF st, TRUE, blockStar OF st, FALSE, prevSig OF
+            st, prevWord OF st, FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO "[" AND NOT blockStar OF st THEN
+        GIVE assetsStateCore(st, out, "regex", quote OF st, FALSE, TRUE, FALSE, prevSig OF st,
+            prevWord OF st, FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO "]" AND blockStar OF st THEN
+        GIVE assetsStateCore(st, out, "regex", quote OF st, FALSE, FALSE, FALSE, prevSig OF st,
+            prevWord OF st, FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO "/" AND NOT blockStar OF st THEN
+        GIVE assetsStateCore(st, out, "normal", "", FALSE, FALSE, FALSE, "/", "", FALSE).
+    OTHERWISE
+        GIVE assetsStateCore(st, out, "regex", quote OF st, FALSE, blockStar OF st, FALSE,
+            prevSig OF st, prevWord OF st, FALSE).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsJsNormalChar TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    IF c IS EQUAL TO charFromCode(39) OR c IS EQUAL TO charFromCode(34) THEN
+        LET st1 BE assetsAppendChar(st, c, FALSE).
+        GIVE assetsStateCore(st1, out OF st1, "string", c, FALSE, FALSE, FALSE, c, "", FALSE).
+    OTHERWISE
+    IF c IS EQUAL TO charFromCode(96) THEN
+        LET st1 BE assetsAppendChar(st, c, FALSE).
+        GIVE assetsStateCore(st1, out OF st1, "template", c, FALSE, FALSE, FALSE, c, "", FALSE).
+    OTHERWISE
+    IF assetsIsWhitespace(c) THEN
+        GIVE assetsStateCore(st, out OF st, mode OF st, quote OF st, escape OF st, blockStar OF st,
+            TRUE, prevSig OF st, prevWord OF st, pendingSlash OF st).
+    OTHERWISE
+        GIVE assetsAppendChar(st, c, FALSE).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsJsResolveSlash TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    LET st0 BE assetsStateCore(st, out OF st, mode OF st, quote OF st, escape OF st, blockStar OF
+        st, pendingSpace OF st, prevSig OF st, prevWord OF st, FALSE).
+    IF assetsJsRegexAllowed(st0) THEN
+        LET st1 BE assetsEmitSpace(st0, "/", FALSE).
+        LET st2 BE assetsStateCore(st1, out OF st1 JOINED WITH "/", "regex", "", FALSE, FALSE,
+            FALSE, "/", "", FALSE).
+        GIVE assetsJsRegexChar(st2, c).
+    OTHERWISE
+        LET st1 BE assetsAppendChar(st0, "/", FALSE).
+        GIVE assetsJsNormalChar(st1, c).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsJsNormalStep TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    IF pendingSlash OF st THEN
+        IF c IS EQUAL TO "/" THEN
+            GIVE assetsStateCore(st, out OF st, "linecomment", "", FALSE, FALSE, FALSE,
+                prevSig OF st, prevWord OF st, FALSE).
+        OTHERWISE
+        IF c IS EQUAL TO "*" THEN
+            GIVE assetsStateCore(st, out OF st, "block", "", FALSE, FALSE, TRUE, prevSig OF st,
+                prevWord OF st, FALSE).
+        OTHERWISE
+            GIVE assetsJsResolveSlash(st, c).
+        END IF.
+        END IF.
+    OTHERWISE
+    IF c IS EQUAL TO "/" THEN
+        GIVE assetsStateCore(st, out OF st, mode OF st, quote OF st, escape OF st, blockStar OF st,
+            pendingSpace OF st, prevSig OF st, prevWord OF st, TRUE).
+    OTHERWISE
+        GIVE assetsJsNormalChar(st, c).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsJsCharStep TAKING st AS AssetsState AND c AS String GIVING AssetsState.
+    IF mode OF st IS EQUAL TO "block" THEN
+        GIVE assetsJsBlockChar(st, c).
+    OTHERWISE
+    IF mode OF st IS EQUAL TO "string" OR mode OF st IS EQUAL TO "template" THEN
+        GIVE assetsJsQuotedChar(st, c).
+    OTHERWISE
+    IF mode OF st IS EQUAL TO "regex" THEN
+        GIVE assetsJsRegexChar(st, c).
+    OTHERWISE
+    IF mode OF st IS EQUAL TO "linecomment" THEN
+        GIVE st.
+    OTHERWISE
+        GIVE assetsJsNormalStep(st, c).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsJsLineStep TAKING st AS AssetsState AND line AS String GIVING AssetsState.
+    LET st0 BE assetsStateNextLine(st).
+    LET st1 BE arrayFold(WITH acc AS AssetsState AND c AS String GIVE assetsJsCharStep(acc, c), st0,
+        arrayNew(strChars(line))).
+    LET st2 BE IF pendingSlash OF st1 THEN assetsAppendChar(assetsStateCore(st1, out OF st1, mode OF
+        st1, quote OF st1, escape OF st1, blockStar OF st1, pendingSpace OF st1, prevSig OF st1,
+        prevWord OF st1, FALSE), "/", FALSE) OTHERWISE st1 END IF.
+    LET result2 BE assetsAppendLine(result OF st2, out OF st2).
+    GIVE assetsStateWithResult(assetsStateCore(st2, "", mode OF st2, quote OF st2, escape OF st2,
+        blockStar OF st2, FALSE, prevSig OF st2, prevWord OF st2, FALSE), result2).
+END FUNCTION.
+
+DEFINE FUNCTION assetsMinifyJs TAKING text AS String GIVING String.
+    IF strLength(text) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET lines BE splitLines(text).
+        LET st BE arrayFold(WITH acc AS AssetsState AND line AS String GIVE assetsJsLineStep(acc,
+            line), assetsStateNew(), arrayNew(lines)).
+        GIVE result OF st.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsMediaType TAKING path AS String GIVING String.
+    IF assetsEndsWith(path, ".css") THEN
+        GIVE "text/css; charset=utf-8".
+    OTHERWISE
+    IF assetsEndsWith(path, ".js") THEN
+        GIVE "application/javascript; charset=utf-8".
+    OTHERWISE
+        GIVE "".
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsMinifyForPath TAKING path AS String AND text AS String GIVING String.
+    IF assetsEndsWith(path, ".css") THEN
+        GIVE assetsMinifyCss(text).
+    OTHERWISE
+        GIVE assetsMinifyJs(text).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsEtag TAKING body AS String GIVING String.
+    LET bytes BE codecsUtf8Encode(body).
+    LET hex BE hashlibSha256HexFromBytes(bytes).
+    GIVE charFromCode(34) JOINED WITH strSlice(hex, 0, 32) JOINED WITH charFromCode(34).
+END FUNCTION.
+
+DEFINE FUNCTION assetsEnabledFromValue TAKING value AS Option<String> GIVING Bool.
+    CONSIDER value
+        WHEN None
+            GIVE TRUE.
+        WHEN Some(v)
+            GIVE NOT (v IS EQUAL TO "0" OR v IS EQUAL TO "false" OR v IS EQUAL TO "no").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION assetsEnabled GIVING Bool.
+    LET raw BE envVar("MATURA_LOL_MINIFY_ASSETS").
+    IF strLength(raw) IS EQUAL TO 0 THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE assetsEnabledFromValue(Some(raw)).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION assetsFiles TAKING root AS String GIVING List<String>.
+    IF NOT pathExists(root) THEN
+        GIVE Nil.
+    OTHERWISE
+        LET names BE listDir(root).
+        GIVE assetsFilesLoop(root, names, Nil).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION assetsFilesLoop TAKING root AS String AND names AS List<String> AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER names
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(name, rest)
+            IF assetsEndsWith(name, ".css") OR assetsEndsWith(name, ".js") THEN
+                GIVE assetsFilesLoop(root, rest, Cons(root JOINED WITH "/" JOINED WITH name, acc)).
+            OTHERWISE
+                GIVE assetsFilesLoop(root, rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION assetsMinified TAKING path AS String GIVING (String, String).
+    LET source BE readFile(path).
+    LET body BE assetsMinifyForPath(path, source).
+    GIVE (body, assetsEtag(body)).
+END FUNCTION.

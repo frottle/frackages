@@ -126,6 +126,7 @@ Container tooling:
 - `dedup` - duplicate paper detection from shared normalized question-text hashes with containment, variant, and vocational-bank guards
 - `front` - front-proxy rate-limit rules, no-cache prefixes, endpoints, and response constants
 - `solutions` - per-paper JSON storage for AI-generated solutions, atomic save, solved/unsolvable entries, and paper ID listing
+- `assets` - CSS/JS asset minification, media types, file listing, and strong ETags
 
 ## Install
 
