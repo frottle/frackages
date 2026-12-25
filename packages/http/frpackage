@@ -1,0 +1,5 @@
+name: http
+license: AGPL-3.0-or-later
+entry: http.fr
+sources: http.fr
+description: HTTP status text/class helpers and case-insensitive header parsing/rendering

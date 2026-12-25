@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// http - HTTP status helpers and header parsing/rendering in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. http.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION httpLookupStatus TAKING code AS Int AND pairs AS List<(Int, String)> GIVING
+    Option<String>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((c, text), rest)
+            IF c IS EQUAL TO code THEN
+                GIVE Some(text).
+            OTHERWISE
+                GIVE httpLookupStatus(code, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION httpStatusText TAKING code AS Int GIVING String.
+    CONSIDER httpLookupStatus(code, [(100, "Continue"), (101, "Switching Protocols"), (200, "OK"),
+        (201, "Created"), (202, "Accepted"), (204, "No Content"), (206, "Partial Content"), (301,
+        "Moved Permanently"), (302, "Found"), (303, "See Other"), (304, "Not Modified"), (307,
+        "Temporary Redirect"), (308, "Permanent Redirect"), (400, "Bad Request"), (401,
+        "Unauthorized"), (403, "Forbidden"), (404, "Not Found"), (405, "Method Not Allowed"), (
+        409, "Conflict"), (410, "Gone"), (413, "Payload Too Large"), (415,
+        "Unsupported Media Type"), (418, "I'm a Teapot"), (422, "Unprocessable Entity"), (429,
+        "Too Many Requests"), (500, "Internal Server Error"), (501, "Not Implemented"), (502,
+        "Bad Gateway"), (503, "Service Unavailable"), (504, "Gateway Timeout")])
+        WHEN Some(text)
+            GIVE text.
+        WHEN None
+            GIVE "Unknown".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION httpStatusClass TAKING code AS Int GIVING Int.
+    GIVE code DIVIDED BY 100.
+END FUNCTION.
+
+DEFINE FUNCTION httpIsSuccess TAKING code AS Int GIVING Bool.
+    GIVE httpStatusClass(code) IS EQUAL TO 2.
+END FUNCTION.
+
+DEFINE FUNCTION httpIsRedirect TAKING code AS Int GIVING Bool.
+    GIVE httpStatusClass(code) IS EQUAL TO 3.
+END FUNCTION.
+
+DEFINE FUNCTION httpIsClientError TAKING code AS Int GIVING Bool.
+    GIVE httpStatusClass(code) IS EQUAL TO 4.
+END FUNCTION.
+
+DEFINE FUNCTION httpIsServerError TAKING code AS Int GIVING Bool.
+    GIVE httpStatusClass(code) IS EQUAL TO 5.
+END FUNCTION.
+
+DEFINE FUNCTION httpLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION httpTrimLeft TAKING s AS String AND i AS Int GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n" THEN
+            GIVE httpTrimLeft(s, i PLUS 1).
+        OTHERWISE
+            GIVE strSlice(s, i, strLength(s)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION httpTrimRight TAKING s AS String AND n AS Int GIVING String.
+    LET limit BE IF n IS GREATER THAN strLength(s) THEN strLength(s) OTHERWISE n END IF.
+    IF limit IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, limit MINUS 1, limit).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n" THEN
+            GIVE httpTrimRight(s, limit MINUS 1).
+        OTHERWISE
+            GIVE strSlice(s, 0, limit).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION httpTrim TAKING s AS String GIVING String.
+    LET left BE httpTrimLeft(s, 0).
+    GIVE httpTrimRight(left, strLength(left)).
+END FUNCTION.
+
+DEFINE FUNCTION httpFindColon TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ":" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE httpFindColon(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION httpParseLine TAKING line AS String GIVING Option<(String, String)>.
+    LET colon BE httpFindColon(line, 0).
+    IF colon IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET name BE httpTrim(strSlice(line, 0, colon)).
+        IF strLength(name) IS EQUAL TO 0 THEN
+            GIVE None.
+        OTHERWISE
+            LET value BE httpTrim(strSlice(line, colon PLUS 1, strLength(line))).
+            GIVE Some((name, value)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION httpFindNewlineFrom TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "\n" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE httpFindNewlineFrom(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION httpSplitLinesLoop TAKING s AS String AND start AS Int GIVING List<String>.
+    LET nl BE httpFindNewlineFrom(s, start).
+    IF nl IS LESS THAN 0 THEN
+        GIVE [strSlice(s, start, strLength(s))].
+    OTHERWISE
+        GIVE Cons(strSlice(s, start, nl), httpSplitLinesLoop(s, nl PLUS 1)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION httpSplitLines TAKING s AS String GIVING List<String>.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE httpSplitLinesLoop(s, 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION httpParseHeadersLoop TAKING lines AS List<String> AND acc AS List<(String, String)>
+    GIVING List<(String, String)>.
+    CONSIDER lines
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(line, rest)
+            LET cleaned BE httpTrimRight(line, strLength(line)).
+            CONSIDER httpParseLine(cleaned)
+                WHEN Some(h)
+                    GIVE httpParseHeadersLoop(rest, Cons(h, acc)).
+                WHEN None
+                    GIVE httpParseHeadersLoop(rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION httpParseHeaders TAKING text AS String GIVING List<(String, String)>.
+    GIVE httpParseHeadersLoop(httpSplitLines(text), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION httpHeader TAKING headers AS List<(String, String)> AND name AS String GIVING
+    Option<String>.
+    LET want BE httpLower(name).
+    CONSIDER headers
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF httpLower(k) IS EQUAL TO want THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE httpHeader(rest, name).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION httpHeaderOr TAKING headers AS List<(String, String)> AND name AS String AND
+    fallback AS String GIVING String.
+    CONSIDER httpHeader(headers, name)
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION httpHasHeader TAKING headers AS List<(String, String)> AND name AS String GIVING
+    Bool.
+    CONSIDER httpHeader(headers, name)
+        WHEN Some(ANY)
+            GIVE TRUE.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION httpRenderHeadersLoop TAKING headers AS List<(String, String)> GIVING String.
+    CONSIDER headers
+        WHEN []
+            GIVE "".
+        WHEN Cons((k, v), rest)
+            GIVE k JOINED WITH ": " JOINED WITH v JOINED WITH "\r\n" JOINED WITH
+                httpRenderHeadersLoop(rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION httpRenderHeaders TAKING headers AS List<(String, String)> GIVING String.
+    GIVE httpRenderHeadersLoop(headers).
+END FUNCTION.
