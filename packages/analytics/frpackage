@@ -1,0 +1,5 @@
+name: analytics
+license: AGPL-3.0-or-later
+entry: analytics.fr
+sources: analytics.fr
+description: coarse analytics section bucketing, bot detection, and in-memory usage counters

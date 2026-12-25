@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// analytics - coarse section bucketing, bot detection, and in-memory usage counters.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. analytics.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD AnalyticsBucket WITH
+    day AS String,
+    section AS String,
+    views AS Int,
+    searches AS Int,
+    bot_views AS Int
+END RECORD.
+
+DEFINE RECORD AnalyticsState WITH
+    buckets AS List<AnalyticsBucket>,
+    unique AS List<(String, String)>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION analyticsStartsWithAny TAKING s AS String AND prefixes AS List<String> GIVING Bool.
+    GIVE any(WITH p AS String GIVE strStartsWith(s, p), prefixes).
+END FUNCTION.
+
+DEFINE FUNCTION analyticsEndsWithAny TAKING s AS String AND exts AS List<String> GIVING Bool.
+    GIVE any(WITH e AS String GIVE analyticsEndsWith(s, e), exts).
+END FUNCTION.
+
+DEFINE FUNCTION analyticsEndsWith TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION analyticsSectionPairs GIVING List<(String, String)>.
+    GIVE [("/api/search", "search-api"), ("/api/", "api"), ("/mcp", "api"), ("/question/",
+        "question"), ("/paper/", "paper"), ("/browse", "browse"), ("/statystyka", "statystyka"),
+        ("/source/", "source"), ("/img/", "assets"), ("/fonts/", "assets"), ("/pdf/", "pdf"),
+        ("/sitemap", "meta"), ("/robots.txt", "meta"), ("/llms.txt", "meta"), ("/agents.md",
+        "meta"), ("/about", "meta"), ("/docs", "meta"), ("/privacy", "meta"), ("/terms", "meta"),
+        ("/api/openapi.json", "meta"), ("/openapi.json", "meta")].
+END FUNCTION.
+
+DEFINE FUNCTION analyticsSectionPrefixLoop TAKING path AS String AND pairs AS
+    List<(String, String)> GIVING Option<String>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((prefix, section), rest)
+            IF strStartsWith(path, prefix) THEN
+                GIVE Some(section).
+            OTHERWISE
+                GIVE analyticsSectionPrefixLoop(path, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION analyticsSection TAKING path AS String GIVING String.
+    CONSIDER analyticsSectionPrefixLoop(path, analyticsSectionPairs())
+        WHEN Some(s)
+            GIVE s.
+        WHEN None
+            IF analyticsEndsWithAny(path, [".css", ".js", ".svg", ".png", ".ico", ".woff", ".woff2",
+                ".webmanifest"]) THEN
+                GIVE "assets".
+            OTHERWISE
+                IF path IS EQUAL TO "/" OR strLength(path) IS EQUAL TO 0 THEN
+                    GIVE "home".
+                OTHERWISE
+                    GIVE "other".
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION analyticsBotMarkers GIVING List<String>.
+    GIVE ["bot", "crawl", "spider", "slurp", "scrape", "fetch", "archiver", "headless", "phantomjs",
+        "lighthouse", "pagespeed", "preview", "monitor", "uptime", "pingdom", "validator", "feed",
+        "rss", "facebookexternalhit", "meta-externalagent", "embedly", "skypeuripreview",
+        "google-inspectiontool", "googleother", "mediapartners", "adsbot", "ia_archiver",
+        "anthropic",
+        "claude", "openai", "chatgpt", "perplexity", "mistral", "cohere", "bytespider", "ccbot",
+        "diffbot", "petalbot", "semrush", "ahrefs", "mj12", "dataforseo", "serpstat", "yandex",
+        "baidu", "sogou", "curl", "wget", "python", "httpx", "aiohttp", "requests", "go-http",
+        "java/", "okhttp", "libwww", "node-fetch", "axios", "undici", "postman", "insomnia",
+        "httpie", "scrapy", "playwright", "puppeteer", "selenium"].
+END FUNCTION.
+
+DEFINE FUNCTION analyticsLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION analyticsTrim TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c0 BE strSlice(s, 0, 1).
+        LET cl BE strSlice(s, n MINUS 1, n).
+        IF c0 IS EQUAL TO " " OR c0 IS EQUAL TO "\t" OR c0 IS EQUAL TO "\r" OR c0 IS EQUAL TO
+            "\n" THEN
+            GIVE analyticsTrim(strSlice(s, 1, n)).
+        OTHERWISE
+        IF cl IS EQUAL TO " " OR cl IS EQUAL TO "\t" OR cl IS EQUAL TO "\r" OR cl IS EQUAL TO
+            "\n" THEN
+            GIVE analyticsTrim(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION analyticsIsBotOpt TAKING ua AS Option<String> GIVING Bool.
+    LET raw BE CONSIDER ua WHEN Some(s) GIVE s WHEN None GIVE "" END CONSIDER.
+    LET low BE analyticsLower(analyticsTrim(raw)).
+    IF NOT strStartsWith(low, "mozilla/") AND NOT strStartsWith(low, "opera/") THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE any(WITH m AS String GIVE strContains(low, m), analyticsBotMarkers()).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION analyticsIsBot TAKING ua AS String GIVING Bool.
+    GIVE analyticsIsBotOpt(Some(ua)).
+END FUNCTION.
+
+DEFINE FUNCTION analyticsStateNew GIVING AnalyticsState.
+    GIVE AnalyticsState WITH buckets AS Nil, unique AS Nil END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION analyticsBumpBucketLoop TAKING buckets AS List<AnalyticsBucket> AND day AS String
+    AND section AS String AND bot AS Bool AND isSearch AS Bool AND acc AS List<AnalyticsBucket>
+    GIVING List<AnalyticsBucket>.
+    CONSIDER buckets
+        WHEN []
+            LET views BE IF bot THEN 0 OTHERWISE 1 END IF.
+            LET searches BE IF bot THEN 0 OTHERWISE IF isSearch THEN 1 OTHERWISE 0 END IF END IF.
+            LET bots BE IF bot THEN 1 OTHERWISE 0 END IF.
+            GIVE reverse(Cons(AnalyticsBucket WITH day AS day, section AS section, views AS views,
+                searches AS searches, bot_views AS bots END WITH, acc)).
+        WHEN Cons(b, rest)
+            IF day OF b IS EQUAL TO day AND section OF b IS EQUAL TO section THEN
+                LET nb BE AnalyticsBucket WITH day AS day OF b, section AS section OF b, views AS
+                    views OF b PLUS (IF bot THEN 0 OTHERWISE 1 END IF), searches AS searches OF b
+                    PLUS (IF bot THEN 0 OTHERWISE IF isSearch THEN 1 OTHERWISE 0 END IF END IF),
+                    bot_views AS bot_views OF b PLUS (IF bot THEN 1 OTHERWISE 0 END IF) END WITH.
+                GIVE reverse(append(acc, Cons(nb, rest))).
+            OTHERWISE
+                GIVE analyticsBumpBucketLoop(rest, day, section, bot, isSearch, Cons(b, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION analyticsRecord TAKING st AS AnalyticsState AND day AS String AND path AS String AND
+    ip AS String AND isSearch AS Bool AND ua AS Option<String> GIVING AnalyticsState.
+    LET sec0 BE analyticsSection(path).
+    LET sec BE IF (path IS EQUAL TO "/" OR strLength(path) IS EQUAL TO 0) AND isSearch THEN "search"
+        OTHERWISE sec0 END IF.
+    IF sec IS EQUAL TO "assets" THEN
+        GIVE st.
+    OTHERWISE
+        LET bot BE analyticsIsBotOpt(ua).
+        LET buckets2 BE analyticsBumpBucketLoop(buckets OF st, day, sec, bot, isSearch, Nil).
+        LET unique2 BE IF NOT bot AND strLength(ip) IS GREATER THAN 0 AND NOT elem((day, ip),
+            unique OF st) THEN append(unique OF st, [(day, ip)]) OTHERWISE unique OF st END IF.
+        GIVE AnalyticsState WITH buckets AS buckets2, unique AS unique2 END WITH.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION analyticsBucketGet TAKING st AS AnalyticsState AND day AS String AND section AS
+    String GIVING Option<AnalyticsBucket>.
+    CONSIDER buckets OF st
+        WHEN []
+            GIVE None.
+        WHEN Cons(b, rest)
+            IF day OF b IS EQUAL TO day AND section OF b IS EQUAL TO section THEN
+                GIVE Some(b).
+            OTHERWISE
+                GIVE analyticsBucketGet(AnalyticsState WITH buckets AS rest, unique AS unique OF st
+                    END WITH, day, section).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION analyticsUniqueCount TAKING st AS AnalyticsState GIVING Int.
+    GIVE length(unique OF st).
+END FUNCTION.

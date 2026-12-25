@@ -113,6 +113,7 @@ Container tooling:
 - `source_policy` - public/full source visibility, link labels, and hidden mirrored-image path policy
 - `highlight` - Elasticsearch-style highlighted fragments around prefix matches with HTML escaping and middle cropping
 - `ocr` - OCR text-layer checks for control-character garbage, shifted-font decoding, and noise-only pages
+- `analytics` - coarse section bucketing, bot detection, and pure in-memory usage counters
 
 ## Install
 
