@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// answers - answer-key letter extraction and section lookup helpers.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. answers.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION answersEndsWith TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersTrim TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c0 BE strSlice(s, 0, 1).
+        LET cl BE strSlice(s, n MINUS 1, n).
+        IF c0 IS EQUAL TO " " OR c0 IS EQUAL TO "\t" OR c0 IS EQUAL TO "\r" OR c0 IS EQUAL TO
+            "\n" THEN
+            GIVE answersTrim(strSlice(s, 1, n)).
+        OTHERWISE
+        IF cl IS EQUAL TO " " OR cl IS EQUAL TO "\t" OR cl IS EQUAL TO "\r" OR cl IS EQUAL TO
+            "\n" THEN
+            GIVE answersTrim(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION answersUpper TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 97 AND n IS AT MOST 122 THEN acc JOINED WITH charFromCode(n MINUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION answersFindCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE answersFindCharFrom(s, ch, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersFindLastChar TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE answersFindLastChar(s, ch, i MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersReplaceDashes TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS EQUAL
+        TO 8211 OR n IS EQUAL TO 8212 THEN acc JOINED WITH "-" OTHERWISE acc JOINED WITH c END IF.
+        END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION answersIsAtomChar TAKING c AS String GIVING Bool.
+    GIVE elem(c, ["A", "B", "C", "D", "E", "F", "G", "H", "T", "F", "N", "P"]).
+END FUNCTION.
+
+DEFINE FUNCTION answersIsDigitChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+END FUNCTION.
+
+DEFINE FUNCTION answersIsAtomOnly TAKING s AS String GIVING Bool.
+    IF strLength(s) IS NOT EQUAL TO 1 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE answersIsAtomChar(s).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersLastLineLoop TAKING lines AS List<String> AND last AS String GIVING String.
+    CONSIDER lines
+        WHEN []
+            GIVE last.
+        WHEN Cons(l, rest)
+            LET t BE answersTrim(l).
+            IF strLength(t) IS EQUAL TO 0 THEN
+                GIVE answersLastLineLoop(rest, last).
+            OTHERWISE
+                GIVE answersLastLineLoop(rest, t).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION answersLastLine TAKING s AS String GIVING String.
+    GIVE answersLastLineLoop(splitLines(s), "").
+END FUNCTION.
+
+DEFINE FUNCTION answersStripInlinePrefix TAKING line AS String GIVING String.
+    LET low BE answersLower(line).
+    IF strStartsWith(low, "poprawna odpowied") OR strStartsWith(low, "poprawne odpowied") OR
+        strStartsWith(low, "prawidlowa odpowied") OR strStartsWith(low, "odpowiedz") OR
+        strStartsWith(low, "odp") OR strStartsWith(low, "answer") THEN
+        LET colon BE answersFindCharFrom(line, ":", 0).
+        IF colon IS AT LEAST 0 THEN
+            GIVE answersTrim(strSlice(line, colon PLUS 1, strLength(line))).
+        OTHERWISE
+            GIVE line.
+        END IF.
+    OTHERWISE
+        GIVE line.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersStripSuffix TAKING line AS String GIVING String.
+    LET low BE answersLower(line).
+    IF strContains(low, "pkt") OR answersEndsWith(low, "p.") THEN
+        LET dash BE answersFindLastChar(line, "-", strLength(line) MINUS 1).
+        IF dash IS GREATER THAN 0 THEN
+            LET tail BE answersTrim(strSlice(line, dash PLUS 1, strLength(line))).
+            LET tailLow BE answersLower(tail).
+            IF answersStartsDigit(tailLow) AND (strContains(tailLow, "pkt") OR answersEndsWith(
+                tailLow, "p.")) THEN
+                GIVE answersTrim(strSlice(line, 0, dash)).
+            OTHERWISE
+                GIVE line.
+            END IF.
+        OTHERWISE
+            GIVE line.
+        END IF.
+    OTHERWISE
+        GIVE line.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersStartsDigit TAKING s AS String GIVING Bool.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE answersIsDigitChar(strSlice(s, 0, 1)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersSplitByLoop TAKING s AS String AND seps AS List<String> AND start AS Int AND
+    i AS Int AND acc AS List<String> GIVING List<String>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE reverse(Cons(answersTrim(strSlice(s, start, strLength(s))), acc)).
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF elem(c, seps) THEN
+            GIVE answersSplitByLoop(s, seps, i PLUS 1, i PLUS 1, Cons(answersTrim(strSlice(s, start,
+                i)), acc)).
+        OTHERWISE
+            GIVE answersSplitByLoop(s, seps, start, i PLUS 1, acc).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersSplitBy TAKING s AS String AND seps AS List<String> GIVING List<String>.
+    GIVE answersSplitByLoop(s, seps, 0, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION answersStripDots TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS GREATER THAN 0 AND strSlice(s, n MINUS 1, n) IS EQUAL TO "." THEN
+        GIVE answersStripDots(strSlice(s, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersIsCompactTF TAKING s AS String GIVING Bool.
+    IF strLength(s) IS LESS THAN 2 OR strLength(s) IS GREATER THAN 8 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE elem(c, ["T", "F", "N", "P"]), strChars(s)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersIsCompactChoice TAKING s AS String GIVING Bool.
+    IF strLength(s) IS LESS THAN 2 OR strLength(s) IS GREATER THAN 5 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE elem(c, ["A", "B", "C", "D", "E", "F", "G", "H"]),
+            strChars(s)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersCharsJoined TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN c
+        OTHERWISE acc JOINED WITH ", " JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION answersNormalizeCombo TAKING seg AS String GIVING Option<String>.
+    LET compact BE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO " " OR c IS
+        EQUAL TO "-" OR c IS EQUAL TO "\t" THEN acc OTHERWISE acc JOINED WITH c END IF, "",
+        arrayNew(strChars(seg))).
+    IF strLength(compact) IS AT LEAST 2 AND strLength(compact) IS AT MOST 3 THEN
+        LET first BE strSlice(compact, 0, 1).
+        LET rest BE strSlice(compact, 1, strLength(compact)).
+        IF elem(first, ["A", "B", "C", "D", "E", "F", "G", "H"]) AND all(WITH c AS String GIVE
+            answersIsDigitChar(c), strChars(rest)) THEN
+            GIVE Some(compact).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersLubParse TAKING seg AS String GIVING Option<String>.
+    LET parts BE answersSplitBy(answersLower(seg), [" ", ","]).
+    IF NOT any(WITH p AS String GIVE p IS EQUAL TO "lub" OR p IS EQUAL TO "albo" OR p IS EQUAL TO
+        "or", parts) THEN
+        GIVE None.
+    OTHERWISE
+        LET letters BE filter(WITH p AS String GIVE strLength(p) IS EQUAL TO 1 AND
+            answersIsAtomChar(answersUpper(p)), parts).
+        IF length(letters) IS AT LEAST 2 THEN
+            GIVE Some(arrayFold(WITH acc AS String AND p AS String DO LET u BE answersUpper(p). GIVE
+                IF strLength(acc) IS EQUAL TO 0 THEN u OTHERWISE acc JOINED WITH ", " JOINED WITH u
+                END IF. END WITH, "", arrayNew(letters))).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersSegmentAnswer TAKING seg0 AS String GIVING Option<String>.
+    LET seg BE answersStripDots(answersTrim(seg0)).
+    IF strLength(seg) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+    IF answersIsAtomOnly(seg) THEN
+        GIVE Some(seg).
+    OTHERWISE
+        CONSIDER answersNormalizeCombo(seg)
+            WHEN Some(c)
+                GIVE Some(c).
+            WHEN None
+                CONSIDER answersLubParse(seg)
+                    WHEN Some(c)
+                        GIVE Some(c).
+                    WHEN None
+                        GIVE answersSegmentEndAtom(seg).
+                END CONSIDER.
+        END CONSIDER.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersSegmentEndAtom TAKING seg AS String GIVING Option<String>.
+    LET n BE strLength(seg).
+    IF n IS AT LEAST 1 THEN
+        LET last BE answersStripDots(answersTrim(strSlice(seg, n MINUS 1, n))).
+        IF answersIsAtomOnly(last) AND n IS AT LEAST 2 THEN
+            GIVE Some(last).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersParseBody TAKING body0 AS String GIVING Option<String>.
+    LET body BE answersTrim(answersReplaceDashes(body0)).
+    IF strLength(body) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+    IF answersIsAtomOnly(answersStripDots(body)) THEN
+        GIVE Some(answersStripDots(body)).
+    OTHERWISE
+    IF answersIsCompactTF(body) OR answersIsCompactChoice(body) THEN
+        GIVE Some(answersCharsJoined(body)).
+    OTHERWISE
+        LET segs BE answersSplitBy(body, [",", ";"]).
+        IF length(segs) IS GREATER THAN 1 THEN
+            GIVE answersParseSegments(segs, Nil).
+        OTHERWISE
+            CONSIDER answersSegmentAnswer(body)
+                WHEN Some(c)
+                    GIVE Some(c).
+                WHEN None
+                    GIVE None.
+            END CONSIDER.
+        END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersParseSegments TAKING segs AS List<String> AND acc AS List<String> GIVING
+    Option<String>.
+    CONSIDER segs
+        WHEN []
+            IF acc IS EQUAL TO Nil THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some(arrayFold(WITH out AS String AND c AS String GIVE IF strLength(out) IS
+                    EQUAL TO 0 THEN c OTHERWISE out JOINED WITH ", " JOINED WITH c END IF, "",
+                    arrayNew(reverse(acc)))).
+            END IF.
+        WHEN Cons(seg, rest)
+            CONSIDER answersSegmentAnswer(seg)
+                WHEN Some(c)
+                    GIVE answersParseSegments(rest, Cons(c, acc)).
+                WHEN None
+                    GIVE answersParseSegments(rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION answersExtractLetters TAKING text AS String GIVING Option<String>.
+    LET line0 BE answersLastLine(text).
+    IF strLength(line0) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET line1 BE answersStripInlinePrefix(line0).
+        LET line2 BE answersStripSuffix(line1).
+        GIVE answersParseBody(line2).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersParentNumber TAKING number AS String GIVING String.
+    LET dot BE answersFindCharFrom(number, ".", 0).
+    IF dot IS LESS THAN 0 THEN
+        GIVE number.
+    OTHERWISE
+        GIVE strSlice(number, 0, dot).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION answersLookupList TAKING keys AS List<(String, String)> AND number AS String GIVING
+    Option<String>.
+    CONSIDER keys
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO number THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE answersLookupList(rest, number).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION answersLookup TAKING keys AS List<(String, String)> AND number AS String GIVING
+    Option<String>.
+    CONSIDER answersLookupList(keys, number)
+        WHEN Some(v)
+            GIVE Some(v).
+        WHEN None
+            LET parent BE answersParentNumber(number).
+            CONSIDER answersLookupList(keys, parent)
+                WHEN Some(v)
+                    GIVE Some(v).
+                WHEN None
+                    IF strStartsWith(parent, "Z") AND strLength(parent) IS GREATER THAN 1 THEN
+                        GIVE answersLookupList(keys, strSlice(parent, 1, strLength(parent))).
+                    OTHERWISE
+                        GIVE None.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.

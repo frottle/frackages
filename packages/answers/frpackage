@@ -1,0 +1,5 @@
+name: answers
+license: AGPL-3.0-or-later
+entry: answers.fr
+sources: answers.fr
+description: answer-key letter extraction and section lookup fallback helpers

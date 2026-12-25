@@ -102,3 +102,4 @@ copied from them:
 - froshdb: original Frottle binary table format using memory-mapped fixed records and string blobs
 - normalize: port of matura.lol/search_matugen normalization rules and Polish cp1250 mojibake handling (AGPL-3.0-or-later)
 - inventory: port of matura.lol/search_matugen paper id inventory parsing (AGPL-3.0-or-later)
+- answers: port of matura.lol/search_matugen answer key extraction and lookup rules (AGPL-3.0-or-later)
