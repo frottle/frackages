@@ -79,3 +79,4 @@ copied from them:
 - struct: inspired by Python struct (PSF-2.0) and big/little-endian binary encoding
 - html: inspired by Python html (PSF-2.0) and HTML entity/tag handling
 - shutil: inspired by Python shutil/os (PSF-2.0) and filesystem helper APIs
+- tempfile: inspired by Python tempfile (PSF-2.0) and temporary path conventions

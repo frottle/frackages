@@ -52,3 +52,4 @@ bisect
 struct
 html
 shutil
+tempfile

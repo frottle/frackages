@@ -1,0 +1,6 @@
+name: tempfile
+license: AGPL-3.0-or-later
+entry: tempfile.fr
+sources: tempfile.fr
+deps: uuid
+description: temporary file/directory creation and cleanup helpers

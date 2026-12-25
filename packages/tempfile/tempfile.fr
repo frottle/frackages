@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// tempfile - temporary file and directory helpers written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. tempfile.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "uuid".
+
+PROCEDURE DIVISION.
+
+DEFINE UNCONFINED FUNCTION tempfileBaseDir GIVING String.
+    LET raw BE envVar("TMPDIR").
+    IF strLength(raw) IS EQUAL TO 0 THEN
+        GIVE "/tmp".
+    OTHERWISE
+        GIVE tempfileTrimSlash(raw).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION tempfileTrimSlashFrom TAKING s AS String AND n AS Int GIVING String.
+    IF n IS AT MOST 0 THEN
+        GIVE s.
+    OTHERWISE
+        IF strSlice(s, n MINUS 1, n) IS EQUAL TO "/" THEN
+            GIVE tempfileTrimSlashFrom(s, n MINUS 1).
+        OTHERWISE
+            GIVE strSlice(s, 0, n).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION tempfileTrimSlash TAKING s AS String GIVING String.
+    LET t BE tempfileTrimSlashFrom(s, strLength(s)).
+    IF strLength(t) IS EQUAL TO 0 THEN
+        GIVE "/".
+    OTHERWISE
+        GIVE t.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION tempfileName TAKING prefix AS String AND suffix AS String GIVING String.
+    LET id BE uuidV4FromSeed(nowNanos()).
+    GIVE tempfileBaseDir() JOINED WITH "/" JOINED WITH prefix JOINED WITH id JOINED WITH suffix.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION tempfileCreate TAKING prefix AS String AND suffix AS String GIVING
+    String.
+    LET path BE tempfileName(prefix, suffix).
+    PERFORM writeFile(path, "").
+    GIVE path.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION tempfileWithText TAKING prefix AS String AND suffix AS String AND
+    content AS String GIVING String.
+    LET path BE tempfileName(prefix, suffix).
+    PERFORM writeFile(path, content).
+    GIVE path.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION tempfileDir TAKING prefix AS String GIVING String.
+    LET path BE tempfileName(prefix, "").
+    PERFORM mkdir(path).
+    GIVE path.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION tempfileDirIn TAKING base AS String AND prefix AS String GIVING String.
+    LET id BE uuidV4FromSeed(nowNanos()).
+    LET path BE tempfileTrimSlash(base) JOINED WITH "/" JOINED WITH prefix JOINED WITH id.
+    PERFORM mkdir(path).
+    GIVE path.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION tempfileFileIn TAKING base AS String AND prefix AS String AND suffix AS
+    String AND content AS String GIVING String.
+    LET id BE uuidV4FromSeed(nowNanos()).
+    LET path BE tempfileTrimSlash(base) JOINED WITH "/" JOINED WITH prefix JOINED WITH id JOINED
+        WITH suffix.
+    PERFORM writeFile(path, content).
+    GIVE path.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION tempfileCleanup TAKING path AS String GIVING Unit.
+    IF pathExists(path) THEN
+        PERFORM removePath(path).
+    END IF.
+    GIVE().
+END FUNCTION.
