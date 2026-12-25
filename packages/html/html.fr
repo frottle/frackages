@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// html - HTML escaping, entity decoding, and tag stripping written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. html.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION htmlEscapeChar TAKING c AS String GIVING String.
+    IF c IS EQUAL TO "&" THEN
+        GIVE "&amp;".
+    OTHERWISE
+    IF c IS EQUAL TO "<" THEN
+        GIVE "&lt;".
+    OTHERWISE
+    IF c IS EQUAL TO ">" THEN
+        GIVE "&gt;".
+    OTHERWISE
+    IF c IS EQUAL TO "\"" THEN
+        GIVE "&quot;".
+    OTHERWISE
+    IF c IS EQUAL TO "'" THEN
+        GIVE "&#x27;".
+    OTHERWISE
+        GIVE c.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION htmlEscape TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH htmlEscapeChar(c), "",
+        arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION htmlTakeEntity TAKING cs AS List<String> AND acc AS String AND count AS Int GIVING
+    (String, List<String>, Bool).
+    IF count IS AT LEAST 32 THEN
+        GIVE ("", cs, FALSE).
+    OTHERWISE
+    CONSIDER cs
+        WHEN []
+            GIVE ("", Nil, FALSE).
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO ";" THEN
+                GIVE (acc, rest, TRUE).
+            OTHERWISE
+                GIVE htmlTakeEntity(rest, acc JOINED WITH c, count PLUS 1).
+            END IF.
+    END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION htmlDecDigitsLoop TAKING s AS String AND i AS Int AND acc AS Int GIVING
+    Option<Int>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE Some(acc).
+    OTHERWISE
+        LET n BE charCode(strSlice(s, i, i PLUS 1)).
+        IF n IS LESS THAN 48 OR n IS GREATER THAN 57 THEN
+            GIVE None.
+        OTHERWISE
+            GIVE htmlDecDigitsLoop(s, i PLUS 1, acc TIMES 10 PLUS n MINUS 48).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION htmlDecDigits TAKING s AS String GIVING Option<Int>.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE htmlDecDigitsLoop(s, 0, 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION htmlHexVal TAKING c AS String GIVING Int.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+        GIVE n MINUS 48.
+    OTHERWISE
+    IF n IS AT LEAST 65 AND n IS AT MOST 70 THEN
+        GIVE n MINUS 55.
+    OTHERWISE
+    IF n IS AT LEAST 97 AND n IS AT MOST 102 THEN
+        GIVE n MINUS 87.
+    OTHERWISE
+        GIVE NEGATIVE 1.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION htmlDecHexLoop TAKING s AS String AND i AS Int AND acc AS Int GIVING Option<Int>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE Some(acc).
+    OTHERWISE
+        LET v BE htmlHexVal(strSlice(s, i, i PLUS 1)).
+        IF v IS LESS THAN 0 THEN
+            GIVE None.
+        OTHERWISE
+            GIVE htmlDecHexLoop(s, i PLUS 1, acc TIMES 16 PLUS v).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION htmlDecHex TAKING s AS String GIVING Option<Int>.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE htmlDecHexLoop(s, 0, 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION htmlNamedEntity TAKING name AS String GIVING Option<String>.
+    GIVE lookup(name, [("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("apos", "'"),
+        ("nbsp", " "), ("mdash", charFromCode(8212)), ("ndash", charFromCode(8211)), ("hellip",
+        charFromCode(8230)), ("laquo", charFromCode(171)), ("raquo", charFromCode(187)), ("ldquo",
+        charFromCode(8220)), ("rdquo", charFromCode(8221)), ("lsquo", charFromCode(8216)), ("rsquo",
+        charFromCode(8217)), ("oacute", charFromCode(243)), ("copy", charFromCode(169)), ("reg",
+        charFromCode(174)), ("trade", charFromCode(8482)), ("euro", charFromCode(8364)), ("pound",
+        charFromCode(163)), ("yen", charFromCode(165)), ("cent", charFromCode(162)), ("deg",
+        charFromCode(176)), ("plusmn", charFromCode(177)), ("times", charFromCode(215)), ("divide",
+        charFromCode(247)), ("middot", charFromCode(183)), ("bull", charFromCode(8226)), ("le",
+        charFromCode(8804)), ("ge", charFromCode(8805)), ("ne", charFromCode(8800))]).
+END FUNCTION.
+
+DEFINE FUNCTION htmlDecodeEntity TAKING body AS String GIVING Option<String>.
+    IF strLength(body) IS LESS THAN 2 THEN
+        GIVE htmlNamedEntity(body).
+    OTHERWISE
+        LET first BE strSlice(body, 0, 1).
+        LET second BE strSlice(body, 1, 2).
+        IF first IS EQUAL TO "#" AND (second IS EQUAL TO "x" OR second IS EQUAL TO "X") THEN
+            CONSIDER htmlDecHex(strSlice(body, 2, strLength(body)))
+                WHEN Some(code)
+                    GIVE Some(charFromCode(code)).
+                WHEN None
+                    GIVE None.
+            END CONSIDER.
+        OTHERWISE
+        IF first IS EQUAL TO "#" THEN
+            CONSIDER htmlDecDigits(strSlice(body, 1, strLength(body)))
+                WHEN Some(code)
+                    GIVE Some(charFromCode(code)).
+                WHEN None
+                    GIVE None.
+            END CONSIDER.
+        OTHERWISE
+            GIVE htmlNamedEntity(body).
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION htmlDecodeLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF c IS NOT EQUAL TO "&" THEN
+                GIVE htmlDecodeLoop(rest, acc JOINED WITH c).
+            OTHERWISE
+                CONSIDER htmlTakeEntity(rest, "", 0)
+                    WHEN (body, after, ok)
+                        IF ok THEN
+                            CONSIDER htmlDecodeEntity(body)
+                                WHEN Some(decoded)
+                                    GIVE htmlDecodeLoop(after, acc JOINED WITH decoded).
+                                WHEN None
+                                    GIVE htmlDecodeLoop(rest, acc JOINED WITH "&").
+                            END CONSIDER.
+                        OTHERWISE
+                            GIVE htmlDecodeLoop(rest, acc JOINED WITH "&").
+                        END IF.
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION htmlUnescape TAKING s AS String GIVING String.
+    GIVE htmlDecodeLoop(strChars(s), "").
+END FUNCTION.
+
+DEFINE FUNCTION htmlStripLoop TAKING cs AS List<String> AND inTag AS Bool AND acc AS String GIVING
+    String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF inTag THEN
+                IF c IS EQUAL TO ">" THEN
+                    GIVE htmlStripLoop(rest, FALSE, acc).
+                OTHERWISE
+                    GIVE htmlStripLoop(rest, TRUE, acc).
+                END IF.
+            OTHERWISE
+                IF c IS EQUAL TO "<" THEN
+                    GIVE htmlStripLoop(rest, TRUE, acc).
+                OTHERWISE
+                    GIVE htmlStripLoop(rest, FALSE, acc JOINED WITH c).
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION htmlStripTags TAKING s AS String GIVING String.
+    GIVE htmlStripLoop(strChars(s), FALSE, "").
+END FUNCTION.
+
+DEFINE FUNCTION htmlTextContent TAKING s AS String GIVING String.
+    GIVE htmlUnescape(htmlStripTags(s)).
+END FUNCTION.

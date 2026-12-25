@@ -1,0 +1,5 @@
+name: html
+license: AGPL-3.0-or-later
+entry: html.fr
+sources: html.fr
+description: HTML escaping, entity decoding (named/decimal/hex), and tag stripping

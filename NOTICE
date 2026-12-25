@@ -77,3 +77,4 @@ copied from them:
 - functools: inspired by Python functools (PSF-2.0) and functional composition idioms
 - bisect: inspired by Python bisect (PSF-2.0) and binary search algorithms
 - struct: inspired by Python struct (PSF-2.0) and big/little-endian binary encoding
+- html: inspired by Python html (PSF-2.0) and HTML entity/tag handling
