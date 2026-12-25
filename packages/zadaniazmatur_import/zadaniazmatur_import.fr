@@ -1215,6 +1215,343 @@ DEFINE FUNCTION zzResolveFallback TAKING row AS JValue AND fallback AS List<ZzKe
     END CONSIDER.
 END FUNCTION.
 
+DEFINE FUNCTION zzOptJStr TAKING v AS Option<String> GIVING JValue.
+    CONSIDER v
+        WHEN Some(s)
+            GIVE JStr(s).
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzLabelOrSelf TAKING subject AS String GIVING String.
+    CONSIDER lookup(subject, zzSubjectLabels())
+        WHEN Some(label)
+            GIVE label.
+        WHEN None
+            GIVE subject.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzFirstTruthyField TAKING row AS JValue AND keys AS List<String> GIVING JValue.
+    CONSIDER keys
+        WHEN []
+            GIVE JNull.
+        WHEN Cons(key, rest)
+            LET v BE zzFieldValue(row, key).
+            IF zzTruthy(v) THEN
+                GIVE v.
+            OTHERWISE
+                GIVE zzFirstTruthyField(row, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzSourceText TAKING row AS JValue GIVING String.
+    LET v BE zzFirstTruthyField(row, ["zrodlo", "przedmiot"]).
+    IF zzTruthy(v) THEN
+        GIVE zzScalarText(v).
+    OTHERWISE
+        GIVE "Zbi" JOINED WITH charFromCode(243) JOINED WITH "r zada" JOINED WITH charFromCode(
+            324).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzPdfOrIdStem TAKING row AS JValue GIVING String.
+    LET v BE zzFirstTruthyField(row, ["plik_pdf", "id"]).
+    IF zzTruthy(v) THEN
+        GIVE zzNormStem(zzScalarText(v)).
+    OTHERWISE
+        GIVE zzNormStem("zz").
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzPaperTitle TAKING label AS String AND source AS String GIVING String.
+    IF strContains(label, source) THEN
+        GIVE source.
+    OTHERWISE
+        GIVE label JOINED WITH " " JOINED WITH charFromCode(183) JOINED WITH " " JOINED WITH
+            source.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzNewPaper TAKING row AS JValue GIVING JValue.
+    LET sl BE zzSubjectLevel(row).
+    LET subject BE zzNewPaperSubject(row, sl).
+    LET levelJ BE zzNewPaperLevel(sl).
+    LET label BE zzLabelOrSelf(subject).
+    LET source BE zzSourceText(row).
+    LET pid BE zzPdfOrIdStem(row).
+    GIVE JObj([("id", JStr(pid)), ("title", JStr(zzPaperTitle(label, source))), ("subject",
+        JStr(subject)), ("subject_label", JStr(zzLabelOrSelf(subject))), ("category", JStr(
+        zzCategory(row))), ("year", JInt(zzYear(row))), ("month", zzOptJStr(zzMonth(row))),
+        ("level", levelJ)]).
+END FUNCTION.
+
+DEFINE FUNCTION zzNewPaperSubject TAKING row AS JValue AND sl AS Option<(String, String)> GIVING
+    String.
+    CONSIDER sl
+        WHEN Some(found)
+            GIVE ITEM 0 OF found.
+        WHEN None
+            LET v BE zzFirstTruthyField(row, ["przedmiot", "egzamin"]).
+            IF zzTruthy(v) THEN
+                GIVE zzNormKey(zzScalarText(v)).
+            OTHERWISE
+                GIVE zzNormKey("None").
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzNewPaperLevel TAKING sl AS Option<(String, String)> GIVING JValue.
+    CONSIDER sl
+        WHEN Some(found)
+            GIVE JStr(ITEM 1 OF found).
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzEntryForTask TAKING row AS JValue GIVING JValue.
+    LET text BE zzCleanSiteText(zzFieldText(row, "tresc")).
+    CONSIDER zzAnswerFields(row)
+        WHEN (answer, answerText)
+            GIVE JObj([("answer", zzOptJStr(answer)), ("answer_text", zzOptJStr(answerText)),
+                ("topics", zzOptJStr(zzTopics(row))), ("text", JStr(text)), ("text_search",
+                JStr(zzSearchExtra(row, text))), ("image", zzOptJStr(zzImage(row))),
+                ("source_url", JStr("https://zadaniazmatur.pl/bank_zadan"))]).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzParentNumber TAKING number AS String GIVING String.
+    LET dot BE zzFindCharFrom(number, ".", 0).
+    IF dot IS LESS THAN 0 THEN
+        GIVE number.
+    OTHERWISE
+        GIVE strSlice(number, 0, dot).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzPointsJ TAKING row AS JValue GIVING JValue.
+    LET v BE zzFieldValue(row, "punkty").
+    IF zzTruthy(v) THEN
+        GIVE v.
+    OTHERWISE
+        GIVE JNull.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzNewQuestion TAKING paper AS JValue AND row AS JValue AND number AS String AND
+    entry AS JValue GIVING JValue.
+    LET pid BE zzFieldText(paper, "id").
+    GIVE JObj([("id", JStr(pid JOINED WITH "/zad/" JOINED WITH number)), ("paper_id", JStr(pid)),
+        ("number", JStr(number)), ("parent", JStr(zzParentNumber(number))), ("points",
+        zzPointsJ(row)), ("ptype", JStr(zzPtype(row))), ("text", zzFieldValue(entry, "text")),
+        ("answer", zzFieldValue(entry, "answer")), ("answer_text", zzFieldValue(entry,
+        "answer_text")), ("topics", zzFieldValue(entry, "topics")), ("text_search", zzFieldValue(
+        entry, "text_search")), ("image", zzFieldValue(entry, "image")), ("source_url",
+        zzFieldValue(entry, "source_url")), ("source", JStr("zadaniazmatur"))]).
+END FUNCTION.
+
+DEFINE FUNCTION zzListHas TAKING xs AS List<String> AND value AS String GIVING Bool.
+    GIVE elem(value, xs).
+END FUNCTION.
+
+DEFINE FUNCTION zzPairHasKey2 TAKING pairs AS List<(String, JValue)> AND key AS String GIVING Bool.
+    GIVE zzPairHasKey(pairs, key).
+END FUNCTION.
+
+DEFINE FUNCTION zzObjSetDefault TAKING pairs AS List<(String, JValue)> AND key AS String AND value
+    AS JValue GIVING List<(String, JValue)>.
+    IF zzPairHasKey2(pairs, key) THEN
+        GIVE pairs.
+    OTHERWISE
+        GIVE append(pairs, [(key, value)]).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzUnmappedAdd TAKING pairs AS List<(String, Int)> AND key AS String GIVING
+    List<(String, Int)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE [(key, 1)].
+        WHEN Cons((k, count), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, count PLUS 1), rest).
+            OTHERWISE
+                GIVE Cons((k, count), zzUnmappedAdd(rest, key)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzNumbersFor TAKING pairs AS List<(String, List<String>)> AND paperId AS String
+    GIVING List<String>.
+    CONSIDER pairs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((pid, nums), rest)
+            IF pid IS EQUAL TO paperId THEN
+                GIVE nums.
+            OTHERWISE
+                GIVE zzNumbersFor(rest, paperId).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE RECORD ZzBuildState WITH
+    enrich AS List<(String, JValue)>,
+    papers AS List<(String, JValue)>,
+    questions AS List<JValue>,
+    seen AS List<String>,
+    unmapped AS List<(String, Int)>
+END RECORD.
+
+DEFINE RECORD ZzBuildCtx WITH
+    pdf_index AS List<(String, JValue)>,
+    fallback AS List<ZzKeyEntry>,
+    existing_ids AS List<String>,
+    existing_numbers AS List<(String, List<String>)>
+END RECORD.
+
+DEFINE FUNCTION zzBuildLoop TAKING rows AS List<JValue> AND ctx AS ZzBuildCtx AND st AS
+    ZzBuildState GIVING ZzBuildState.
+    CONSIDER rows
+        WHEN []
+            GIVE st.
+        WHEN Cons(row, rest)
+            GIVE zzBuildStep(rest, row, ctx, st).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzBuildStep TAKING rest AS List<JValue> AND row AS JValue AND ctx AS ZzBuildCtx
+    AND st AS ZzBuildState GIVING ZzBuildState.
+    LET entry BE zzEntryForTask(row).
+    LET numberOpt BE zzSiteNumber(zzFieldText(row, "id")).
+    CONSIDER zzResolvePaper(row, pdf_index OF ctx, fallback OF ctx)
+        WHEN (paperOpt, reasonOpt)
+            GIVE zzBuildPlace(rest, row, entry, numberOpt, paperOpt, reasonOpt, ctx, st).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzBuildPlace TAKING rest AS List<JValue> AND row AS JValue AND entry AS JValue AND
+    numberOpt AS Option<String> AND paperOpt AS Option<JValue> AND reasonOpt AS Option<String>
+    AND ctx AS ZzBuildCtx AND st AS ZzBuildState GIVING ZzBuildState.
+    CONSIDER paperOpt
+        WHEN Some(paper)
+            GIVE zzBuildMatched(rest, row, entry, numberOpt, paper, ctx, st).
+        WHEN None
+            GIVE zzBuildUnmatched(rest, row, entry, numberOpt, reasonOpt, ctx, st).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzReasonOr TAKING v AS Option<String> GIVING String.
+    CONSIDER v
+        WHEN Some(s)
+            GIVE s.
+        WHEN None
+            GIVE "no_paper".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzBuildUnmatched TAKING rest AS List<JValue> AND row AS JValue AND entry AS JValue
+    AND numberOpt AS Option<String> AND reasonOpt AS Option<String> AND ctx AS ZzBuildCtx AND st
+    AS ZzBuildState GIVING ZzBuildState.
+    LET reason BE zzReasonOr(reasonOpt).
+    LET st1 BE ZzBuildState WITH enrich AS enrich OF st, papers AS papers OF st, questions AS
+        questions OF st, seen AS seen OF st, unmapped AS zzUnmappedAdd(unmapped OF st, reason) END
+        WITH.
+    IF reason IS EQUAL TO "subject" THEN
+        GIVE zzBuildLoop(rest, ctx, st1).
+    OTHERWISE
+        LET paper BE zzNewPaper(row).
+        LET pid BE zzFieldText(paper, "id").
+        LET st2 BE ZzBuildState WITH enrich AS enrich OF st1, papers AS zzObjSetDefault(papers OF
+            st1, pid, paper), questions AS questions OF st1, seen AS seen OF st1, unmapped AS
+            unmapped OF st1 END WITH.
+        CONSIDER numberOpt
+            WHEN Some(number)
+                LET qid BE pid JOINED WITH "/zad/" JOINED WITH number.
+                IF zzListHas(seen OF st2, qid) THEN
+                    GIVE zzBuildLoop(rest, ctx, st2).
+                OTHERWISE
+                    LET q BE zzNewQuestion(paper, row, number, entry).
+                    LET st3 BE ZzBuildState WITH enrich AS enrich OF st2, papers AS papers OF st2,
+                        questions AS append(questions OF st2, [q]), seen AS append(seen OF st2,
+                        [qid]), unmapped AS unmapped OF st2 END WITH.
+                    GIVE zzBuildLoop(rest, ctx, st3).
+                END IF.
+            WHEN None
+                GIVE zzBuildLoop(rest, ctx, st2).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzBuildMatched TAKING rest AS List<JValue> AND row AS JValue AND entry AS JValue
+    AND numberOpt AS Option<String> AND paper AS JValue AND ctx AS ZzBuildCtx AND st AS
+    ZzBuildState GIVING ZzBuildState.
+    CONSIDER numberOpt
+        WHEN None
+            LET st1 BE ZzBuildState WITH enrich AS enrich OF st, papers AS papers OF st, questions
+                AS questions OF st, seen AS seen OF st, unmapped AS zzUnmappedAdd(unmapped OF st,
+                "no_number") END WITH.
+            GIVE zzBuildLoop(rest, ctx, st1).
+        WHEN Some(number)
+            LET pid BE zzFieldText(paper, "id").
+            LET qid BE pid JOINED WITH "/zad/" JOINED WITH number.
+            IF zzListHas(existing_ids OF ctx, qid) THEN
+                LET st1 BE ZzBuildState WITH enrich AS zzObjSetDefault(enrich OF st, qid, entry),
+                    papers AS papers OF st, questions AS questions OF st, seen AS seen OF st,
+                    unmapped AS unmapped OF st END WITH.
+                GIVE zzBuildLoop(rest, ctx, st1).
+            OTHERWISE
+                GIVE zzBuildMatchedNew(rest, row, entry, number, pid, qid, paper, ctx, st).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION zzBuildMatchedNew TAKING rest AS List<JValue> AND row AS JValue AND entry AS
+    JValue AND number AS String AND pid AS String AND qid AS String AND paper AS JValue AND ctx
+    AS ZzBuildCtx AND st AS ZzBuildState GIVING ZzBuildState.
+    LET parent BE zzParentNumber(number).
+    IF elem(parent, zzNumbersFor(existing_numbers OF ctx, pid)) THEN
+        LET st1 BE ZzBuildState WITH enrich AS enrich OF st, papers AS papers OF st, questions AS
+            questions OF st, seen AS seen OF st, unmapped AS zzUnmappedAdd(unmapped OF st,
+            "sub_part") END WITH.
+        GIVE zzBuildLoop(rest, ctx, st1).
+    OTHERWISE
+        IF zzListHas(seen OF st, qid) THEN
+            GIVE zzBuildLoop(rest, ctx, st).
+        OTHERWISE
+            LET q BE zzNewQuestion(paper, row, number, entry).
+            LET st1 BE ZzBuildState WITH enrich AS enrich OF st, papers AS papers OF st,
+                questions AS append(questions OF st, [q]), seen AS append(seen OF st, [qid]),
+                unmapped AS unmapped OF st END WITH.
+            GIVE zzBuildLoop(rest, ctx, st1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION zzBuildCore TAKING inventory AS JValue AND rows AS List<JValue> AND existingIds
+    AS List<String> AND existingNumbers AS List<(String, List<String>)> GIVING JValue.
+    LET ctx BE ZzBuildCtx WITH pdf_index AS zzPaperIndex(inventory), fallback AS
+        zzFallbackPapers(inventory), existing_ids AS existingIds, existing_numbers AS
+        existingNumbers END WITH.
+    LET st0 BE ZzBuildState WITH enrich AS Nil, papers AS Nil, questions AS Nil, seen AS Nil,
+        unmapped AS Nil END WITH.
+    LET st BE zzBuildLoop(rows, ctx, st0).
+    GIVE JObj([("enrich", JObj(enrich OF st)), ("papers", JObj(papers OF st)), ("questions",
+        JArr(questions OF st)), ("unmapped", JObj(zzUnmappedJ(unmapped OF st)))]).
+END FUNCTION.
+
+DEFINE FUNCTION zzUnmappedJ TAKING pairs AS List<(String, Int)> GIVING List<(String, JValue)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, count), rest)
+            GIVE Cons((k, JInt(count)), zzUnmappedJ(rest)).
+    END CONSIDER.
+END FUNCTION.
+
 DEFINE FUNCTION zzSubjects GIVING List<(String, String, String)>.
     GIVE [
         ("matematyka podstawowa", "matematyka", "podstawowa"),
