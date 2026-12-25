@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// calendar - calendar month grids and names written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. calendar.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "datetime".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION calendarMonthNames GIVING List<String>.
+    GIVE ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+        "October", "November", "December"].
+END FUNCTION.
+
+DEFINE FUNCTION calendarMonthAbbrs GIVING List<String>.
+    GIVE ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].
+END FUNCTION.
+
+DEFINE FUNCTION calendarWeekdayNames GIVING List<String>.
+    GIVE ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].
+END FUNCTION.
+
+DEFINE FUNCTION calendarListGet<T> TAKING xs AS List<T> AND idx AS Int GIVING Option<T>.
+    IF idx IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE None.
+            WHEN Cons(x, rest)
+                IF idx IS EQUAL TO 0 THEN
+                    GIVE Some(x).
+                OTHERWISE
+                    GIVE calendarListGet(rest, idx MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION calendarMonthName TAKING month AS Int GIVING String.
+    CONSIDER calendarListGet(calendarMonthNames(), month MINUS 1)
+        WHEN Some(name)
+            GIVE name.
+        WHEN None
+            GIVE error("calendar: month must be 1..12").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION calendarMonthAbbr TAKING month AS Int GIVING String.
+    CONSIDER calendarListGet(calendarMonthAbbrs(), month MINUS 1)
+        WHEN Some(name)
+            GIVE name.
+        WHEN None
+            GIVE error("calendar: month must be 1..12").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION calendarWeekdayName TAKING index AS Int GIVING String.
+    CONSIDER calendarListGet(calendarWeekdayNames(), index)
+        WHEN Some(name)
+            GIVE name.
+        WHEN None
+            GIVE error("calendar: weekday must be 0..6").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION calendarIsLeapYear TAKING year AS Int GIVING Bool.
+    GIVE isLeapYear(year).
+END FUNCTION.
+
+DEFINE FUNCTION calendarDaysInMonth TAKING year AS Int AND month AS Int GIVING Int.
+    GIVE daysInMonth(year, month).
+END FUNCTION.
+
+DEFINE FUNCTION calendarDaysLoop TAKING day AS Int AND last AS Int AND acc AS List<Int> GIVING
+    List<Int>.
+    IF day IS GREATER THAN last THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        GIVE calendarDaysLoop(day PLUS 1, last, Cons(day, acc)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION calendarMonthDays TAKING year AS Int AND month AS Int GIVING List<Int>.
+    GIVE calendarDaysLoop(1, daysInMonth(year, month), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION calendarQuarter TAKING month AS Int GIVING Int.
+    IF month IS LESS THAN 1 OR month IS GREATER THAN 12 THEN
+        GIVE error("calendar: month must be 1..12").
+    OTHERWISE
+        GIVE (month MINUS 1) DIVIDED BY 3 PLUS 1.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION calendarMondayIndex TAKING year AS Int AND month AS Int AND day AS Int GIVING Int.
+    LET sundayIndex BE dayOfWeek(year, month, day).
+    GIVE (sundayIndex PLUS 6) MODULO 7.
+END FUNCTION.
+
+DEFINE FUNCTION calendarMonthWeeksLoop TAKING day AS Int AND last AS Int AND col AS Int AND row
+    AS List<Int> AND rows AS List<List<Int>> GIVING List<List<Int>>.
+    IF day IS GREATER THAN last THEN
+        LET finished BE IF length(row) IS GREATER THAN 0 THEN Cons(calendarPadRow(row), rows)
+            OTHERWISE rows END IF.
+        GIVE reverse(finished).
+    OTHERWISE
+    IF col IS EQUAL TO 7 THEN
+        GIVE calendarMonthWeeksLoop(day, last, 0, Nil, Cons(row, rows)).
+    OTHERWISE
+        GIVE calendarMonthWeeksLoop(day PLUS 1, last, col PLUS 1, append(row, [day]), rows).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION calendarPadRow TAKING row AS List<Int> GIVING List<Int>.
+    GIVE arrayToList(arrayGenerate(7, WITH i AS Int GIVE IF i IS LESS THAN length(row) THEN
+        calendarListAt(row, i) OTHERWISE 0 END IF)).
+END FUNCTION.
+
+DEFINE FUNCTION calendarListAt TAKING xs AS List<Int> AND idx AS Int GIVING Int.
+    CONSIDER xs
+        WHEN []
+            GIVE 0.
+        WHEN Cons(x, rest)
+            IF idx IS EQUAL TO 0 THEN
+                GIVE x.
+            OTHERWISE
+                GIVE calendarListAt(rest, idx MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION calendarMonthWeeks TAKING year AS Int AND month AS Int GIVING List<List<Int>>.
+    LET firstCol BE calendarMondayIndex(year, month, 1).
+    LET last BE daysInMonth(year, month).
+    LET startRow BE arrayToList(arrayGenerate(firstCol, WITH i AS Int GIVE 0)).
+    GIVE calendarMonthWeeksLoop(1, last, firstCol, startRow, Nil).
+END FUNCTION.

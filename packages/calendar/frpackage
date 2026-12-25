@@ -1,0 +1,6 @@
+name: calendar
+license: AGPL-3.0-or-later
+entry: calendar.fr
+sources: calendar.fr
+deps: datetime
+description: calendar month names, days, quarters, leap years, and Monday-first month grids

@@ -90,6 +90,7 @@ Container tooling:
 - `xml` - lightweight XML escaping/unescaping, attribute parsing, tag lookup, and element rendering
 - `argparse` - declarative CLI option/flag/positional parsing with defaults and validation errors
 - `email` - email validation, normalization, splitting, redaction, and address-list parsing
+- `calendar` - month names/abbreviations, weekdays, leap years, month days, quarters, and Monday-first month grids
 
 ## Install
 
