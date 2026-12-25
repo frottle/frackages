@@ -1,0 +1,2016 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// ai_format - tidy AI solver solutions: notes, bold labels, and plain-text maths to TeX.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. ai_format.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION aiPairLookupInt TAKING key AS Int AND pairs AS List<(Int, Int)> GIVING
+    Option<Int>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE aiPairLookupInt(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiLowerCode TAKING n AS Int GIVING Int.
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE n PLUS 32.
+    OTHERWISE
+        CONSIDER aiPairLookupInt(n, [(260, 261), (262, 263), (280, 281), (321, 322),
+            (323, 324), (211, 243), (346, 347), (377, 378), (379, 380)])
+            WHEN Some(v)
+                GIVE v.
+            WHEN None
+                GIVE n.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH charFromCode(
+        aiLowerCode(charCode(c))), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION aiIsWhitespace TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n".
+END FUNCTION.
+
+DEFINE FUNCTION aiTrimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+    IF aiIsWhitespace(strSlice(s, 0, 1)) THEN
+        GIVE aiTrimLeft(strSlice(s, 1, strLength(s))).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiTrimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+    IF aiIsWhitespace(strSlice(s, n MINUS 1, n)) THEN
+        GIVE aiTrimRight(strSlice(s, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiTrim TAKING s AS String GIVING String.
+    GIVE aiTrimRight(aiTrimLeft(s)).
+END FUNCTION.
+
+DEFINE FUNCTION aiTrimRightSpaces TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+    IF strSlice(s, n MINUS 1, n) IS EQUAL TO " " THEN
+        GIVE aiTrimRightSpaces(strSlice(s, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiEndsWith TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF strLength(needle) IS EQUAL TO 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE aiFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiReplaceAll TAKING s AS String AND old AS String AND new AS String GIVING String.
+    LET idx BE aiFindSub(s, old, 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE s.
+    OTHERWISE
+        GIVE strSlice(s, 0, idx) JOINED WITH new JOINED WITH aiReplaceAll(strSlice(s, idx PLUS
+            strLength(old), strLength(s)), old, new).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiIsAsciiLetter TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n IS AT LEAST 97 AND n IS AT MOST 122).
+END FUNCTION.
+
+DEFINE FUNCTION aiIsLowerAscii TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 97 AND n IS AT MOST 122.
+END FUNCTION.
+
+DEFINE FUNCTION aiIsDigitChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+END FUNCTION.
+
+DEFINE FUNCTION aiIsWordChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 65 AND n IS AT MOST 90) OR
+        (n IS AT LEAST 97 AND n IS AT MOST 122) OR n IS EQUAL TO 95 OR (n IS AT LEAST 192 AND
+        n IS AT MOST 382) OR (n IS AT LEAST 945 AND n IS AT MOST 969) OR elem(n, [916, 937,
+        960]).
+END FUNCTION.
+
+DEFINE FUNCTION aiIsAscii TAKING s AS String GIVING Bool.
+    GIVE all(WITH c AS String GIVE charCode(c) IS LESS THAN 128, strChars(s)).
+END FUNCTION.
+
+DEFINE FUNCTION aiCountChar TAKING s AS String AND ch AS String GIVING Int.
+    GIVE length(filter(WITH c AS String GIVE c IS EQUAL TO ch, strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION aiHasDigit TAKING s AS String GIVING Bool.
+    GIVE any(WITH c AS String GIVE aiIsDigitChar(c), strChars(s)).
+END FUNCTION.
+
+DEFINE FUNCTION aiListGet TAKING xs AS List<String> AND i AS Int GIVING String.
+    CONSIDER xs
+        WHEN []
+            GIVE "".
+        WHEN Cons(x, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE x.
+            OTHERWISE
+                GIVE aiListGet(rest, i MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiHasBoundedSub TAKING s AS String AND sub AS String AND i AS Int GIVING Bool.
+    LET idx BE aiFindSub(s, sub, i).
+    IF idx IS LESS THAN 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET end BE idx PLUS strLength(sub).
+        LET leftOk BE IF idx IS EQUAL TO 0 THEN TRUE OTHERWISE NOT aiIsWordChar(strSlice(s, idx
+            MINUS 1, idx)) END IF.
+        LET rightOk BE IF end IS EQUAL TO strLength(s) THEN TRUE OTHERWISE NOT aiIsWordChar(
+            strSlice(s, end, end PLUS 1)) END IF.
+        IF leftOk AND rightOk THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE aiHasBoundedSub(s, sub, idx PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiHasRightBoundedSub TAKING s AS String AND sub AS String AND i AS Int GIVING
+    Bool.
+    LET idx BE aiFindSub(s, sub, i).
+    IF idx IS LESS THAN 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET end BE idx PLUS strLength(sub).
+        LET rightOk BE IF end IS EQUAL TO strLength(s) THEN TRUE OTHERWISE NOT aiIsWordChar(
+            strSlice(s, end, end PLUS 1)) END IF.
+        IF rightOk THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE aiHasRightBoundedSub(s, sub, idx PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiHasInternalWord TAKING s AS String GIVING Bool.
+    LET low BE aiLower(s).
+    IF strContains(low, "arkusze/") OR strContains(low, "korpus") OR strContains(low, "corpus") OR
+        strContains(low, "matura.lol") OR strContains(low, "plik '") OR strContains(low, "sparowa"
+        JOINED WITH charFromCode(322)) OR strContains(low, "pairing") OR strContains(low,
+        "sibling") OR strContains(low, "segmentac") THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE aiHasRightBoundedSub(low, "-odpowiedzi", 0) OR aiHasBoundedSub(low, "ocr", 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiCloseForOpen TAKING open AS String GIVING String.
+    IF open IS EQUAL TO "(" THEN
+        GIVE ")".
+    OTHERWISE
+    IF open IS EQUAL TO "[" THEN
+        GIVE "]".
+    OTHERWISE
+    IF open IS EQUAL TO charFromCode(123) THEN
+        GIVE charFromCode(125).
+    OTHERWISE
+        GIVE "".
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiBalancedEnd TAKING s AS String AND start AS Int GIVING Int.
+    IF start IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+        LET open BE strSlice(s, start, start PLUS 1).
+        LET close BE aiCloseForOpen(open).
+        IF strLength(close) IS EQUAL TO 0 THEN
+            GIVE NEGATIVE 1.
+        OTHERWISE
+            GIVE aiBalancedLoop(s, start, start, open, close, 0).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiBalancedLoop TAKING s AS String AND start AS Int AND i AS Int AND open AS
+    String AND close AS String AND depth AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        LET depth2 BE IF c IS EQUAL TO open THEN depth PLUS 1 OTHERWISE IF c IS EQUAL TO close
+            THEN depth MINUS 1 OTHERWISE depth END IF END IF.
+        IF depth2 IS EQUAL TO 0 THEN
+            GIVE i PLUS 1.
+        OTHERWISE
+            GIVE aiBalancedLoop(s, start, i PLUS 1, open, close, depth2).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiDropParensLoop TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO "(" THEN
+            LET end BE aiBalancedEnd(s, i).
+            IF end IS GREATER THAN 0 THEN
+                LET group BE strSlice(s, i, end).
+                IF aiHasInternalWord(group) THEN
+                    GIVE aiDropParensLoop(s, end, aiTrimRightSpaces(acc)).
+                OTHERWISE
+                    GIVE aiDropParensLoop(s, i PLUS 1, acc JOINED WITH c).
+                END IF.
+            OTHERWISE
+                GIVE aiDropParensLoop(s, i PLUS 1, acc JOINED WITH c).
+            END IF.
+        OTHERWISE
+            GIVE aiDropParensLoop(s, i PLUS 1, acc JOINED WITH c).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiDropParentheticals TAKING s AS String GIVING String.
+    GIVE aiDropParensLoop(s, 0, "").
+END FUNCTION.
+
+DEFINE FUNCTION aiSplitSentencesLoop TAKING line AS String AND i AS Int AND start AS Int AND acc
+    AS List<String> GIVING List<String>.
+    IF i IS AT LEAST strLength(line) THEN
+        IF start IS LESS THAN strLength(line) THEN
+            GIVE reverse(Cons(strSlice(line, start, strLength(line)), acc)).
+        OTHERWISE
+            GIVE reverse(acc).
+        END IF.
+    OTHERWISE
+        LET c BE strSlice(line, i, i PLUS 1).
+        IF c IS EQUAL TO "." OR c IS EQUAL TO "!" OR c IS EQUAL TO "?" THEN
+            LET runEnd BE aiSkipPunctRun(line, i).
+            LET afterOk BE runEnd IS AT LEAST strLength(line) OR aiIsWhitespace(strSlice(line,
+                runEnd, runEnd PLUS 1)).
+            IF afterOk THEN
+                LET chunk BE strSlice(line, start, runEnd).
+                IF strLength(chunk) IS GREATER THAN 0 THEN
+                    GIVE aiSplitSentencesLoop(line, runEnd, runEnd, Cons(chunk, acc)).
+                OTHERWISE
+                    GIVE aiSplitSentencesLoop(line, runEnd, runEnd, acc).
+                END IF.
+            OTHERWISE
+                GIVE aiSplitSentencesLoop(line, i PLUS 1, start, acc).
+            END IF.
+        OTHERWISE
+            GIVE aiSplitSentencesLoop(line, i PLUS 1, start, acc).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipPunctRun TAKING line AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(line) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(line, i, i PLUS 1).
+        IF c IS EQUAL TO "." OR c IS EQUAL TO "!" OR c IS EQUAL TO "?" THEN
+            GIVE aiSkipPunctRun(line, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiKeepSentencesLoop TAKING parts AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER parts
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(part, rest)
+            LET t BE aiTrim(part).
+            IF strLength(t) IS GREATER THAN 0 AND NOT aiHasInternalWord(t) THEN
+                GIVE aiKeepSentencesLoop(rest, Cons(t, acc)).
+            OTHERWISE
+                GIVE aiKeepSentencesLoop(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiJoinSpaces TAKING parts AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN p
+        OTHERWISE acc JOINED WITH " " JOINED WITH p END IF, "", arrayNew(parts)).
+END FUNCTION.
+
+DEFINE FUNCTION aiDropNoteSentences TAKING line AS String GIVING String.
+    IF NOT aiHasInternalWord(line) THEN
+        GIVE line.
+    OTHERWISE
+        LET chunks BE aiSplitSentencesLoop(line, 0, 0, Nil).
+        LET kept BE aiKeepSentencesLoop(chunks, Nil).
+        GIVE aiJoinSpaces(kept).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSymbols GIVING List<(String, String)>.
+    GIVE [
+        (charFromCode(183), " \\cdot "),
+        (charFromCode(215), " \\cdot "),
+        (charFromCode(8804), " \\le "),
+        (charFromCode(8805), " \\ge "),
+        (charFromCode(8800), " \\neq "),
+        (charFromCode(8776), " \\approx "),
+        (charFromCode(960), "\\pi "),
+        (charFromCode(8734), "\\infty "),
+        (charFromCode(8722), "-"),
+        (charFromCode(8211), "-"),
+        (charFromCode(916), "\\Delta "),
+        (charFromCode(945), "\\alpha "),
+        (charFromCode(946), "\\beta "),
+        (charFromCode(947), "\\gamma "),
+        (charFromCode(948), "\\delta "),
+        (charFromCode(949), "\\varepsilon "),
+        (charFromCode(951), "\\eta "),
+        (charFromCode(952), "\\theta "),
+        (charFromCode(955), "\\lambda "),
+        (charFromCode(956), "\\mu "),
+        (charFromCode(961), "\\rho "),
+        (charFromCode(963), "\\sigma "),
+        (charFromCode(964), "\\tau "),
+        (charFromCode(966), "\\varphi "),
+        (charFromCode(969), "\\omega "),
+        (charFromCode(937), "\\Omega "),
+        (charFromCode(176), "^" JOINED WITH charFromCode(123) JOINED WITH "\\circ" JOINED WITH
+            charFromCode(125)),
+        ("%", "\\%"),
+        (charFromCode(8712), " \\in "),
+        (charFromCode(8746), " \\cup "),
+        (charFromCode(8745), " \\cap "),
+        (charFromCode(8658), " \\Rightarrow "),
+        (charFromCode(8660), " \\Leftrightarrow ")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION aiFuncs GIVING List<String>.
+    GIVE [
+        "cos",
+        "cot",
+        "ctg",
+        "lim",
+        "ln",
+        "log",
+        "max",
+        "min",
+        "sin",
+        "sqrt",
+        "tan",
+        "tg"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION aiUnits GIVING List<String>.
+    GIVE [
+        "MPa",
+        "MeV",
+        "cm3",
+        "dm3",
+        "hPa",
+        "kPa",
+        "min",
+        "mol",
+        "Hz",
+        "Pa",
+        "cm",
+        "dm",
+        "eV",
+        "kJ",
+        "kW",
+        "kg",
+        "km",
+        "mg",
+        "mm",
+        "ms",
+        "nm",
+        charFromCode(956) JOINED WITH "m",
+        "A",
+        "C",
+        "J",
+        "K",
+        "N",
+        "V",
+        "W",
+        "g",
+        "h",
+        "m",
+        "s"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION aiBreakWords GIVING List<String>.
+    GIVE [
+        "czyli",
+        "dla",
+        "gdzie",
+        "i",
+        "lub",
+        "o",
+        "oraz",
+        "u",
+        "w",
+        "wi" JOINED WITH charFromCode(281) JOINED WITH "c",
+        "z"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION aiPolish2 GIVING List<String>.
+    GIVE [
+        "a" JOINED WITH charFromCode(380),
+        "bo",
+        "by",
+        "cd",
+        "ci",
+        "co",
+        "do",
+        "go",
+        "itp",
+        "ja",
+        "jak",
+        "je",
+        "ku",
+        "ma",
+        "mi",
+        "mu",
+        "my",
+        "na",
+        "nie",
+        "np",
+        "od",
+        "ok",
+        "on",
+        "ona",
+        "po",
+        "pp",
+        "pr",
+        "s" JOINED WITH charFromCode(261),
+        "ta",
+        "tak",
+        "te",
+        "ten",
+        "tj",
+        "to",
+        "ty",
+        "we",
+        "wy",
+        "za",
+        "ze",
+        charFromCode(380) JOINED WITH "e"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION aiLabels GIVING List<String>.
+    GIVE [
+        "Poprawna odpowied" JOINED WITH charFromCode(378),
+        "Poprawne odpowiedzi",
+        "Przyk" JOINED WITH charFromCode(322) JOINED WITH "adowa odpowied" JOINED WITH
+            charFromCode(378),
+        "Przyk" JOINED WITH charFromCode(322) JOINED WITH "adowe odpowiedzi",
+        "Przyk" JOINED WITH charFromCode(322) JOINED WITH "adowe rozwi" JOINED WITH
+            charFromCode(261) JOINED WITH "zanie",
+        "Schemat punktowania",
+        "Zasady oceniania",
+        "Uwagi",
+        "Uwag",
+        "Rozstrzygni" JOINED WITH charFromCode(281) JOINED WITH "cie",
+        "Uzasadnienie",
+        "Odpowied" JOINED WITH charFromCode(378),
+        "Rozwi" JOINED WITH charFromCode(261) JOINED WITH "zanie"
+    ].
+END FUNCTION.
+DEFINE FUNCTION aiStartsWithLower TAKING s AS String AND prefixLower AS String GIVING Bool.
+    IF strLength(s) IS LESS THAN strLength(prefixLower) THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE aiLower(strSlice(s, 0, strLength(prefixLower))) IS EQUAL TO prefixLower.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipNonSpace TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF aiIsWhitespace(strSlice(s, i, i PLUS 1)) THEN
+        GIVE i.
+    OTHERWISE
+        GIVE aiSkipNonSpace(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipWhitespace TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF aiIsWhitespace(strSlice(s, i, i PLUS 1)) THEN
+        GIVE aiSkipWhitespace(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipSpacesTabs TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" THEN
+            GIVE aiSkipSpacesTabs(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipTranscript TAKING s AS String AND i AS Int GIVING Int.
+    LET prefix BE "transcript at ".
+    IF NOT aiStartsWithLower(strSlice(s, i, strLength(s)), prefix) THEN
+        GIVE i.
+    OTHERWISE
+        LET tokenStart BE i PLUS strLength(prefix).
+        LET punct BE aiFindFirstOf(s, tokenStart, [".", ";", ":"]).
+        IF punct IS LESS THAN 0 OR punct IS EQUAL TO tokenStart THEN
+            GIVE i.
+        OTHERWISE
+        IF punct IS GREATER THAN tokenStart AND (punct IS AT LEAST strLength(s) OR
+            aiIsWhitespace(strSlice(s, punct, punct PLUS 1)) OR strSlice(s, punct, punct PLUS 1)
+            IS EQUAL TO "." OR strSlice(s, punct, punct PLUS 1) IS EQUAL TO ";" OR strSlice(s,
+            punct, punct PLUS 1) IS EQUAL TO ":") THEN
+            LET tokenEnd BE aiSkipNonSpace(s, tokenStart).
+            IF punct IS LESS THAN tokenEnd THEN
+                GIVE aiSkipWhitespace(s, punct PLUS 1).
+            OTHERWISE
+                GIVE i.
+            END IF.
+        OTHERWISE
+            GIVE i.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiFindFirstOf TAKING s AS String AND i AS Int AND chars AS List<String> GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF elem(c, chars) THEN
+            GIVE i.
+        OTHERWISE
+            GIVE aiFindFirstOf(s, i PLUS 1, chars).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiNote1 TAKING s AS String GIVING String.
+    LET prefix BE "official cke answer key found in corpus at ".
+    IF NOT aiStartsWithLower(s, prefix) THEN
+        GIVE s.
+    OTHERWISE
+        LET p BE strLength(prefix).
+        IF p IS AT LEAST strLength(s) OR aiIsWhitespace(strSlice(s, p, p PLUS 1)) THEN
+            GIVE s.
+        OTHERWISE
+            LET tokenEnd BE aiSkipNonSpace(s, p).
+            LET j BE tokenEnd.
+            LET phrase BE "(matura.lol's automatic pairing missed it)".
+            LET j1 BE aiSkipWhitespace(s, j).
+            LET j2 BE IF aiStartsWithLower(strSlice(s, j1, strLength(s)), phrase) THEN j1 PLUS
+                strLength(phrase) OTHERWISE j END IF.
+            LET j3 BE j2.
+            LET j3b BE IF j3 IS LESS THAN strLength(s) AND (strSlice(s, j3, j3 PLUS 1) IS EQUAL
+                TO "." OR strSlice(s, j3, j3 PLUS 1) IS EQUAL TO ";" OR strSlice(s, j3, j3 PLUS
+                1) IS EQUAL TO ":") THEN j3 PLUS 1 OTHERWISE j3 END IF.
+            LET j4 BE aiSkipWhitespace(s, j3b).
+            LET j5 BE aiSkipTranscript(s, j4).
+            GIVE "Na podstawie klucza CKE: " JOINED WITH strSlice(s, j5, strLength(s)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiNote2 TAKING s AS String GIVING String.
+    IF NOT aiStartsWithLower(s, "official key") THEN
+        GIVE s.
+    OTHERWISE
+        LET i BE aiSkipWhitespace(s, 12).
+        LET i2 BE IF i IS LESS THAN strLength(s) AND strSlice(s, i, i PLUS 1) IS EQUAL TO "(" THEN
+            aiParenClose(s, i PLUS 1) OTHERWISE i END IF.
+        IF i2 IS LESS THAN 0 THEN
+            GIVE s.
+        OTHERWISE
+            LET j BE aiSkipWhitespace(s, i2).
+            IF j IS LESS THAN strLength(s) AND strSlice(s, j, j PLUS 1) IS EQUAL TO ":" THEN
+                LET k BE aiSkipWhitespace(s, j PLUS 1).
+                GIVE "Na podstawie klucza CKE: " JOINED WITH strSlice(s, k, strLength(s)).
+            OTHERWISE
+                GIVE s.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiParenClose TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO ")" THEN
+            GIVE i PLUS 1.
+        OTHERWISE
+        IF c IS EQUAL TO "\n" THEN
+            GIVE NEGATIVE 1.
+        OTHERWISE
+            GIVE aiParenClose(s, i PLUS 1).
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiNote3 TAKING s AS String GIVING String.
+    LET odp BE "Odpowied" JOINED WITH charFromCode(378) JOINED WITH " ".
+    LET start0 BE IF strStartsWith(s, odp) THEN strLength(odp) OTHERWISE 0 END IF.
+    LET tail BE strSlice(s, start0, strLength(s)).
+    LET lowTail BE aiLower(tail).
+    IF NOT aiStartsWithLower(lowTail, "na podstawie oficjalnego ") THEN
+        GIVE s.
+    OTHERWISE
+        LET p BE start0 PLUS strLength("Na podstawie oficjalnego ").
+        LET afterKey BE IF aiStartsWithLower(strSlice(s, p, strLength(s)), "klucza") THEN p PLUS 6
+            OTHERWISE IF aiStartsWithLower(strSlice(s, p, strLength(s)), "modelu") THEN p PLUS 6
+            OTHERWISE NEGATIVE 1 END IF END IF.
+        IF afterKey IS LESS THAN 0 THEN
+            GIVE s.
+        OTHERWISE
+            LET open BE aiFindFirstOf(s, afterKey, ["(", "\n"]).
+            IF open IS LESS THAN 0 OR strSlice(s, open, open PLUS 1) IS NOT EQUAL TO "(" THEN
+                GIVE s.
+            OTHERWISE
+                LET close BE aiFindFirstOf(s, open PLUS 1, [")", "\n"]).
+                IF close IS LESS THAN 0 OR strSlice(s, close, close PLUS 1) IS NOT EQUAL TO ")" THEN
+                    GIVE s.
+                OTHERWISE
+                    LET group BE aiLower(strSlice(s, open, close PLUS 1)).
+                    IF strContains(group, "plik") OR strContains(group, "korpus") OR strContains(
+                        group, "corpus") OR strContains(group, "arkusz") THEN
+                        GIVE aiTrimRightSpaces(strSlice(s, 0, open)) JOINED WITH strSlice(s,
+                            close PLUS 1, strLength(s)).
+                    OTHERWISE
+                        GIVE s.
+                    END IF.
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiApplyNotes TAKING s AS String GIVING String.
+    LET s1 BE aiNote1(s).
+    LET s2 BE aiNote2(s1).
+    GIVE aiNote3(s2).
+END FUNCTION.
+
+DEFINE FUNCTION aiOfficialHeaderPass TAKING s AS String GIVING String.
+    LET prefix BE "Oficjalna odpowied" JOINED WITH charFromCode(378) JOINED WITH " CKE".
+    IF NOT strStartsWith(s, prefix) THEN
+        GIVE s.
+    OTHERWISE
+        LET i BE aiSkipSpacesTabs(s, strLength(prefix)).
+        LET i2 BE IF i IS LESS THAN strLength(s) AND strSlice(s, i, i PLUS 1) IS EQUAL TO ":" THEN
+            i PLUS 1 OTHERWISE i END IF.
+        LET i3 BE aiSkipSpacesTabs(s, i2).
+        LET i4 BE IF i3 IS LESS THAN strLength(s) AND strSlice(s, i3, i3 PLUS 1) IS EQUAL TO
+            "\n" THEN i3 PLUS 1 OTHERWISE i3 END IF.
+        GIVE "**Oficjalna odpowied" JOINED WITH charFromCode(378) JOINED WITH " CKE**\n"
+            JOINED WITH strSlice(s, i4, strLength(s)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiLabelMatchLoop TAKING labels AS List<String> AND stripped AS String GIVING
+    Option<(String, String, String)>.
+    CONSIDER labels
+        WHEN []
+            GIVE None.
+        WHEN Cons(label, rest)
+            IF strStartsWith(stripped, label) THEN
+                LET after0 BE strLength(label).
+                LET hasColon BE after0 IS LESS THAN strLength(stripped) AND strSlice(stripped,
+                    after0, after0 PLUS 1) IS EQUAL TO ":".
+                LET after1 BE IF hasColon THEN after0 PLUS 1 OTHERWISE after0 END IF.
+                LET after2 BE aiSkipWhitespace(stripped, after1).
+                LET colonText BE IF hasColon THEN ":" OTHERWISE "" END IF.
+                LET restText BE strSlice(stripped, after2, strLength(stripped)).
+                GIVE Some((label, colonText, restText)).
+            OTHERWISE
+                GIVE aiLabelMatchLoop(rest, stripped).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiFormatLabelLine TAKING line AS String GIVING String.
+    IF strLength(line) IS AT LEAST 200 THEN
+        GIVE line.
+    OTHERWISE
+        LET stripped BE aiTrim(line).
+        CONSIDER aiLabelMatchLoop(aiLabels(), stripped)
+            WHEN None
+                GIVE line.
+            WHEN Some(parts)
+                CONSIDER parts
+                    WHEN (label, colon, rest)
+                        IF strLength(colon) IS GREATER THAN 0 OR strLength(rest) IS EQUAL TO 0 THEN
+                            LET suffix BE IF strLength(rest) IS GREATER THAN 0 THEN ": " JOINED
+                                WITH rest OTHERWISE "" END IF.
+                            GIVE "**" JOINED WITH label JOINED WITH "**" JOINED WITH suffix.
+                        OTHERWISE
+                            GIVE line.
+                        END IF.
+                END CONSIDER.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiEscapePricesLoop TAKING line AS String AND i AS Int AND acc AS String GIVING
+    String.
+    IF i IS AT LEAST strLength(line) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(line, i, i PLUS 1).
+        LET prevOk BE IF i IS EQUAL TO 0 THEN TRUE OTHERWISE (strSlice(line, i MINUS 1, i) IS
+            NOT EQUAL TO charFromCode(92) AND strSlice(line, i MINUS 1, i) IS NOT EQUAL TO "$")
+            END IF.
+        LET nextDigit BE i PLUS 1 IS LESS THAN strLength(line) AND aiIsDigitChar(strSlice(line,
+            i PLUS 1, i PLUS 2)).
+        IF c IS EQUAL TO "$" AND prevOk AND nextDigit THEN
+            GIVE aiEscapePricesLoop(line, i PLUS 1, acc JOINED WITH charFromCode(92) JOINED WITH
+                "$").
+        OTHERWISE
+            GIVE aiEscapePricesLoop(line, i PLUS 1, acc JOINED WITH c).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiEscapePrices TAKING line AS String GIVING String.
+    GIVE aiEscapePricesLoop(line, 0, "").
+END FUNCTION.
+
+DEFINE FUNCTION aiIsRangeWordChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n IS AT LEAST 97 AND n IS AT MOST 122) OR
+        (n IS AT LEAST 192 AND n IS AT MOST 382).
+END FUNCTION.
+
+DEFINE FUNCTION aiIsUpperPolish TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 65 AND n IS AT MOST 90) OR elem(n, [260, 262, 280, 321, 323, 211, 346,
+        377, 379]).
+END FUNCTION.
+
+DEFINE FUNCTION aiInRangeList TAKING n AS Int AND ranges AS List<(Int, Int)> GIVING Bool.
+    CONSIDER ranges
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons((lo, hi), rest)
+            IF n IS AT LEAST lo AND n IS AT MOST hi THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE aiInRangeList(n, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiIsMathRunChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE aiInRangeList(n, [(32, 33), (37, 37), (40, 42), (43, 47), (48, 57), (60, 62),
+        (65, 90), (91, 91), (93, 95), (97, 122), (123, 125), (176, 176), (178, 179),
+        (183, 183), (185, 185), (215, 215), (916, 916), (937, 937), (945, 949), (951, 952),
+        (955, 956), (960, 961), (963, 964), (966, 966), (969, 969), (8211, 8211),
+        (8304, 8304), (8308, 8315), (8320, 8329), (8658, 8658), (8660, 8660), (8712, 8712),
+        (8722, 8722), (8730, 8730), (8734, 8734), (8746, 8747), (8776, 8776), (8800, 8800),
+        (8804, 8805)]).
+END FUNCTION.
+
+DEFINE FUNCTION aiIsBreakerToken TAKING line AS String AND start AS Int AND end AS Int AND token
+    AS String GIVING Bool.
+    LET low BE aiLower(token).
+    IF elem(low, aiFuncs()) OR elem(token, aiUnits()) THEN
+        GIVE FALSE.
+    OTHERWISE
+    IF strLength(token) IS EQUAL TO 2 AND aiIsAscii(token) AND NOT elem(low, aiPolish2()) THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET conjunction BE token IS EQUAL TO "a" AND aiEndsWith(strSlice(line, 0, start), ", ")
+            AND end IS LESS THAN strLength(line) AND strSlice(line, end, end PLUS 1) IS EQUAL
+            TO " ".
+        IF strLength(token) IS EQUAL TO 1 AND NOT elem(low, aiBreakWords()) AND NOT conjunction
+            THEN
+            GIVE FALSE.
+        OTHERWISE
+            GIVE TRUE.
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipRangeWordChars TAKING line AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(line) THEN
+        GIVE i.
+    OTHERWISE
+    IF aiIsRangeWordChar(strSlice(line, i, i PLUS 1)) THEN
+        GIVE aiSkipRangeWordChars(line, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiWordRangesLoop TAKING line AS String AND i AS Int AND acc AS List<(Int, Int)>
+    GIVING List<(Int, Int)>.
+    IF i IS AT LEAST strLength(line) THEN
+        GIVE reverse(acc).
+    OTHERWISE
+    IF aiIsRangeWordChar(strSlice(line, i, i PLUS 1)) THEN
+        LET j BE aiSkipRangeWordChars(line, i).
+        LET token BE strSlice(line, i, j).
+        IF aiIsBreakerToken(line, i, j, token) THEN
+            GIVE aiWordRangesLoop(line, j, Cons((i, j), acc)).
+        OTHERWISE
+            GIVE aiWordRangesLoop(line, j, acc).
+        END IF.
+    OTHERWISE
+        GIVE aiWordRangesLoop(line, i PLUS 1, acc).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSentenceCutsLoop TAKING line AS String AND i AS Int AND acc AS List<(Int, Int)>
+    GIVING List<(Int, Int)>.
+    IF i IS AT LEAST strLength(line) THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET c BE strSlice(line, i, i PLUS 1).
+        IF c IS EQUAL TO "." THEN
+            LET j BE aiSkipWhitespace(line, i PLUS 1).
+            IF j IS GREATER THAN i PLUS 1 AND j IS LESS THAN strLength(line) AND aiIsUpperPolish(
+                strSlice(line, j, j PLUS 1)) THEN
+                GIVE aiSentenceCutsLoop(line, j, Cons((i, j), acc)).
+            OTHERWISE
+                GIVE aiSentenceCutsLoop(line, i PLUS 1, acc).
+            END IF.
+        OTHERWISE
+            GIVE aiSentenceCutsLoop(line, i PLUS 1, acc).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiRangeBefore TAKING a AS (Int, Int) AND b AS (Int, Int) GIVING Bool.
+    IF ITEM 0 OF a IS NOT EQUAL TO ITEM 0 OF b THEN
+        GIVE ITEM 0 OF a IS LESS THAN ITEM 0 OF b.
+    OTHERWISE
+        GIVE ITEM 1 OF a IS LESS THAN ITEM 1 OF b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiInsertRange TAKING acc AS List<(Int, Int)> AND item AS (Int, Int) GIVING
+    List<(Int, Int)>.
+    CONSIDER acc
+        WHEN []
+            GIVE [item].
+        WHEN Cons(x, rest)
+            IF aiRangeBefore(item, x) THEN
+                GIVE Cons(item, acc).
+            OTHERWISE
+                GIVE Cons(x, aiInsertRange(rest, item)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiSortRangesLoop TAKING xs AS List<(Int, Int)> AND acc AS List<(Int, Int)>
+    GIVING List<(Int, Int)>.
+    CONSIDER xs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(x, rest)
+            GIVE aiSortRangesLoop(rest, aiInsertRange(acc, x)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiCombineCuts TAKING line AS String GIVING List<(Int, Int)>.
+    LET words BE aiWordRangesLoop(line, 0, Nil).
+    LET sentences BE aiSentenceCutsLoop(line, 0, Nil).
+    GIVE aiSortRangesLoop(append(words, sentences), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION aiIsSpanTrimChar TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO " " OR c IS EQUAL TO "," OR c IS EQUAL TO "." OR c IS EQUAL TO ";" OR c
+        IS EQUAL TO ":" OR c IS EQUAL TO "!".
+END FUNCTION.
+
+DEFINE FUNCTION aiTrimSpanEdges TAKING line AS String AND a AS Int AND b AS Int GIVING
+    Option<(Int, Int)>.
+    LET n BE b MINUS a.
+    IF n IS AT MOST 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET left BE aiSpanLeftTrim(line, a, b, 0).
+        IF left IS AT LEAST n THEN
+            GIVE None.
+        OTHERWISE
+            LET right BE aiSpanRightTrim(line, a, b, n, left).
+            IF right IS AT MOST left THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some((a PLUS left, a PLUS right)).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSpanLeftTrim TAKING line AS String AND a AS Int AND b AS Int AND k AS Int GIVING
+    Int.
+    IF a PLUS k IS AT LEAST b THEN
+        GIVE k.
+    OTHERWISE
+    IF aiIsSpanTrimChar(strSlice(line, a PLUS k, a PLUS k PLUS 1)) THEN
+        GIVE aiSpanLeftTrim(line, a, b, k PLUS 1).
+    OTHERWISE
+        GIVE k.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSpanRightTrim TAKING line AS String AND a AS Int AND b AS Int AND right AS Int
+    AND left AS Int GIVING Int.
+    IF right IS AT MOST left THEN
+        GIVE right.
+    OTHERWISE
+    IF aiIsSpanTrimChar(strSlice(line, a PLUS right MINUS 1, a PLUS right)) THEN
+        GIVE aiSpanRightTrim(line, a, b, right MINUS 1, left).
+    OTHERWISE
+        GIVE right.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiHasOperatorChar TAKING chunk AS String GIVING Bool.
+    LET codes BE [61, 60, 62, 8804, 8805, 8800, 8776, 94, 8730, 8304, 185, 178, 179, 8308, 8309,
+        8310, 8311, 8312, 8313, 8314, 8315, 183, 215, 8712, 8658, 8660].
+    GIVE any(WITH c AS String GIVE elem(charCode(c), codes), strChars(chunk)).
+END FUNCTION.
+
+DEFINE FUNCTION aiHasArithmeticPattern TAKING chunk AS String AND i AS Int GIVING Bool.
+    IF i IS AT LEAST strLength(chunk) THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET c BE strSlice(chunk, i, i PLUS 1).
+        IF aiIsDigitChar(c) THEN
+            LET j BE aiSkipWhitespace(chunk, i PLUS 1).
+            IF j IS LESS THAN strLength(chunk) AND aiIsArithOp(strSlice(chunk, j, j PLUS 1)) THEN
+                LET k BE aiSkipWhitespace(chunk, j PLUS 1).
+                IF k IS LESS THAN strLength(chunk) AND aiIsArithRhsStart(strSlice(chunk, k, k PLUS
+                    1)) THEN
+                    GIVE TRUE.
+                OTHERWISE
+                    GIVE aiHasArithmeticPattern(chunk, i PLUS 1).
+                END IF.
+            OTHERWISE
+                GIVE aiHasArithmeticPattern(chunk, i PLUS 1).
+            END IF.
+        OTHERWISE
+            GIVE aiHasArithmeticPattern(chunk, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiIsArithOp TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO "+" OR c IS EQUAL TO "-" OR charCode(c) IS EQUAL TO 8722 OR c IS EQUAL
+        TO "*" OR c IS EQUAL TO "/".
+END FUNCTION.
+
+DEFINE FUNCTION aiIsArithRhsStart TAKING c AS String GIVING Bool.
+    GIVE aiIsDigitChar(c) OR c IS EQUAL TO "(" OR aiIsLowerAscii(c).
+END FUNCTION.
+
+DEFINE FUNCTION aiHasLogWordLoop TAKING chunk AS String AND start AS Int GIVING Bool.
+    LET idx BE aiFindSub(chunk, "log", start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET leftOk BE IF idx IS EQUAL TO 0 THEN TRUE OTHERWISE NOT aiIsWordChar(strSlice(chunk,
+            idx MINUS 1, idx)) END IF.
+        IF leftOk THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE aiHasLogWordLoop(chunk, idx PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiHasOperator TAKING chunk AS String GIVING Bool.
+    GIVE aiHasOperatorChar(chunk) OR aiHasArithmeticPattern(chunk, 0) OR aiHasLogWordLoop(chunk,
+        0).
+END FUNCTION.
+
+DEFINE FUNCTION aiPiecesForRun TAKING cuts AS List<(Int, Int)> AND runStart AS Int AND runEnd AS
+    Int AND start AS Int AND acc AS List<(Int, Int)> GIVING List<(Int, Int)>.
+    CONSIDER cuts
+        WHEN []
+            GIVE reverse(Cons((start, runEnd), acc)).
+        WHEN Cons((a, b), rest)
+            IF a IS AT LEAST runEnd OR b IS AT MOST start THEN
+                GIVE aiPiecesForRun(rest, runStart, runEnd, start, acc).
+            OTHERWISE
+                LET newStart BE max(start, b).
+                LET piece BE (start, max(start, a)).
+                GIVE aiPiecesForRun(rest, runStart, runEnd, newStart, Cons(piece, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiMathRunsLoop TAKING line AS String AND i AS Int AND cuts AS List<(Int, Int)>
+    AND acc AS List<(Int, Int)> GIVING List<(Int, Int)>.
+    IF i IS AT LEAST strLength(line) THEN
+        GIVE acc.
+    OTHERWISE
+    IF aiIsMathRunChar(strSlice(line, i, i PLUS 1)) THEN
+        LET j BE aiSkipMathRunChars(line, i).
+        LET pieces BE aiPiecesForRun(cuts, i, j, i, Nil).
+        GIVE aiMathRunsLoop(line, j, cuts, append(acc, pieces)).
+    OTHERWISE
+        GIVE aiMathRunsLoop(line, i PLUS 1, cuts, acc).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipMathRunChars TAKING line AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(line) THEN
+        GIVE i.
+    OTHERWISE
+    IF aiIsMathRunChar(strSlice(line, i, i PLUS 1)) THEN
+        GIVE aiSkipMathRunChars(line, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiFilterSpansLoop TAKING line AS String AND pieces AS List<(Int, Int)> AND acc
+    AS List<(Int, Int)> GIVING List<(Int, Int)>.
+    CONSIDER pieces
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((a, b), rest)
+            CONSIDER aiTrimSpanEdges(line, a, b)
+                WHEN None
+                    GIVE aiFilterSpansLoop(line, rest, acc).
+                WHEN Some(edges)
+                    CONSIDER edges
+                        WHEN (na, nb)
+                            LET chunk BE strSlice(line, na, nb).
+                            IF nb MINUS na IS AT LEAST 3 AND aiCountChar(chunk, "(") IS EQUAL TO
+                                aiCountChar(chunk, ")") AND aiCountChar(chunk, "[") IS EQUAL TO
+                                aiCountChar(chunk, "]") AND aiHasOperator(chunk) AND aiHasDigit(
+                                chunk) THEN
+                                GIVE aiFilterSpansLoop(line, rest, Cons((na, nb), acc)).
+                            OTHERWISE
+                                GIVE aiFilterSpansLoop(line, rest, acc).
+                            END IF.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiMathSpans TAKING line AS String GIVING List<(Int, Int)>.
+    LET cuts BE aiCombineCuts(line).
+    LET pieces BE aiMathRunsLoop(line, 0, cuts, Nil).
+    GIVE aiFilterSpansLoop(line, pieces, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION aiIsSupCode TAKING n AS Int GIVING Bool.
+    GIVE n IS EQUAL TO 8304 OR n IS EQUAL TO 185 OR n IS EQUAL TO 178 OR n IS EQUAL TO 179 OR
+        (n IS AT LEAST 8308 AND n IS AT MOST 8313) OR n IS EQUAL TO 8315 OR n IS EQUAL TO 8314.
+END FUNCTION.
+
+DEFINE FUNCTION aiSupChar TAKING c AS String GIVING String.
+    LET n BE charCode(c).
+    IF n IS EQUAL TO 8304 THEN
+        GIVE "0".
+    OTHERWISE
+    IF n IS EQUAL TO 185 THEN
+        GIVE "1".
+    OTHERWISE
+    IF n IS EQUAL TO 178 THEN
+        GIVE "2".
+    OTHERWISE
+    IF n IS EQUAL TO 179 THEN
+        GIVE "3".
+    OTHERWISE
+    IF n IS AT LEAST 8308 AND n IS AT MOST 8313 THEN
+        GIVE charFromCode(48 PLUS n MINUS 8304).
+    OTHERWISE
+    IF n IS EQUAL TO 8315 THEN
+        GIVE "-".
+    OTHERWISE
+        GIVE "+".
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSupRun TAKING s AS String AND i AS Int AND j AS Int GIVING String.
+    IF i IS AT LEAST j THEN
+        GIVE "".
+    OTHERWISE
+        GIVE aiSupChar(strSlice(s, i, i PLUS 1)) JOINED WITH aiSupRun(s, i PLUS 1, j).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSuperscriptPass TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF aiIsSupCode(charCode(c)) THEN
+            LET j BE aiSkipSupRun(s, i).
+            GIVE aiSuperscriptPass(s, j, acc JOINED WITH "^" JOINED WITH charFromCode(123)
+                JOINED WITH aiSupRun(s, i, j) JOINED WITH charFromCode(125)).
+        OTHERWISE
+            GIVE aiSuperscriptPass(s, i PLUS 1, acc JOINED WITH c).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipSupRun TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF aiIsSupCode(charCode(strSlice(s, i, i PLUS 1))) THEN
+        GIVE aiSkipSupRun(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiIsSubCode TAKING n AS Int GIVING Bool.
+    GIVE n IS AT LEAST 8320 AND n IS AT MOST 8329.
+END FUNCTION.
+
+DEFINE FUNCTION aiSubRun TAKING s AS String AND i AS Int AND j AS Int GIVING String.
+    IF i IS AT LEAST j THEN
+        GIVE "".
+    OTHERWISE
+        LET n BE charCode(strSlice(s, i, i PLUS 1)).
+        GIVE charFromCode(48 PLUS n MINUS 8320) JOINED WITH aiSubRun(s, i PLUS 1, j).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipSubRun TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF aiIsSubCode(charCode(strSlice(s, i, i PLUS 1))) THEN
+        GIVE aiSkipSubRun(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSubscriptPass TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF aiIsSubCode(charCode(c)) THEN
+            LET j BE aiSkipSubRun(s, i).
+            GIVE aiSubscriptPass(s, j, acc JOINED WITH "_" JOINED WITH charFromCode(123)
+                JOINED WITH aiSubRun(s, i, j) JOINED WITH charFromCode(125)).
+        OTHERWISE
+            GIVE aiSubscriptPass(s, i PLUS 1, acc JOINED WITH c).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiLogBaseAt TAKING s AS String AND i AS Int GIVING Option<(String, Int)>.
+    IF i PLUS 3 IS GREATER THAN strLength(s) THEN
+        GIVE None.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 3) IS NOT EQUAL TO "log" THEN
+        GIVE None.
+    OTHERWISE
+        LET leftOk BE IF i IS EQUAL TO 0 THEN TRUE OTHERWISE NOT aiIsWordChar(strSlice(s, i MINUS
+            1, i)) END IF.
+        IF NOT leftOk THEN
+            GIVE None.
+        OTHERWISE
+            LET j0 BE i PLUS 3.
+            LET j1 BE IF j0 IS LESS THAN strLength(s) AND strSlice(s, j0, j0 PLUS 1) IS EQUAL TO
+                "_" THEN j0 PLUS 1 OTHERWISE j0 END IF.
+            LET hasBrace BE j1 IS LESS THAN strLength(s) AND strSlice(s, j1, j1 PLUS 1) IS EQUAL
+                TO charFromCode(123).
+            LET j2 BE IF hasBrace THEN j1 PLUS 1 OTHERWISE j1 END IF.
+            IF j2 IS AT LEAST strLength(s) THEN
+                GIVE None.
+            OTHERWISE
+                LET c BE strSlice(s, j2, j2 PLUS 1).
+                IF aiIsDigitChar(c) THEN
+                    LET j3 BE aiSkipDigits(s, j2).
+                    LET base BE strSlice(s, j2, j3).
+                    GIVE aiLogBaseFinish(s, j3, base, hasBrace).
+                OTHERWISE
+                IF aiIsLowerAscii(c) THEN
+                    LET base BE c.
+                    GIVE aiLogBaseFinish(s, j2 PLUS 1, base, hasBrace).
+                OTHERWISE
+                    GIVE None.
+                END IF.
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipDigits TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF aiIsDigitChar(strSlice(s, i, i PLUS 1)) THEN
+        GIVE aiSkipDigits(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiLogBaseFinish TAKING s AS String AND j AS Int AND base AS String AND hasBrace
+    AS Bool GIVING Option<(String, Int)>.
+    LET j2 BE IF hasBrace THEN IF j IS LESS THAN strLength(s) AND strSlice(s, j, j PLUS 1) IS
+        EQUAL TO charFromCode(125) THEN j PLUS 1 OTHERWISE NEGATIVE 1 END IF OTHERWISE j END IF.
+    IF j2 IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET k BE aiSkipWhitespace(s, j2).
+        IF k IS AT LEAST strLength(s) THEN
+            GIVE None.
+        OTHERWISE
+            LET c BE strSlice(s, k, k PLUS 1).
+            IF c IS EQUAL TO "(" OR c IS EQUAL TO "[" OR aiIsDigitChar(c) OR aiIsLowerAscii(c)
+                THEN
+                GIVE Some((base, j2)).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiLogBasePass TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        CONSIDER aiLogBaseAt(s, i)
+            WHEN Some(parts)
+                CONSIDER parts
+                    WHEN (base, end)
+                        GIVE aiLogBasePass(s, end, acc JOINED WITH "\\log_" JOINED WITH
+                            charFromCode(123) JOINED WITH base JOINED WITH charFromCode(125)).
+                END CONSIDER.
+            WHEN None
+                GIVE aiLogBasePass(s, i PLUS 1, acc JOINED WITH strSlice(s, i, i PLUS 1)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiFuncNames GIVING List<String>.
+    GIVE ["log", "ln", "sin", "cos", "lim", "max", "min"].
+END FUNCTION.
+
+DEFINE FUNCTION aiFuncTokenAt TAKING s AS String AND i AS Int GIVING Option<(String, Int)>.
+    CONSIDER aiFuncNames()
+        WHEN []
+            GIVE None.
+        WHEN Cons(token, rest)
+            LET end BE i PLUS strLength(token).
+            IF end IS AT MOST strLength(s) AND strSlice(s, i, end) IS EQUAL TO token AND (i IS
+                EQUAL TO 0 OR NOT aiIsWordChar(strSlice(s, i MINUS 1, i))) AND (end IS EQUAL TO
+                strLength(s) OR NOT aiIsWordChar(strSlice(s, end, end PLUS 1))) AND (end IS
+                EQUAL TO strLength(s) OR strSlice(s, end, end PLUS 1) IS NOT EQUAL TO "_") THEN
+                GIVE Some((token, end)).
+            OTHERWISE
+                GIVE aiFuncTokenAtRest(s, i, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiFuncTokenAtRest TAKING s AS String AND i AS Int AND tokens AS List<String>
+    GIVING Option<(String, Int)>.
+    CONSIDER tokens
+        WHEN []
+            GIVE None.
+        WHEN Cons(token, rest)
+            LET end BE i PLUS strLength(token).
+            IF end IS AT MOST strLength(s) AND strSlice(s, i, end) IS EQUAL TO token AND (i IS
+                EQUAL TO 0 OR NOT aiIsWordChar(strSlice(s, i MINUS 1, i))) AND (end IS EQUAL TO
+                strLength(s) OR NOT aiIsWordChar(strSlice(s, end, end PLUS 1))) AND (end IS
+                EQUAL TO strLength(s) OR strSlice(s, end, end PLUS 1) IS NOT EQUAL TO "_") THEN
+                GIVE Some((token, end)).
+            OTHERWISE
+                GIVE aiFuncTokenAtRest(s, i, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiFuncPass TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        CONSIDER aiFuncTokenAt(s, i)
+            WHEN Some(parts)
+                CONSIDER parts
+                    WHEN (token, end)
+                        GIVE aiFuncPass(s, end, acc JOINED WITH "\\" JOINED WITH token).
+                END CONSIDER.
+            WHEN None
+                GIVE aiFuncPass(s, i PLUS 1, acc JOINED WITH strSlice(s, i, i PLUS 1)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiTgTokenAt TAKING s AS String AND i AS Int GIVING Option<(String, Int)>.
+    LET prevOk BE i IS EQUAL TO 0 OR strSlice(s, i MINUS 1, i) IS NOT EQUAL TO charFromCode(92).
+    IF NOT prevOk THEN
+        GIVE None.
+    OTHERWISE
+    IF i PLUS 2 IS AT MOST strLength(s) AND strSlice(s, i, i PLUS 2) IS EQUAL TO "tg" AND (i IS
+        EQUAL TO 0 OR NOT aiIsWordChar(strSlice(s, i MINUS 1, i))) AND (i PLUS 2 IS EQUAL TO
+        strLength(s) OR NOT aiIsWordChar(strSlice(s, i PLUS 2, i PLUS 3))) THEN
+        GIVE Some(("tg", i PLUS 2)).
+    OTHERWISE
+    IF i PLUS 3 IS AT MOST strLength(s) AND strSlice(s, i, i PLUS 3) IS EQUAL TO "ctg" AND (i IS
+        EQUAL TO 0 OR NOT aiIsWordChar(strSlice(s, i MINUS 1, i))) AND (i PLUS 3 IS EQUAL TO
+        strLength(s) OR NOT aiIsWordChar(strSlice(s, i PLUS 3, i PLUS 4))) THEN
+        GIVE Some(("ctg", i PLUS 3)).
+    OTHERWISE
+        GIVE None.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiTgPass TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        CONSIDER aiTgTokenAt(s, i)
+            WHEN Some(parts)
+                CONSIDER parts
+                    WHEN (token, end)
+                        GIVE aiTgPass(s, end, acc JOINED WITH "\\operatorname" JOINED WITH
+                            charFromCode(123) JOINED WITH token JOINED WITH charFromCode(125)).
+                END CONSIDER.
+            WHEN None
+                GIVE aiTgPass(s, i PLUS 1, acc JOINED WITH strSlice(s, i, i PLUS 1)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiAllDigits TAKING s AS String GIVING Bool.
+    GIVE all(WITH c AS String GIVE aiIsDigitChar(c), strChars(s)).
+END FUNCTION.
+
+DEFINE FUNCTION aiLowerRunMatch TAKING s AS String AND i AS Int GIVING Option<(String, Int)>.
+    LET maxLen BE min(3, strLength(s) MINUS i).
+    GIVE aiLowerRunMatchTry(s, i, maxLen).
+END FUNCTION.
+
+DEFINE FUNCTION aiLowerRunMatchTry TAKING s AS String AND i AS Int AND len AS Int GIVING
+    Option<(String, Int)>.
+    IF len IS AT MOST 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET end BE i PLUS len.
+        IF all(WITH c AS String GIVE aiIsLowerAscii(c), strChars(strSlice(s, i, end))) AND (end
+            IS EQUAL TO strLength(s) OR NOT aiIsWordChar(strSlice(s, end, end PLUS 1))) AND (end
+            IS EQUAL TO strLength(s) OR (strSlice(s, end, end PLUS 1) IS NOT EQUAL TO
+            charFromCode(123) AND strSlice(s, end, end PLUS 1) IS NOT EQUAL TO "(")) THEN
+            GIVE Some((strSlice(s, i, end), end)).
+        OTHERWISE
+            GIVE aiLowerRunMatchTry(s, i, len MINUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiLetterSubDigit TAKING s AS String AND i AS Int AND j1 AS Int GIVING
+    Option<(String, Int)>.
+    LET k BE aiSkipDigits(s, j1).
+    IF k IS EQUAL TO strLength(s) OR NOT aiIsWordChar(strSlice(s, k, k PLUS 1)) THEN
+        IF k IS EQUAL TO strLength(s) OR (strSlice(s, k, k PLUS 1) IS NOT EQUAL TO charFromCode(
+            123) AND strSlice(s, k, k PLUS 1) IS NOT EQUAL TO "(") THEN
+            GIVE Some((strSlice(s, i, k), k)).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiLetterSubLower TAKING s AS String AND i AS Int AND j1 AS Int GIVING
+    Option<(String, Int)>.
+    CONSIDER aiLowerRunMatch(s, j1)
+        WHEN Some(run)
+            CONSIDER run
+                WHEN (part, end)
+                    GIVE Some((strSlice(s, i, end), end)).
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiLetterSubMatch TAKING s AS String AND i AS Int GIVING Option<(String, Int)>.
+    LET c BE strSlice(s, i, i PLUS 1).
+    IF NOT aiIsAsciiLetter(c) THEN
+        GIVE None.
+    OTHERWISE
+        LET prevOk BE i IS EQUAL TO 0 OR (NOT aiIsAsciiLetter(strSlice(s, i MINUS 1, i)) AND
+            strSlice(s, i MINUS 1, i) IS NOT EQUAL TO charFromCode(92)).
+        IF NOT prevOk THEN
+            GIVE None.
+        OTHERWISE
+            LET j0 BE i PLUS 1.
+            LET hasUnder BE j0 IS LESS THAN strLength(s) AND strSlice(s, j0, j0 PLUS 1) IS EQUAL
+                TO "_".
+            LET j1 BE IF hasUnder THEN j0 PLUS 1 OTHERWISE j0 END IF.
+            IF j1 IS AT LEAST strLength(s) THEN
+                GIVE None.
+            OTHERWISE
+                LET d BE strSlice(s, j1, j1 PLUS 1).
+                IF aiIsDigitChar(d) THEN
+                    GIVE aiLetterSubDigit(s, i, j1).
+                OTHERWISE
+                IF aiIsLowerAscii(d) THEN
+                    GIVE aiLetterSubLower(s, i, j1).
+                OTHERWISE
+                    GIVE None.
+                END IF.
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiLetterSubPass TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        CONSIDER aiLetterSubMatch(s, i)
+            WHEN None
+                GIVE aiLetterSubPass(s, i PLUS 1, acc JOINED WITH strSlice(s, i, i PLUS 1)).
+            WHEN Some(matched)
+                CONSIDER matched
+                    WHEN (full, end)
+                        LET fullLower BE aiLower(full).
+                        LET keep BE elem(fullLower, aiFuncs()) OR elem(fullLower, aiUnits()) OR
+                            (NOT aiAllDigits(strSlice(full, 1, strLength(full))) AND NOT
+                            strContains(full, "_")).
+                        IF keep THEN
+                            GIVE aiLetterSubPass(s, end, acc JOINED WITH full).
+                        OTHERWISE
+                            LET letter BE strSlice(s, i, i PLUS 1).
+                            LET restPart BE IF strLength(full) IS GREATER THAN 1 AND strSlice(full,
+                                1, 2) IS EQUAL TO "_" THEN strSlice(full, 2, strLength(full))
+                                OTHERWISE strSlice(full, 1, strLength(full)) END IF.
+                            GIVE aiLetterSubPass(s, end, acc JOINED WITH letter JOINED WITH "_"
+                                JOINED WITH charFromCode(123) JOINED WITH restPart JOINED WITH
+                                charFromCode(125)).
+                        END IF.
+                END CONSIDER.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiReplaceSymbolsLoop TAKING s AS String AND pairs AS List<(String, String)> GIVING
+    String.
+    CONSIDER pairs
+        WHEN []
+            GIVE s.
+        WHEN Cons((old, new), rest)
+            GIVE aiReplaceSymbolsLoop(aiReplaceAll(s, old, new), rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiReplaceSymbols TAKING s AS String GIVING String.
+    GIVE aiReplaceSymbolsLoop(s, aiSymbols()).
+END FUNCTION.
+
+DEFINE FUNCTION aiIsStarLeftChar TAKING c AS String GIVING Bool.
+    GIVE aiIsWordChar(c) OR c IS EQUAL TO ")" OR c IS EQUAL TO "]" OR c IS EQUAL TO
+        charFromCode(125).
+END FUNCTION.
+
+DEFINE FUNCTION aiIsStarRightChar TAKING c AS String GIVING Bool.
+    GIVE aiIsWordChar(c) OR c IS EQUAL TO "(" OR c IS EQUAL TO "[" OR c IS EQUAL TO
+        charFromCode(92).
+END FUNCTION.
+
+DEFINE FUNCTION aiStarPass TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF (aiIsWhitespace(c) OR c IS EQUAL TO "*") AND i IS GREATER THAN 0 AND aiIsStarLeftChar(
+            strSlice(s, i MINUS 1, i)) THEN
+            LET j BE aiSkipWhitespace(s, i).
+            IF j IS LESS THAN strLength(s) AND strSlice(s, j, j PLUS 1) IS EQUAL TO "*" THEN
+                LET k BE aiSkipWhitespace(s, j PLUS 1).
+                IF k IS LESS THAN strLength(s) AND aiIsStarRightChar(strSlice(s, k, k PLUS 1)) THEN
+                    GIVE aiStarPass(s, k, acc JOINED WITH " \\cdot ").
+                OTHERWISE
+                    GIVE aiStarPass(s, i PLUS 1, acc JOINED WITH c).
+                END IF.
+            OTHERWISE
+                GIVE aiStarPass(s, i PLUS 1, acc JOINED WITH c).
+            END IF.
+        OTHERWISE
+            GIVE aiStarPass(s, i PLUS 1, acc JOINED WITH c).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiGroup TAKING s AS String AND i AS Int GIVING (String, Int).
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE ("", i).
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO "(" OR c IS EQUAL TO "[" OR c IS EQUAL TO charFromCode(123) THEN
+            LET end BE aiBalancedEnd(s, i).
+            IF end IS GREATER THAN 0 THEN
+                GIVE (strSlice(s, i PLUS 1, end MINUS 1), end).
+            OTHERWISE
+                GIVE ("", i).
+            END IF.
+        OTHERWISE
+            GIVE aiGroupOperand(s, i).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiGroupOperand TAKING s AS String AND i AS Int GIVING (String, Int).
+    LET n BE strLength(s).
+    IF i IS AT LEAST n THEN
+        GIVE ("", i).
+    OTHERWISE
+        LET j0 BE i.
+        LET hasMinus BE strSlice(s, i, i PLUS 1) IS EQUAL TO "-".
+        LET j1 BE IF hasMinus THEN i PLUS 1 OTHERWISE i END IF.
+        IF j1 IS LESS THAN n AND aiIsDigitChar(strSlice(s, j1, j1 PLUS 1)) THEN
+            LET j2 BE aiSkipDigits(s, j1).
+            LET j3 BE IF j2 PLUS 1 IS LESS THAN n AND (strSlice(s, j2, j2 PLUS 1) IS EQUAL TO "."
+                OR strSlice(s, j2, j2 PLUS 1) IS EQUAL TO ",") AND aiIsDigitChar(strSlice(s, j2
+                PLUS 1, j2 PLUS 2)) THEN aiSkipDigits(s, j2 PLUS 2) OTHERWISE j2 END IF.
+            GIVE (strSlice(s, i, j3), j3).
+        OTHERWISE
+            IF hasMinus THEN
+                GIVE ("", i).
+            OTHERWISE
+                LET c BE strSlice(s, i, i PLUS 1).
+                IF aiIsAsciiLetter(c) THEN
+                    GIVE (c, i PLUS 1).
+                OTHERWISE
+                IF c IS EQUAL TO charFromCode(92) AND i PLUS 1 IS LESS THAN n AND aiIsLowerAscii(
+                    strSlice(s, i PLUS 1, i PLUS 2)) THEN
+                    LET j BE aiSkipLowerAscii(s, i PLUS 1).
+                    GIVE (strSlice(s, i, j), j).
+                OTHERWISE
+                    GIVE ("", i).
+                END IF.
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSkipLowerAscii TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF aiIsLowerAscii(strSlice(s, i, i PLUS 1)) THEN
+        GIVE aiSkipLowerAscii(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiSqrtCaretPass TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF charCode(c) IS EQUAL TO 8730 THEN
+            CONSIDER aiGroup(s, i PLUS 1)
+                WHEN (inner, end)
+                    IF strLength(inner) IS GREATER THAN 0 THEN
+                        GIVE aiSqrtCaretPass(s, end, acc JOINED WITH "\\sqrt" JOINED WITH
+                            charFromCode(123) JOINED WITH aiToTex(inner) JOINED WITH
+                            charFromCode(125)).
+                    OTHERWISE
+                        GIVE aiSqrtCaretPass(s, i PLUS 1, acc JOINED WITH c).
+                    END IF.
+            END CONSIDER.
+        OTHERWISE
+        IF c IS EQUAL TO "^" AND i PLUS 1 IS LESS THAN strLength(s) AND strSlice(s, i PLUS 1, i
+            PLUS 2) IS NOT EQUAL TO charFromCode(123) THEN
+            CONSIDER aiGroup(s, i PLUS 1)
+                WHEN (inner, end)
+                    IF strLength(inner) IS GREATER THAN 0 THEN
+                        GIVE aiSqrtCaretPass(s, end, acc JOINED WITH "^" JOINED WITH
+                            charFromCode(123) JOINED WITH inner JOINED WITH charFromCode(125)).
+                    OTHERWISE
+                        GIVE aiSqrtCaretPass(s, i PLUS 1, acc JOINED WITH c).
+                    END IF.
+            END CONSIDER.
+        OTHERWISE
+            GIVE aiSqrtCaretPass(s, i PLUS 1, acc JOINED WITH c).
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiLogLeftBracketPass TAKING s AS String AND i AS Int AND acc AS String GIVING
+    String.
+    LET prefix BE "\\log_" JOINED WITH charFromCode(123).
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET isMatch BE (i PLUS strLength(prefix)) IS AT MOST strLength(s) AND strSlice(s, i, i
+            PLUS strLength(prefix)) IS EQUAL TO prefix.
+        IF isMatch THEN
+            LET close BE aiFindSub(s, charFromCode(125), i PLUS strLength(prefix)).
+            IF close IS GREATER THAN 0 THEN
+                LET j BE aiSkipWhitespace(s, close PLUS 1).
+                IF j IS LESS THAN strLength(s) AND strSlice(s, j, j PLUS 1) IS EQUAL TO "[" THEN
+                    GIVE aiLogLeftBracketPass(s, j PLUS 1, acc JOINED WITH strSlice(s, i, close
+                        PLUS 1) JOINED WITH "\\left[").
+                OTHERWISE
+                    GIVE aiLogLeftBracketPass(s, i PLUS 1, acc JOINED WITH strSlice(s, i, i PLUS
+                        1)).
+                END IF.
+            OTHERWISE
+                GIVE aiLogLeftBracketPass(s, i PLUS 1, acc JOINED WITH strSlice(s, i, i PLUS 1)).
+            END IF.
+        OTHERWISE
+            GIVE aiLogLeftBracketPass(s, i PLUS 1, acc JOINED WITH strSlice(s, i, i PLUS 1)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiPairRightBrackets TAKING s AS String AND i AS Int AND depth AS Int AND acc AS
+    String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET left BE "\\left[".
+        IF i PLUS strLength(left) IS AT MOST strLength(s) AND strSlice(s, i, i PLUS strLength(left))
+            IS EQUAL TO left THEN
+            GIVE aiPairRightBrackets(s, i PLUS strLength(left), depth PLUS 1, acc JOINED WITH
+                left).
+        OTHERWISE
+            LET c BE strSlice(s, i, i PLUS 1).
+            IF c IS EQUAL TO "]" AND depth IS GREATER THAN 0 THEN
+                IF NOT aiEndsWith(acc, "\\right") THEN
+                    GIVE aiPairRightBrackets(s, i PLUS 1, depth MINUS 1, acc JOINED WITH
+                        "\\right]").
+                OTHERWISE
+                    GIVE aiPairRightBrackets(s, i PLUS 1, depth, acc JOINED WITH "]").
+                END IF.
+            OTHERWISE
+                GIVE aiPairRightBrackets(s, i PLUS 1, depth, acc JOINED WITH c).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiDecimalCommaPass TAKING s AS String AND i AS Int AND acc AS String GIVING
+    String.
+    LET commaPart BE charFromCode(123) JOINED WITH "," JOINED WITH charFromCode(125).
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF aiIsDigitChar(c) AND i PLUS 2 IS LESS THAN strLength(s) AND strSlice(s, i PLUS 1, i
+            PLUS 2) IS EQUAL TO "," AND aiIsDigitChar(strSlice(s, i PLUS 2, i PLUS 3)) THEN
+            GIVE aiDecimalCommaPass(s, i PLUS 3, acc JOINED WITH c JOINED WITH commaPart JOINED
+                WITH strSlice(s, i PLUS 2, i PLUS 3)).
+        OTHERWISE
+            GIVE aiDecimalCommaPass(s, i PLUS 1, acc JOINED WITH c).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiUnitAt TAKING s AS String AND i AS Int AND units AS List<String> GIVING
+    Option<(String, Int)>.
+    CONSIDER units
+        WHEN []
+            GIVE None.
+        WHEN Cons(unit, rest)
+            LET end BE i PLUS strLength(unit).
+            IF end IS AT MOST strLength(s) AND strSlice(s, i, end) IS EQUAL TO unit AND (i IS
+                EQUAL TO 0 OR NOT aiIsWordChar(strSlice(s, i MINUS 1, i))) AND (end IS EQUAL TO
+                strLength(s) OR NOT aiIsWordChar(strSlice(s, end, end PLUS 1))) THEN
+                GIVE Some((unit, end)).
+            OTHERWISE
+                GIVE aiUnitAt(s, i, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiUnitEmit TAKING unit AS String GIVING String.
+    GIVE "\\,\\mathrm" JOINED WITH charFromCode(123) JOINED WITH unit JOINED WITH charFromCode(
+        125).
+END FUNCTION.
+
+DEFINE FUNCTION aiUnitsAfterSpace TAKING s AS String AND i AS Int AND c AS String AND units AS
+    List<String> AND acc AS String GIVING String.
+    LET j BE aiSkipWhitespace(s, i).
+    LET prevOk BE i IS GREATER THAN 0 AND (aiIsDigitChar(strSlice(s, i MINUS 1, i)) OR strSlice(
+        s, i MINUS 1, i) IS EQUAL TO charFromCode(125)).
+    IF prevOk AND j IS GREATER THAN i THEN
+        CONSIDER aiUnitAt(s, j, units)
+            WHEN Some(parts)
+                CONSIDER parts
+                    WHEN (unit, end)
+                        GIVE aiUnitsPass(s, end, units, acc JOINED WITH aiUnitEmit(unit)).
+                END CONSIDER.
+            WHEN None
+                GIVE aiUnitsPass(s, i PLUS 1, units, acc JOINED WITH c).
+        END CONSIDER.
+    OTHERWISE
+        GIVE aiUnitsPass(s, i PLUS 1, units, acc JOINED WITH c).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiUnitsDirect TAKING s AS String AND i AS Int AND c AS String AND units AS
+    List<String> AND acc AS String GIVING String.
+    LET prevOk BE i IS GREATER THAN 0 AND (aiIsDigitChar(strSlice(s, i MINUS 1, i)) OR strSlice(
+        s, i MINUS 1, i) IS EQUAL TO charFromCode(125)).
+    IF prevOk THEN
+        CONSIDER aiUnitAt(s, i, units)
+            WHEN Some(parts)
+                CONSIDER parts
+                    WHEN (unit, end)
+                        GIVE aiUnitsPass(s, end, units, acc JOINED WITH aiUnitEmit(unit)).
+                END CONSIDER.
+            WHEN None
+                GIVE aiUnitsPass(s, i PLUS 1, units, acc JOINED WITH c).
+        END CONSIDER.
+    OTHERWISE
+        GIVE aiUnitsPass(s, i PLUS 1, units, acc JOINED WITH c).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiUnitsPass TAKING s AS String AND i AS Int AND units AS List<String> AND acc AS
+    String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF aiIsWhitespace(c) THEN
+            GIVE aiUnitsAfterSpace(s, i, c, units, acc).
+        OTHERWISE
+            GIVE aiUnitsDirect(s, i, c, units, acc).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiUnitSlashEmit TAKING unit AS String GIVING String.
+    GIVE charFromCode(125) JOINED WITH "/\\mathrm" JOINED WITH charFromCode(123) JOINED WITH
+        unit JOINED WITH charFromCode(125).
+END FUNCTION.
+
+DEFINE FUNCTION aiUnitsSlashPass TAKING s AS String AND i AS Int AND units AS List<String> AND
+    acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO charFromCode(125) THEN
+            LET j BE aiSkipWhitespace(s, i PLUS 1).
+            IF j IS LESS THAN strLength(s) AND strSlice(s, j, j PLUS 1) IS EQUAL TO "/" THEN
+                LET k BE aiSkipWhitespace(s, j PLUS 1).
+                CONSIDER aiUnitAt(s, k, units)
+                    WHEN Some(parts)
+                        CONSIDER parts
+                            WHEN (unit, end)
+                                GIVE aiUnitsSlashPass(s, end, units, acc JOINED WITH
+                                    aiUnitSlashEmit(unit)).
+                        END CONSIDER.
+                    WHEN None
+                        GIVE aiUnitsSlashPass(s, i PLUS 1, units, acc JOINED WITH c).
+                END CONSIDER.
+            OTHERWISE
+                GIVE aiUnitsSlashPass(s, i PLUS 1, units, acc JOINED WITH c).
+            END IF.
+        OTHERWISE
+            GIVE aiUnitsSlashPass(s, i PLUS 1, units, acc JOINED WITH c).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiCollapseSpacesLoop TAKING s AS String AND i AS Int AND acc AS String GIVING
+    String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF aiIsWhitespace(c) THEN
+            LET j BE aiSkipWhitespace(s, i).
+            IF j MINUS i IS AT LEAST 2 THEN
+                GIVE aiCollapseSpacesLoop(s, j, acc JOINED WITH " ").
+            OTHERWISE
+                GIVE aiCollapseSpacesLoop(s, j, acc JOINED WITH c).
+            END IF.
+        OTHERWISE
+            GIVE aiCollapseSpacesLoop(s, i PLUS 1, acc JOINED WITH c).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiCollapseSpaces TAKING s AS String GIVING String.
+    GIVE aiTrim(aiCollapseSpacesLoop(s, 0, "")).
+END FUNCTION.
+
+DEFINE FUNCTION aiToTex TAKING expr AS String GIVING String.
+    LET s1 BE aiSuperscriptPass(expr, 0, "").
+    LET s2 BE aiSubscriptPass(s1, 0, "").
+    LET s3 BE aiLogBasePass(s2, 0, "").
+    LET s4 BE aiFuncPass(s3, 0, "").
+    LET s5 BE aiTgPass(s4, 0, "").
+    LET s6 BE aiLetterSubPass(s5, 0, "").
+    LET s7 BE aiReplaceSymbols(s6).
+    LET s8 BE aiStarPass(s7, 0, "").
+    LET s9 BE aiSqrtCaretPass(s8, 0, "").
+    LET s10 BE aiLogLeftBracketPass(s9, 0, "").
+    LET s11 BE aiPairRightBrackets(s10, 0, 0, "").
+    LET s12 BE aiDecimalCommaPass(s11, 0, "").
+    LET s13 BE aiUnitsPass(s12, 0, aiUnits(), "").
+    LET s14 BE aiUnitsSlashPass(s13, 0, aiUnits(), "").
+    GIVE aiCollapseSpaces(s14).
+END FUNCTION.
+
+DEFINE FUNCTION aiSplitLines TAKING s AS String GIVING List<String>.
+    LET idx BE aiFindSub(s, "\n", 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE [s].
+    OTHERWISE
+        GIVE Cons(strSlice(s, 0, idx), aiSplitLines(strSlice(s, idx PLUS 1, strLength(s)))).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiJoinNewlines TAKING parts AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN p
+        OTHERWISE acc JOINED WITH "\n" JOINED WITH p END IF, "", arrayNew(parts)).
+END FUNCTION.
+
+DEFINE FUNCTION aiWrapSpansLoop TAKING line AS String AND spans AS List<(Int, Int)> AND prev AS Int
+    AND acc AS String GIVING String.
+    CONSIDER spans
+        WHEN []
+            GIVE acc JOINED WITH strSlice(line, prev, strLength(line)).
+        WHEN Cons((a, b), rest)
+            LET piece BE acc JOINED WITH strSlice(line, prev, a) JOINED WITH "$" JOINED WITH
+                aiToTex(strSlice(line, a, b)) JOINED WITH "$".
+            GIVE aiWrapSpansLoop(line, rest, b, piece).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiMathsLine TAKING line AS String GIVING String.
+    IF strContains(line, "$") OR strContains(line, charFromCode(92)) THEN
+        GIVE line.
+    OTHERWISE
+        LET spans BE aiMathSpans(line).
+        GIVE aiWrapSpansLoop(line, spans, 0, "").
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiIsMathSubject TAKING subject AS Option<String> GIVING Bool.
+    CONSIDER subject
+        WHEN None
+            GIVE FALSE.
+        WHEN Some(s)
+            GIVE s IS EQUAL TO "matematyka" OR s IS EQUAL TO "fizyka".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiTidyLine TAKING line AS String AND isMath AS Bool GIVING String.
+    LET l1 BE aiFormatLabelLine(line).
+    IF isMath THEN
+        GIVE aiMathsLine(l1).
+    OTHERWISE
+        GIVE aiEscapePrices(l1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aiTidyOpt TAKING text AS Option<String> AND subject AS Option<String> GIVING
+    String.
+    CONSIDER text
+        WHEN None
+            GIVE "".
+        WHEN Some(t)
+            IF strLength(t) IS EQUAL TO 0 THEN
+                GIVE "".
+            OTHERWISE
+                LET s0 BE aiTrim(t).
+                LET s1 BE aiApplyNotes(s0).
+                LET s2 BE aiDropParentheticals(s1).
+                LET s3 BE aiOfficialHeaderPass(s2).
+                LET lines0 BE aiSplitLines(s3).
+                LET lines1 BE map(WITH l AS String GIVE aiDropNoteSentences(l), lines0).
+                LET s4 BE aiJoinNewlines(lines1).
+                LET arrow BE charFromCode(8594).
+                LET s5 BE aiReplaceAll(aiReplaceAll(s4, " -> ", " " JOINED WITH arrow JOINED WITH
+                    " "), "->", arrow).
+                LET lines2 BE aiSplitLines(s5).
+                LET isMath BE aiIsMathSubject(subject).
+                LET lines3 BE map(WITH l AS String GIVE aiTidyLine(l, isMath), lines2).
+                GIVE aiTrim(aiJoinNewlines(lines3)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aiTidy TAKING text AS Option<String> AND subject AS Option<String> GIVING String.
+    GIVE aiTidyOpt(text, subject).
+END FUNCTION.
+
+DEFINE FUNCTION aiTidyFor TAKING text AS String AND subject AS String GIVING String.
+    GIVE aiTidyOpt(Some(text), Some(subject)).
+END FUNCTION.
+

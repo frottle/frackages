@@ -1,0 +1,5 @@
+name: ai_format
+license: AGPL-3.0-or-later
+entry: ai_format.fr
+sources: ai_format.fr
+description: tidy AI solver solutions with note cleanup, bold labels, and plain-text maths to TeX

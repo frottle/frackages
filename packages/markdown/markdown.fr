@@ -279,6 +279,28 @@ DEFINE FUNCTION mdTokenOpen TAKING n AS Int GIVING String.
     GIVE charFromCode(1) JOINED WITH "M" JOINED WITH intToStr(n) JOINED WITH charFromCode(1).
 END FUNCTION.
 
+DEFINE FUNCTION mdFindDollarClose TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO charFromCode(92) AND i PLUS 1 IS LESS THAN strLength(s) AND strSlice(s, i
+            PLUS 1, i PLUS 2) IS NOT EQUAL TO "\n" THEN
+            GIVE mdFindDollarClose(s, i PLUS 2).
+        OTHERWISE
+        IF c IS EQUAL TO "$" THEN
+            GIVE i.
+        OTHERWISE
+        IF c IS EQUAL TO charFromCode(92) OR c IS EQUAL TO "\n" THEN
+            GIVE NEGATIVE 1.
+        OTHERWISE
+            GIVE mdFindDollarClose(s, i PLUS 1).
+        END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
 DEFINE FUNCTION mdProtectMathLoop TAKING s AS String AND i AS Int AND acc AS String AND reps AS
     List<(String, String)> AND next AS Int GIVING (String, List<(String, String)>).
     IF i IS AT LEAST strLength(s) THEN
@@ -309,9 +331,10 @@ DEFINE FUNCTION mdProtectMathLoop TAKING s AS String AND i AS Int AND acc AS Str
                 GIVE mdProtectMathLoop(s, i PLUS 1, acc JOINED WITH c, reps, next).
             END IF.
         OTHERWISE
-        IF c IS EQUAL TO "$" THEN
-            LET close BE mdFindSub(s, "$", i PLUS 1).
-            IF close IS GREATER THAN i PLUS 1 AND NOT mdHasNewlineBefore(s, i PLUS 1, close) THEN
+        IF c IS EQUAL TO "$" AND (i IS EQUAL TO 0 OR strSlice(s, i MINUS 1, i) IS NOT EQUAL TO
+            charFromCode(92)) AND NOT mdStartsWithAt(s, i, "$$") THEN
+            LET close BE mdFindDollarClose(s, i PLUS 1).
+            IF close IS GREATER THAN i PLUS 1 THEN
                 LET tex BE strSlice(s, i PLUS 1, close).
                 LET tok BE mdTokenOpen(next).
                 GIVE mdProtectMathLoop(s, close PLUS 1, acc JOINED WITH tok, Cons((tok,
@@ -696,7 +719,9 @@ DEFINE FUNCTION markdownRender TAKING text AS String GIVING String.
                 LET protected BE mdLinesToText(codeLines).
                 CONSIDER mdProtectMath(protected)
                     WHEN (mathText, mathReps)
-                        LET blocks BE mdRenderBlocksLoop(splitLines(mathText), Nil).
+                        LET mathText2 BE mdReplaceAll(mathText, charFromCode(92) JOINED WITH "$",
+                            "$").
+                        LET blocks BE mdRenderBlocksLoop(splitLines(mathText2), Nil).
                         LET joined BE mdLinesToText(blocks).
                         LET withMath BE mdApplyReplacements(joined, mathReps).
                         GIVE mdApplyReplacements(withMath, codeReps).
