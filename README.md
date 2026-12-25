@@ -119,6 +119,7 @@ Container tooling:
 - `topics_engine` - content-based matura topic classifier with curated keyword rules, TF-IDF vocab mining, and centroid confidence gating
 - `nlq` - Polish natural-language query instructions, subject hints, token stemming, domain-anchor checks, and synonym expansions
 - `math_topics` - statistics sub-topic detection and probability-label refinement for mathematics tasks
+- `metatags` - hidden deterministic command/representation tags and Jev bloom/time/tool labels
 
 ## Install
 

@@ -120,3 +120,4 @@ copied from them:
 - topics_engine: port of matura.lol/search_matugen content-based topic rules, vocab mining, and centroid classifier (AGPL-3.0-or-later)
 - nlq: port of matura.lol/search_matugen Polish query instructions, subject hints, stemming, and synonym expansions (AGPL-3.0-or-later)
 - math_topics: port of matura.lol/search_matugen statistics topic refinement rules (AGPL-3.0-or-later)
+- metatags: port of matura.lol/search_matugen hidden command/representation/Jev metatag rules (AGPL-3.0-or-later)

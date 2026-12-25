@@ -1,0 +1,6 @@
+name: metatags
+license: AGPL-3.0-or-later
+entry: metatags.fr
+sources: metatags.fr
+deps: json
+description: hidden deterministic command/representation tags and Jev tag labels

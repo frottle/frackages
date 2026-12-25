@@ -1,0 +1,502 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// metatags - hidden deterministic command/representation tags and Jev tag labels.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. metatags.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION metatagsPairLookupInt TAKING key AS Int AND pairs AS List<(Int, Int)> GIVING
+    Option<Int>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE metatagsPairLookupInt(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsLowerCode TAKING n AS Int GIVING Int.
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE n PLUS 32.
+    OTHERWISE
+        CONSIDER metatagsPairLookupInt(n, [(260, 261), (262, 263), (280, 281), (321, 322),
+            (323, 324), (211, 243), (346, 347), (377, 378), (379, 380)])
+            WHEN Some(v)
+                GIVE v.
+            WHEN None
+                GIVE n.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH charFromCode(
+        metatagsLowerCode(charCode(c))), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION metatagsIsWordChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n IS AT LEAST 97 AND n IS AT MOST 122) OR
+        (n IS AT LEAST 48 AND n IS AT MOST 57) OR n IS EQUAL TO 95 OR elem(n, [260, 261, 262,
+        263, 280, 281, 321, 322, 323, 324, 211, 243, 346, 347, 377, 378, 379, 380]).
+END FUNCTION.
+
+DEFINE FUNCTION metatagsFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF strLength(needle) IS EQUAL TO 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE metatagsFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsHasWordPrefixAt TAKING low AS String AND prefix AS String AND start AS Int
+    GIVING Bool.
+    LET idx BE metatagsFindSub(low, prefix, start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET leftOk BE IF idx IS EQUAL TO 0 THEN TRUE OTHERWISE NOT metatagsIsWordChar(
+            strSlice(low, idx MINUS 1, idx)) END IF.
+        IF leftOk THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE metatagsHasWordPrefixAt(low, prefix, idx PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsHasWordPrefix TAKING low AS String AND prefix AS String GIVING Bool.
+    GIVE metatagsHasWordPrefixAt(low, prefix, 0).
+END FUNCTION.
+
+DEFINE FUNCTION metatagsHasAnyWordPrefix TAKING low AS String AND roots AS List<String> GIVING
+    Bool.
+    CONSIDER roots
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(root, rest)
+            IF metatagsHasWordPrefix(low, root) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE metatagsHasAnyWordPrefix(low, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsHasExactWordAt TAKING low AS String AND word AS String AND start AS Int
+    GIVING Bool.
+    LET idx BE metatagsFindSub(low, word, start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET end BE idx PLUS strLength(word).
+        LET leftOk BE IF idx IS EQUAL TO 0 THEN TRUE OTHERWISE NOT metatagsIsWordChar(
+            strSlice(low, idx MINUS 1, idx)) END IF.
+        LET rightOk BE IF end IS EQUAL TO strLength(low) THEN TRUE OTHERWISE NOT
+            metatagsIsWordChar(strSlice(low, end, end PLUS 1)) END IF.
+        IF leftOk AND rightOk THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE metatagsHasExactWordAt(low, word, idx PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsHasExactWord TAKING low AS String AND word AS String GIVING Bool.
+    GIVE metatagsHasExactWordAt(low, word, 0).
+END FUNCTION.
+
+DEFINE FUNCTION metatagsHasAnyExactWord TAKING low AS String AND words AS List<String> GIVING
+    Bool.
+    CONSIDER words
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(word, rest)
+            IF metatagsHasExactWord(low, word) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE metatagsHasAnyExactWord(low, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsCommands GIVING List<(String, List<String>)>.
+    GIVE [
+        ("dowod",
+            [
+                "wyka" JOINED WITH charFromCode(380),
+                "udowodni",
+                "dowied" JOINED WITH charFromCode(378),
+                "dowodz"
+            ]),
+        ("uzasadnij",
+            [
+                "uzasadni"
+            ]),
+        ("oblicz",
+            [
+                "oblicz"
+            ]),
+        ("wyznacz",
+            [
+                "wyznacz"
+            ]),
+        ("rozwiaz",
+            [
+                "rozwi" JOINED WITH charFromCode(261) JOINED WITH
+                    charFromCode(380),
+                "rozwiaz"
+            ]),
+        ("uzupelnij",
+            [
+                "uzupe" JOINED WITH charFromCode(322) JOINED WITH "ni"
+            ]),
+        ("zapisz",
+            [
+                "zapisz"
+            ]),
+        ("podaj",
+            [
+                "podaj"
+            ]),
+        ("okresl",
+            [
+                "okre" JOINED WITH charFromCode(347) JOINED WITH "l"
+            ]),
+        ("wybierz",
+            [
+                "wybierz",
+                "zaznacz"
+            ]),
+        ("ocen",
+            [
+                "oce" JOINED WITH charFromCode(324),
+                "ocen"
+            ]),
+        ("porownaj",
+            [
+                "por" JOINED WITH charFromCode(243) JOINED WITH "wna"
+            ]),
+        ("opis",
+            [
+                "opisz",
+                "opisa"
+            ]),
+        ("wyjasnij",
+            [
+                "wyja" JOINED WITH charFromCode(347) JOINED WITH "ni"
+            ]),
+        ("scharakteryzuj",
+            [
+                "scharakteryzuj"
+            ]),
+        ("narysuj",
+            [
+                "narysuj",
+                "sporz" JOINED WITH charFromCode(261) JOINED WITH "d" JOINED WITH
+                    charFromCode(378),
+                "naszkicuj"
+            ]),
+        ("przeksztalc",
+            [
+                "przekszta" JOINED WITH charFromCode(322)
+            ])
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION metatagsRepresentations GIVING List<(String, List<String>)>.
+    GIVE [
+        ("wykres",
+            [
+                "wykres"
+            ]),
+        ("tabela",
+            [
+                "tab"
+            ]),
+        ("rysunek",
+            [
+                "rys",
+                "rzynsun",
+                "rvsunek"
+            ]),
+        ("schemat",
+            [
+                "schemat"
+            ]),
+        ("wzor",
+            [
+                "wz" JOINED WITH charFromCode(243) JOINED WITH "r",
+                "wzory",
+                "wzoru"
+            ]),
+        ("uklad wspolrzednych",
+            [
+                "wsp" JOINED WITH charFromCode(243) JOINED WITH charFromCode(322) JOINED WITH
+                    "rz" JOINED WITH charFromCode(281) JOINED WITH "dn"
+            ]),
+        ("mapa",
+            [
+                "map"
+            ]),
+        ("diagram",
+            [
+                "diagram"
+            ]),
+        ("zdjecie",
+            [
+                "zdj" JOINED WITH charFromCode(281) JOINED WITH "c",
+                "fotograf"
+            ])
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION metatagsBloom GIVING List<String>.
+    GIVE [
+        "zapami" JOINED WITH charFromCode(281) JOINED WITH "tanie",
+        "zrozumienie",
+        "zastosowanie",
+        "analiza",
+        "ocena i tworzenie"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION metatagsTimeBands GIVING List<String>.
+    GIVE [
+        "do 2 min",
+        "3-5 min",
+        "6-10 min",
+        "11-20 min",
+        "powy" JOINED WITH charFromCode(380) JOINED WITH "ej 20 min"
+    ].
+END FUNCTION.
+DEFINE FUNCTION metatagsReprMatches TAKING low AS String AND tag AS String GIVING Bool.
+    IF tag IS EQUAL TO "wykres" THEN
+        GIVE metatagsHasWordPrefix(low, "wykres").
+    OTHERWISE
+    IF tag IS EQUAL TO "tabela" THEN
+        GIVE metatagsHasWordPrefix(low, "tabel") OR metatagsHasWordPrefix(low, "tab.") OR
+            strContains(low, "dane w tabeli").
+    OTHERWISE
+    IF tag IS EQUAL TO "rysunek" THEN
+        GIVE metatagsHasAnyWordPrefix(low, ["rysun", "rzynsun", "rvsunek", "rys."]).
+    OTHERWISE
+    IF tag IS EQUAL TO "schemat" THEN
+        GIVE metatagsHasWordPrefix(low, "schemat").
+    OTHERWISE
+    IF tag IS EQUAL TO "wzor" THEN
+        LET wzor BE "wz" JOINED WITH charFromCode(243) JOINED WITH "r".
+        GIVE metatagsHasAnyWordPrefix(low, [wzor, "wzory", "wzoru"]).
+    OTHERWISE
+    IF tag IS EQUAL TO "uklad wspolrzednych" THEN
+        LET wsp BE "wsp" JOINED WITH charFromCode(243) JOINED WITH charFromCode(322) JOINED
+            WITH "rz" JOINED WITH charFromCode(281) JOINED WITH "dn".
+        GIVE strContains(low, wsp).
+    OTHERWISE
+    IF tag IS EQUAL TO "mapa" THEN
+        GIVE metatagsHasAnyExactWord(low, ["mapa", "mapie", "mapka"]).
+    OTHERWISE
+    IF tag IS EQUAL TO "diagram" THEN
+        GIVE metatagsHasWordPrefix(low, "diagram").
+    OTHERWISE
+    IF tag IS EQUAL TO "zdjecie" THEN
+        LET zdj BE "zdj" JOINED WITH charFromCode(281) JOINED WITH "c".
+        GIVE metatagsHasAnyWordPrefix(low, [zdj, "fotograf"]).
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsCommandTagsLoop TAKING low AS String AND commands AS
+    List<(String, List<String>)> AND acc AS List<String> GIVING List<String>.
+    CONSIDER commands
+        WHEN []
+            GIVE acc.
+        WHEN Cons((tag, roots), rest)
+            IF metatagsHasAnyWordPrefix(low, roots) THEN
+                GIVE metatagsCommandTagsLoop(low, rest, append(acc, [tag])).
+            OTHERWISE
+                GIVE metatagsCommandTagsLoop(low, rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsReprTagsLoop TAKING low AS String AND reprs AS
+    List<(String, List<String>)> AND acc AS List<String> GIVING List<String>.
+    CONSIDER reprs
+        WHEN []
+            GIVE acc.
+        WHEN Cons((tag, roots), rest)
+            IF metatagsReprMatches(low, tag) THEN
+                GIVE metatagsReprTagsLoop(low, rest, append(acc, [tag])).
+            OTHERWISE
+                GIVE metatagsReprTagsLoop(low, rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsDeterministicOpt TAKING text AS Option<String> GIVING List<String>.
+    CONSIDER text
+        WHEN None
+            GIVE Nil.
+        WHEN Some(t)
+            IF strLength(t) IS LESS THAN 4 THEN
+                GIVE Nil.
+            OTHERWISE
+                LET low BE metatagsLower(t).
+                LET cmdTags BE metatagsCommandTagsLoop(low, metatagsCommands(), Nil).
+                LET reprTags BE metatagsReprTagsLoop(low, metatagsRepresentations(), Nil).
+                GIVE append(cmdTags, reprTags).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsDeterministic TAKING text AS String GIVING List<String>.
+    GIVE metatagsDeterministicOpt(Some(text)).
+END FUNCTION.
+
+DEFINE FUNCTION metatagsListGet TAKING xs AS List<String> AND i AS Int GIVING String.
+    CONSIDER xs
+        WHEN []
+            GIVE "".
+        WHEN Cons(x, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE x.
+            OTHERWISE
+                GIVE metatagsListGet(rest, i MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsReplaceISpace TAKING s AS String GIVING String.
+    LET idx BE metatagsFindSub(s, " i ", 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE s.
+    OTHERWISE
+        GIVE strSlice(s, 0, idx) JOINED WITH " " JOINED WITH metatagsReplaceISpace(strSlice(s,
+            idx PLUS 3, strLength(s))).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsReplaceChar TAKING s AS String AND fromChar AS String AND toChar AS String
+    GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO fromChar THEN acc
+        JOINED WITH toChar OTHERWISE acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION metatagsBloomTag TAKING tag AS JValue GIVING List<String>.
+    LET labels BE metatagsBloom().
+    CONSIDER getField(tag, "bloom")
+        WHEN Some(JInt(n))
+            IF n IS AT LEAST 0 AND n IS LESS THAN length(labels) THEN
+                GIVE [metatagsReplaceISpace(metatagsListGet(labels, n))].
+            OTHERWISE
+                GIVE Nil.
+            END IF.
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsTimeTag TAKING tag AS JValue GIVING List<String>.
+    LET bands BE metatagsTimeBands().
+    CONSIDER getField(tag, "time_band")
+        WHEN Some(JInt(n))
+            IF n IS AT LEAST 0 AND n IS LESS THAN length(bands) THEN
+                GIVE ["czas " JOINED WITH metatagsReplaceChar(metatagsListGet(bands, n), "-",
+                    " ")].
+            OTHERWISE
+                GIVE Nil.
+            END IF.
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsToolTag TAKING tag AS JValue AND key AS String AND label AS String GIVING
+    List<String>.
+    CONSIDER getField(tag, key)
+        WHEN Some(JInt(n))
+            IF intToFloat(n) IS AT LEAST 0.5 THEN
+                GIVE [label].
+            OTHERWISE
+                GIVE Nil.
+            END IF.
+        WHEN Some(JNum(f))
+            IF f IS AT LEAST 0.5 THEN
+                GIVE [label].
+            OTHERWISE
+                GIVE Nil.
+            END IF.
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsFromTag TAKING tag AS JValue GIVING List<String>.
+    LET a BE metatagsBloomTag(tag).
+    LET b BE metatagsTimeTag(tag).
+    LET c BE metatagsToolTag(tag, "needs_formula_sheet", "tablice").
+    LET d BE metatagsToolTag(tag, "needs_calculator", "kalkulator").
+    GIVE concat([a, b, c, d]).
+END FUNCTION.
+
+DEFINE FUNCTION metatagsMergeOne TAKING group AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER group
+        WHEN []
+            GIVE acc.
+        WHEN Cons(tag, rest)
+            IF strLength(tag) IS GREATER THAN 0 AND NOT elem(tag, acc) THEN
+                GIVE metatagsMergeOne(rest, append(acc, [tag])).
+            OTHERWISE
+                GIVE metatagsMergeOne(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsMergeGroups TAKING groups AS List<List<String>> AND acc AS List<String>
+    GIVING List<String>.
+    CONSIDER groups
+        WHEN []
+            GIVE acc.
+        WHEN Cons(group, rest)
+            GIVE metatagsMergeGroups(rest, metatagsMergeOne(group, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION metatagsMergeMany TAKING groups AS List<List<String>> GIVING List<String>.
+    GIVE metatagsMergeGroups(groups, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION metatagsMerge2 TAKING a AS List<String> AND b AS List<String> GIVING
+    List<String>.
+    GIVE metatagsMergeMany([a, b]).
+END FUNCTION.
