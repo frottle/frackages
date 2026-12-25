@@ -1,0 +1,5 @@
+name: shlex
+license: AGPL-3.0-or-later
+entry: shlex.fr
+sources: shlex.fr
+description: POSIX shell-style quoting, splitting, and joining of argument lists

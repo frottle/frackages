@@ -82,6 +82,7 @@ Container tooling:
 - `html` - HTML escaping, named/decimal/hex entity decoding, tag stripping, and text extraction
 - `shutil` - filesystem helpers: exists/mkdir/copy/move/remove/list/read/write and file size
 - `tempfile` - temporary file/directory creation, custom temp roots, and cleanup helpers
+- `shlex` - POSIX shell-style quoting, splitting, and joining of argument lists
 
 ## Install
 

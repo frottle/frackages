@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// shlex - POSIX shell-like quoting and splitting written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. shlex.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION shlexSafeChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    IF (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n
+        IS AT LEAST 97 AND n IS AT MOST 122) OR n IS EQUAL TO 95 THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE elem(c, ["@", "%", "+", "=", ":", ",", ".", "/", "-"]).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION shlexAllSafe TAKING s AS String GIVING Bool.
+    GIVE all(WITH c AS String GIVE shlexSafeChar(c), strChars(s)).
+END FUNCTION.
+
+DEFINE FUNCTION shlexQuoteBody TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO "'" THEN acc JOINED
+        WITH "'\\''" OTHERWISE acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION shlexQuote TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "''".
+    OTHERWISE
+    IF shlexAllSafe(s) THEN
+        GIVE s.
+    OTHERWISE
+        GIVE "'" JOINED WITH shlexQuoteBody(s) JOINED WITH "'".
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION shlexIsSpace TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r".
+END FUNCTION.
+
+DEFINE FUNCTION shlexSplitLoop TAKING cs AS List<String> AND cur AS String AND has AS Bool AND
+    quote AS String AND esc AS Bool AND out AS List<String> GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            IF has THEN
+                GIVE reverse(Cons(cur, out)).
+            OTHERWISE
+                GIVE reverse(out).
+            END IF.
+        WHEN Cons(c, rest)
+            IF esc THEN
+                GIVE shlexSplitLoop(rest, cur JOINED WITH c, TRUE, quote, FALSE, out).
+            OTHERWISE
+            IF quote IS EQUAL TO "'" THEN
+                IF c IS EQUAL TO "'" THEN
+                    GIVE shlexSplitLoop(rest, cur, has, "", FALSE, out).
+                OTHERWISE
+                    GIVE shlexSplitLoop(rest, cur JOINED WITH c, TRUE, quote, FALSE, out).
+                END IF.
+            OTHERWISE
+            IF quote IS EQUAL TO "\"" THEN
+                IF c IS EQUAL TO "\"" THEN
+                    GIVE shlexSplitLoop(rest, cur, has, "", FALSE, out).
+                OTHERWISE
+                IF c IS EQUAL TO "\\" THEN
+                    GIVE shlexSplitLoop(rest, cur, has, quote, TRUE, out).
+                OTHERWISE
+                    GIVE shlexSplitLoop(rest, cur JOINED WITH c, TRUE, quote, FALSE, out).
+                END IF.
+                END IF.
+            OTHERWISE
+                IF c IS EQUAL TO "\\" THEN
+                    GIVE shlexSplitLoop(rest, cur, has, quote, TRUE, out).
+                OTHERWISE
+                IF c IS EQUAL TO "'" THEN
+                    GIVE shlexSplitLoop(rest, cur, TRUE, "'", FALSE, out).
+                OTHERWISE
+                IF c IS EQUAL TO "\"" THEN
+                    GIVE shlexSplitLoop(rest, cur, TRUE, "\"", FALSE, out).
+                OTHERWISE
+                IF shlexIsSpace(c) THEN
+                    IF has THEN
+                        GIVE shlexSplitLoop(rest, "", FALSE, "", FALSE, Cons(cur, out)).
+                    OTHERWISE
+                        GIVE shlexSplitLoop(rest, "", FALSE, "", FALSE, out).
+                    END IF.
+                OTHERWISE
+                    GIVE shlexSplitLoop(rest, cur JOINED WITH c, TRUE, "", FALSE, out).
+                END IF.
+                END IF.
+                END IF.
+                END IF.
+                END IF.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION shlexSplit TAKING s AS String GIVING List<String>.
+    GIVE shlexSplitLoop(strChars(s), "", FALSE, "", FALSE, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION shlexJoin TAKING args AS List<String> GIVING String.
+    CONSIDER args
+        WHEN []
+            GIVE "".
+        WHEN Cons(a, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE shlexQuote(a).
+                WHEN ANY
+                    GIVE shlexQuote(a) JOINED WITH " " JOINED WITH shlexJoin(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
