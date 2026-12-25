@@ -428,7 +428,7 @@ DEFINE FUNCTION matchPattern TAKING pattern AS String AND path AS String
     GIVE matchPatternLoop(pathSegments(pattern), pathSegments(path), Nil).
 END FUNCTION.
 
-DEFINE FUNCTION dispatchRoutes TAKING routes AS List<Route> AND req AS Request
+DEFINE FUNCTION dispatchRoutesExact TAKING routes AS List<Route> AND req AS Request
     GIVING Option<Response>.
     CONSIDER routes
         WHEN []
@@ -442,10 +442,27 @@ DEFINE FUNCTION dispatchRoutes TAKING routes AS List<Route> AND req AS Request
                             headers OF req END WITH.
                         GIVE Some((handler OF r)(fullReq)).
                     WHEN None
-                        GIVE dispatchRoutes(rest, req).
+                        GIVE dispatchRoutesExact(rest, req).
                 END CONSIDER.
             OTHERWISE
-                GIVE dispatchRoutes(rest, req).
+                GIVE dispatchRoutesExact(rest, req).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dispatchRoutes TAKING routes AS List<Route> AND req AS Request
+    GIVING Option<Response>.
+    CONSIDER dispatchRoutesExact(routes, req)
+        WHEN Some(resp)
+            GIVE Some(resp).
+        WHEN None
+            IF method OF req IS EQUAL TO "HEAD" THEN
+                LET getReq BE Request WITH method AS "GET", path AS path OF req, query AS query OF
+                    req, body AS body OF req, params AS params OF req, headers AS headers OF req
+                    END WITH.
+                GIVE dispatchRoutesExact(routes, getReq).
+            OTHERWISE
+                GIVE None.
             END IF.
     END CONSIDER.
 END FUNCTION.
@@ -567,7 +584,12 @@ END FUNCTION.
 
 DEFINE FUNCTION handleRequest TAKING app AS App AND raw AS String GIVING String.
     LET req BE parseRequest(raw).
-    GIVE renderResponse(dispatch(app, req)).
+    LET resp BE dispatch(app, req).
+    IF method OF req IS EQUAL TO "HEAD" THEN
+        GIVE renderResponseHead(resp).
+    OTHERWISE
+        GIVE renderResponse(resp).
+    END IF.
 END FUNCTION.
 
 DEFINE FUNCTION stringToBytes TAKING s AS String GIVING Array<Int>.
@@ -681,14 +703,19 @@ DEFINE UNCONFINED FUNCTION serve TAKING app AS App AND port AS Int GIVING Unit.
         IF strLength(raw) IS EQUAL TO 0 THEN
             PERFORM tcpClose(client).
         OTHERWISE
-            LET resp BE dispatch(app, parseRequest(raw)).
-            CONSIDER bodyBytes OF resp
-                WHEN Some(bs)
-                    PERFORM tcpWriteBytes(client, bytesConcat(stringToBytes(
-                        renderResponseHead(resp)), bs)).
-                WHEN None
-                    PERFORM tcpWrite(client, renderResponse(resp)).
-            END CONSIDER.
+            LET req BE parseRequest(raw).
+            LET resp BE dispatch(app, req).
+            IF method OF req IS EQUAL TO "HEAD" THEN
+                PERFORM tcpWrite(client, renderResponseHead(resp)).
+            OTHERWISE
+                CONSIDER bodyBytes OF resp
+                    WHEN Some(bs)
+                        PERFORM tcpWriteBytes(client, bytesConcat(stringToBytes(
+                            renderResponseHead(resp)), bs)).
+                    WHEN None
+                        PERFORM tcpWrite(client, renderResponse(resp)).
+                END CONSIDER.
+            END IF.
             PERFORM tcpClose(client).
         END IF.
         GIVE().
