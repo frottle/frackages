@@ -140,3 +140,4 @@ copied from them:
 - pytania_import: port of matura.lol/search_matugen pytania-maturalne paper resolution and topic mapping rules (AGPL-3.0-or-later)
 - pytania_scrape: port of matura.lol/search_matugen pytania-maturalne facet enumeration and hit merge rules (AGPL-3.0-or-later)
 - maturazai_scrape: port of matura.lol/search_matugen maturazai question normalization and payload flattening rules (AGPL-3.0-or-later)
+- maturazai_import: port of matura.lol/search_matugen maturazai paper matching and enrichment rules (AGPL-3.0-or-later)

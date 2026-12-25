@@ -139,6 +139,7 @@ Container tooling:
 - `pytania_import` - pytania-maturalne subject/level/year/month resolution, topic extraction, ambiguity handling, and enrichment mapping
 - `pytania_scrape` - facet query payload enumeration, result decoding, canonical hit IDs, and topic-merging task aggregation
 - `maturazai_scrape` - math/open question normalization, CKE answer extraction, Polish question flattening, and embedded arkusze code parsing
+- `maturazai_import` - maturazai metadata normalization, content-verified paper matching with ambiguity rejection, subpoint aggregation, and pseudo-paper construction
 
 ## Install
 

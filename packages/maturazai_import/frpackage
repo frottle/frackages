@@ -1,0 +1,6 @@
+name: maturazai_import
+license: AGPL-3.0-or-later
+entry: maturazai_import.fr
+sources: maturazai_import.fr
+deps: json, normalize
+description: maturazai site metadata normalization, content-verified paper matching, and subpoint enrichment

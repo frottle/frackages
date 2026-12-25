@@ -1,0 +1,849 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// maturazai_import - site metadata, content-verified paper matching, and subpoint enrichment.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. maturazai_import.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "normalize".
+
+DEFINE RECORD MaSite WITH
+    subject AS String,
+    subject_corpus AS String,
+    year AS Int,
+    month AS String,
+    level AS String,
+    formula AS String
+END RECORD.
+
+DEFINE RECORD MaRank WITH
+    ratio AS Float,
+    meta AS Int,
+    id AS String
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION maScalarText TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN JInt(n)
+            GIVE intToStr(n).
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN JBool(b)
+            GIVE IF b THEN "True" OTHERWISE "False" END IF.
+        WHEN JNull
+            GIVE "".
+        WHEN ANY
+            GIVE renderJson(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maFieldValue TAKING v AS JValue AND key AS String GIVING JValue.
+    CONSIDER getField(v, key)
+        WHEN Some(x)
+            GIVE x.
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maFieldText TAKING v AS JValue AND key AS String GIVING String.
+    GIVE maScalarText(maFieldValue(v, key)).
+END FUNCTION.
+
+DEFINE FUNCTION maLowerAscii TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). LET m BE
+        maLowerCode(n). GIVE acc JOINED WITH charFromCode(m). END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION maLowerCode TAKING n AS Int GIVING Int.
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE n PLUS 32.
+    OTHERWISE
+        CONSIDER lookup(intToStr(n), [("260", "261"), ("198", "263"), ("280", "281"), ("321",
+            "322"), ("323", "324"), ("211", "243"), ("346", "347"), ("377", "378"), ("379",
+            "380")])
+            WHEN Some(code)
+                GIVE strToInt(code).
+            WHEN None
+                GIVE n.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maNormFormula TAKING value AS String GIVING String.
+    LET text BE maLowerAscii(value).
+    IF strContains(text, "2023") THEN
+        GIVE "2023".
+    OTHERWISE
+    IF strContains(text, "2015") THEN
+        GIVE "2015".
+    OTHERWISE
+    IF strContains(text, "star") THEN
+        GIVE "stara".
+    OTHERWISE
+        GIVE "".
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maNormMonth TAKING value AS String GIVING String.
+    LET text BE maLowerAscii(value).
+    CONSIDER maMonths()
+        WHEN []
+            GIVE "".
+        WHEN Cons((key, month), rest)
+            IF strContains(text, key) THEN
+                GIVE month.
+            OTHERWISE
+                GIVE maNormMonthRest(text, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maNormMonthRest TAKING text AS String AND months AS List<(String, String)> GIVING
+    String.
+    CONSIDER months
+        WHEN []
+            GIVE "".
+        WHEN Cons((key, month), rest)
+            IF strContains(text, key) THEN
+                GIVE month.
+            OTHERWISE
+                GIVE maNormMonthRest(text, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maIntFromJ TAKING v AS JValue GIVING Int.
+    CONSIDER v
+        WHEN JInt(n)
+            GIVE n.
+        WHEN JNum(f)
+            GIVE floatToInt(f).
+        WHEN JStr(s)
+            GIVE maParseInt(s).
+        WHEN ANY
+            GIVE 0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maParseInt TAKING s AS String GIVING Int.
+    LET t BE normalizeTrim(s).
+    IF strLength(t) IS EQUAL TO 0 THEN
+        GIVE 0.
+    OTHERWISE
+        LET neg BE strStartsWith(t, "-").
+        LET digits BE IF neg THEN strSlice(t, 1, strLength(t)) OTHERWISE t END IF.
+        IF strLength(digits) IS EQUAL TO 0 OR NOT all(WITH c AS String GIVE charCode(c) IS AT LEAST
+            48 AND charCode(c) IS AT MOST 57, strChars(digits)) THEN
+            GIVE 0.
+        OTHERWISE
+            LET n BE strToInt(digits).
+            GIVE IF neg THEN 0 MINUS n OTHERWISE n END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maLookupOr TAKING key AS String AND pairs AS List<(String, String)> AND fallback
+    AS String GIVING String.
+    CONSIDER lookup(key, pairs)
+        WHEN Some(mapped)
+            GIVE mapped.
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maSiteMeta TAKING record AS JValue GIVING MaSite.
+    LET meta BE maMetaObj(record).
+    LET subjectRaw BE maFieldText(meta, "przedmiot").
+    LET subjectFallback BE maFieldText(record, "subject").
+    LET subject BE IF strLength(subjectRaw) IS GREATER THAN 0 THEN subjectRaw OTHERWISE
+        subjectFallback END IF.
+    LET recordSubject BE maFieldText(record, "subject").
+    LET subjectCorpus BE maLookupOr(subject, maSubjects(), subject).
+    LET year BE maIntFromJ(maFieldValue(meta, "rok")).
+    LET levelRaw BE maLowerAscii(maFieldText(meta, "poziom")).
+    LET level BE maLookupOr(levelRaw, maLevels(), "").
+    GIVE MaSite WITH subject AS recordSubject, subject_corpus AS subjectCorpus, year AS year,
+        month AS maNormMonth(maFieldText(meta, "sesja")), level AS level, formula AS
+        maNormFormula(maFieldText(meta, "formula")) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION maMetaObj TAKING record AS JValue GIVING JValue.
+    CONSIDER getField(record, "meta")
+        WHEN Some(JObj(fields))
+            GIVE JObj(fields).
+        WHEN ANY
+            GIVE JObj(Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maScore TAKING paper AS JValue AND site AS MaSite GIVING Int.
+    IF strLength(level OF site) IS GREATER THAN 0 AND maFieldText(paper, "level") IS NOT EQUAL TO
+        level OF site THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+        LET score0 BE IF strLength(level OF site) IS GREATER THAN 0 THEN 4 OTHERWISE 0 END IF.
+        LET score1 BE score0 PLUS IF maFieldText(paper, "category") IS EQUAL TO "matura" THEN 3
+            OTHERWISE 0 END IF.
+        LET month BE maFieldText(paper, "month").
+        LET score2 BE score1 PLUS IF strLength(month OF site) IS GREATER THAN 0 AND month IS EQUAL
+            TO month OF site THEN 4 OTHERWISE IF month OF site IS EQUAL TO "maj" AND month IS EQUAL
+            TO "czerwiec" THEN 2 OTHERWISE 0 END IF END IF.
+        LET variantWant BE IF formula OF site IS EQUAL TO "stara" THEN Some("stara") OTHERWISE None
+            END IF.
+        LET paperVariant BE maPaperVariant(paper).
+        LET score3 BE IF paperVariant IS EQUAL TO variantWant THEN score2 PLUS 4 OTHERWISE IF
+            formula OF site IS EQUAL TO "stara" THEN score2 MINUS 2 OTHERWISE score2 END IF END IF.
+        LET id BE maFieldText(paper, "id").
+        GIVE IF maEndsWith(id, "-2") THEN score3 MINUS 1 OTHERWISE score3 END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maPaperVariant TAKING paper AS JValue GIVING Option<String>.
+    CONSIDER getField(paper, "variant")
+        WHEN Some(JStr(s))
+            GIVE Some(s).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maEndsWith TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maIsFoldChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS EQUAL TO 32 OR (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 97 AND n IS
+        AT MOST 122).
+END FUNCTION.
+
+DEFINE FUNCTION maFold TAKING text AS String GIVING String.
+    LET folded BE normalizeFoldChars(normalizeLower(text)).
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF maIsFoldChar(c) THEN acc JOINED WITH c
+        OTHERWISE acc JOINED WITH " " END IF, "", arrayNew(strChars(folded))).
+END FUNCTION.
+
+DEFINE FUNCTION maTokensLoop TAKING cs AS List<String> AND cur AS String AND acc AS List<String>
+    GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            GIVE maAddToken(acc, cur).
+        WHEN Cons(c, rest)
+            IF c IS NOT EQUAL TO " " THEN
+                GIVE maTokensLoop(rest, cur JOINED WITH c, acc).
+            OTHERWISE
+                GIVE maTokensLoop(rest, "", maAddToken(acc, cur)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maAddToken TAKING acc AS List<String> AND token AS String GIVING List<String>.
+    IF strLength(token) IS AT LEAST 3 AND NOT elem(token, acc) THEN
+        GIVE append(acc, [token]).
+    OTHERWISE
+        GIVE acc.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maTokens TAKING text AS String GIVING List<String>.
+    GIVE maTokensLoop(strChars(maFold(text)), "", Nil).
+END FUNCTION.
+
+DEFINE FUNCTION maRecordText TAKING record AS JValue GIVING String.
+    CONSIDER getField(record, "questions")
+        WHEN Some(JArr(items))
+            GIVE maJoinQuestions(items, "").
+        WHEN ANY
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maJoinQuestions TAKING items AS List<JValue> AND acc AS String GIVING String.
+    CONSIDER items
+        WHEN []
+            GIVE acc.
+        WHEN Cons(q, rest)
+            LET t BE maFieldText(q, "text").
+            GIVE maJoinQuestions(rest, IF strLength(acc) IS EQUAL TO 0 THEN t OTHERWISE acc JOINED
+                WITH " " JOINED WITH t END IF).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maTextsGet TAKING texts AS List<(String, String)> AND id AS String GIVING String.
+    CONSIDER texts
+        WHEN []
+            GIVE "".
+        WHEN Cons((key, text), rest)
+            IF key IS EQUAL TO id THEN
+                GIVE text.
+            OTHERWISE
+                GIVE maTextsGet(rest, id).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maIntersectionCount TAKING a AS List<String> AND b AS List<String> GIVING Int.
+    GIVE length(filter(WITH x AS String GIVE elem(x, b), a)).
+END FUNCTION.
+
+DEFINE FUNCTION maCandidatesLoop TAKING papers AS List<JValue> AND site AS MaSite AND record AS
+    JValue AND texts AS List<(String, String)> AND rtokens AS List<String> AND acc AS List<MaRank>
+    GIVING List<MaRank>.
+    CONSIDER papers
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(paper, rest)
+            IF maFieldText(paper, "subject") IS EQUAL TO subject_corpus OF site AND maIntFromJ(
+                maFieldValue(paper, "year")) IS EQUAL TO year OF site THEN
+                LET meta BE maScore(paper, site).
+                IF meta IS LESS THAN 0 THEN
+                    GIVE maCandidatesLoop(rest, site, record, texts, rtokens, acc).
+                OTHERWISE
+                    LET id BE maFieldText(paper, "id").
+                    LET ptokens BE maTokens(maTextsGet(texts, id)).
+                    LET ratio BE maRatio(rtokens, ptokens).
+                    GIVE maCandidatesLoop(rest, site, record, texts, rtokens, Cons(MaRank WITH ratio
+                        AS ratio, meta AS meta, id AS id END WITH, acc)).
+                END IF.
+            OTHERWISE
+                GIVE maCandidatesLoop(rest, site, record, texts, rtokens, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maRatio TAKING rtokens AS List<String> AND ptokens AS List<String> GIVING Float.
+    IF length(rtokens) IS EQUAL TO 0 OR length(ptokens) IS EQUAL TO 0 THEN
+        GIVE NEGATIVE 1.0.
+    OTHERWISE
+        LET inter BE maIntersectionCount(rtokens, ptokens).
+        LET denom BE max(1, min(length(rtokens), length(ptokens))).
+        GIVE intToFloat(inter) DIVIDED BY intToFloat(denom).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maRankCombined TAKING rank AS MaRank GIVING Float.
+    IF ratio OF rank IS GREATER THAN OR EQUAL TO 0.0 THEN
+        GIVE ratio OF rank TIMES 10.0 PLUS intToFloat(meta OF rank).
+    OTHERWISE
+        GIVE intToFloat(meta OF rank) MINUS 5.0.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maRankGreater TAKING a AS MaRank AND b AS MaRank GIVING Bool.
+    LET ca BE maRankCombined(a).
+    LET cb BE maRankCombined(b).
+    IF ca IS NOT EQUAL TO cb THEN
+        GIVE ca IS GREATER THAN cb.
+    OTHERWISE
+    IF meta OF a IS NOT EQUAL TO meta OF b THEN
+        GIVE meta OF a IS GREATER THAN meta OF b.
+    OTHERWISE
+        GIVE strLength(id OF a) IS LESS THAN strLength(id OF b).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maInsertRank TAKING acc AS List<MaRank> AND item AS MaRank GIVING List<MaRank>.
+    CONSIDER acc
+        WHEN []
+            GIVE [item].
+        WHEN Cons(x, rest)
+            IF maRankGreater(item, x) THEN
+                GIVE Cons(item, acc).
+            OTHERWISE
+                GIVE Cons(x, maInsertRank(rest, item)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maSortRanksLoop TAKING ranks AS List<MaRank> AND acc AS List<MaRank> GIVING
+    List<MaRank>.
+    CONSIDER ranks
+        WHEN []
+            GIVE acc.
+        WHEN Cons(r, rest)
+            GIVE maSortRanksLoop(rest, maInsertRank(acc, r)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maBestMatch TAKING site AS MaSite AND record AS JValue AND papers AS
+    List<JValue> AND texts AS List<(String, String)> GIVING Option<(String, Float, Int)>.
+    LET rtokens BE maTokens(maRecordText(record)).
+    LET candidates BE maCandidatesLoop(papers, site, record, texts, rtokens, Nil).
+    LET ranked BE maSortRanksLoop(candidates, Nil).
+    CONSIDER ranked
+        WHEN []
+            GIVE None.
+        WHEN Cons(head, rest)
+            LET ratio BE ratio OF head.
+            IF ratio IS GREATER THAN OR EQUAL TO 0.0 THEN
+                IF ratio IS LESS THAN 0.55 THEN
+                    GIVE None.
+                OTHERWISE
+                    LET runner BE maRunnerRatio(rest).
+                    IF runner IS GREATER THAN OR EQUAL TO 0.0 AND (ratio MINUS runner) IS LESS THAN
+                        0.15 THEN
+                        GIVE None.
+                    OTHERWISE
+                        GIVE Some((id OF head, ratio, meta OF head)).
+                    END IF.
+                END IF.
+            OTHERWISE
+                GIVE Some((id OF head, ratio, meta OF head)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maRunnerRatio TAKING rest AS List<MaRank> GIVING Float.
+    CONSIDER rest
+        WHEN []
+            GIVE NEGATIVE 1.0.
+        WHEN Cons(next, tail)
+            GIVE ratio OF next.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maSplitBase TAKING number AS String GIVING String.
+    LET idx BE maFindSub(number, ".", 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE number.
+    OTHERWISE
+        GIVE strSlice(number, 0, idx).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE maFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maTargetFor TAKING number AS String AND numbers AS List<String> GIVING
+    Option<String>.
+    IF elem(number, numbers) THEN
+        GIVE Some(number).
+    OTHERWISE
+        LET parent BE maSplitBase(number).
+        IF elem(parent, numbers) THEN
+            GIVE Some(parent).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maTargetsAdd TAKING targets AS List<(String, List<JValue>)> AND target AS String
+    AND q AS JValue GIVING List<(String, List<JValue>)>.
+    CONSIDER targets
+        WHEN []
+            GIVE [(target, [q])].
+        WHEN Cons((key, entries), rest)
+            IF key IS EQUAL TO target THEN
+                GIVE Cons((key, append(entries, [q])), rest).
+            OTHERWISE
+                GIVE Cons((key, entries), maTargetsAdd(rest, target, q)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maEnrichLoop TAKING questions AS List<JValue> AND numbers AS List<String> AND
+    targets AS List<(String, List<JValue>)> AND leftover AS List<JValue> GIVING
+    (List<(String, List<JValue>)>, List<JValue>).
+    CONSIDER questions
+        WHEN []
+            GIVE (targets, reverse(leftover)).
+        WHEN Cons(q, rest)
+            LET number BE maFieldText(q, "number").
+            CONSIDER maTargetFor(number, numbers)
+                WHEN Some(target)
+                    GIVE maEnrichLoop(rest, numbers, maTargetsAdd(targets, target, q), leftover).
+                WHEN None
+                    GIVE maEnrichLoop(rest, numbers, targets, Cons(q, leftover)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maTruthy TAKING v AS JValue GIVING Bool.
+    CONSIDER v
+        WHEN JNull
+            GIVE FALSE.
+        WHEN JStr(s)
+            GIVE strLength(s) IS GREATER THAN 0.
+        WHEN JArr(items)
+            GIVE length(items) IS GREATER THAN 0.
+        WHEN JObj(fields)
+            GIVE length(fields) IS GREATER THAN 0.
+        WHEN JBool(b)
+            GIVE b.
+        WHEN JInt(n)
+            GIVE n IS NOT EQUAL TO 0.
+        WHEN JNum(f)
+            GIVE f IS NOT EQUAL TO 0.0.
+        WHEN ANY
+            GIVE TRUE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maEntryForEntries TAKING entries AS List<JValue> GIVING JValue.
+    CONSIDER entries
+        WHEN Cons(q, rest)
+            IF length(rest) IS EQUAL TO 0 THEN
+                GIVE maSingleEntry(q).
+            OTHERWISE
+                GIVE maAggregate(entries).
+            END IF.
+        WHEN []
+            GIVE JObj(Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maAppendPointsIf TAKING q AS JValue AND base AS List<(String, JValue)> GIVING
+    List<(String, JValue)>.
+    CONSIDER getField(q, "points")
+        WHEN Some(JNull)
+            GIVE base.
+        WHEN Some(v)
+            GIVE append(base, [("points", v)]).
+        WHEN None
+            GIVE base.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maSingleEntry TAKING q AS JValue GIVING JValue.
+    LET answer BE maFieldValue(q, "answer").
+    LET solution BE maFieldValue(q, "solution").
+    LET base BE [("answer", answer), ("answer_text", solution)].
+    LET base2 BE maAppendPointsIf(q, base).
+    LET ptype BE maFieldValue(q, "ptype").
+    LET base3 BE IF maTruthy(ptype) THEN append(base2, [("ptype", ptype)]) OTHERWISE base2 END IF.
+    GIVE JObj(base3).
+END FUNCTION.
+
+DEFINE FUNCTION maAggregate TAKING entries AS List<JValue> GIVING JValue.
+    LET answers BE maAnswerParts(entries, Nil).
+    LET solutions BE maSolutionParts(entries, Nil).
+    LET answerVal BE IF length(answers) IS EQUAL TO 0 THEN JNull OTHERWISE JStr(maJoinWith(answers,
+        "; ")) END IF.
+    LET solutionVal BE IF length(solutions) IS EQUAL TO 0 THEN JNull OTHERWISE JStr(maJoinWith(
+        solutions, "\n\n")) END IF.
+    LET base BE [("answer", answerVal), ("answer_text", solutionVal)].
+    LET withPoints BE maAggregatePoints(entries, base).
+    GIVE JObj(maAggregatePtype(entries, withPoints)).
+END FUNCTION.
+
+DEFINE FUNCTION maJoinWith TAKING xs AS List<String> AND sep AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND x AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN x
+        OTHERWISE acc JOINED WITH sep JOINED WITH x END IF, "", arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION maAnswerParts TAKING entries AS List<JValue> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER entries
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(q, rest)
+            LET a BE maFieldValue(q, "answer").
+            IF maTruthy(a) THEN
+                GIVE maAnswerParts(rest, Cons(maFieldText(q, "number") JOINED WITH " = " JOINED WITH
+                    maScalarText(a), acc)).
+            OTHERWISE
+                GIVE maAnswerParts(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maSolutionParts TAKING entries AS List<JValue> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER entries
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(q, rest)
+            LET s BE maFieldValue(q, "solution").
+            IF maTruthy(s) THEN
+                GIVE maSolutionParts(rest, Cons("**" JOINED WITH maFieldText(q, "number") JOINED
+                    WITH ".** " JOINED WITH maScalarText(s), acc)).
+            OTHERWISE
+                GIVE maSolutionParts(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maAggregatePoints TAKING entries AS List<JValue> AND base AS
+    List<(String, JValue)> GIVING List<(String, JValue)>.
+    CONSIDER maAllPoints(entries, 0, TRUE)
+        WHEN (sum, ok)
+            IF ok AND length(entries) IS GREATER THAN 0 THEN
+                GIVE append(base, [("points", JInt(sum))]).
+            OTHERWISE
+                GIVE base.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maAllPoints TAKING entries AS List<JValue> AND total AS Int AND ok AS Bool GIVING
+    (Int, Bool).
+    CONSIDER entries
+        WHEN []
+            GIVE (total, ok).
+        WHEN Cons(q, rest)
+            CONSIDER getField(q, "points")
+                WHEN Some(JNull)
+                    GIVE maAllPoints(rest, total, FALSE).
+                WHEN Some(JInt(n))
+                    GIVE maAllPoints(rest, total PLUS n, ok).
+                WHEN Some(JNum(f))
+                    GIVE maAllPoints(rest, total PLUS floatToInt(f), ok).
+                WHEN ANY
+                    GIVE maAllPoints(rest, total, FALSE).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maAggregatePtype TAKING entries AS List<JValue> AND base AS
+    List<(String, JValue)> GIVING List<(String, JValue)>.
+    CONSIDER entries
+        WHEN []
+            GIVE base.
+        WHEN Cons(first, rest)
+            LET p BE maFieldValue(first, "ptype").
+            IF maAllPtypeSame(p, rest) THEN
+                GIVE append(base, [("ptype", p)]).
+            OTHERWISE
+                GIVE base.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maAllPtypeSame TAKING p AS JValue AND entries AS List<JValue> GIVING Bool.
+    CONSIDER entries
+        WHEN []
+            GIVE TRUE.
+        WHEN Cons(q, rest)
+            LET other BE maFieldValue(q, "ptype").
+            IF maScalarText(p) IS EQUAL TO maScalarText(other) THEN
+                GIVE maAllPtypeSame(p, rest).
+            OTHERWISE
+                GIVE FALSE.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maEnrichPaper TAKING paperId AS String AND questions AS List<JValue> AND numbers
+    AS List<String> GIVING (List<(String, JValue)>, List<JValue>).
+    CONSIDER maEnrichLoop(questions, numbers, Nil, Nil)
+        WHEN (targets, leftover)
+            GIVE (maBuildEnrich(paperId, targets, Nil), leftover).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maBuildEnrich TAKING paperId AS String AND targets AS List<(String, List<JValue>)>
+    AND acc AS List<(String, JValue)> GIVING List<(String, JValue)>.
+    CONSIDER targets
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((target, entries), rest)
+            LET entry BE maEntryForEntries(entries).
+            IF maEntryHasContent(entry) THEN
+                GIVE maBuildEnrich(paperId, rest, Cons((paperId JOINED WITH "/zad/" JOINED WITH
+                    target, entry), acc)).
+            OTHERWISE
+                GIVE maBuildEnrich(paperId, rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maEntryHasContent TAKING entry AS JValue GIVING Bool.
+    GIVE maTruthy(maFieldValue(entry, "answer")) OR maTruthy(maFieldValue(entry, "answer_text")).
+END FUNCTION.
+
+DEFINE FUNCTION maSlugChar TAKING c AS String GIVING String.
+    LET n BE charCode(c).
+    IF (n IS AT LEAST 97 AND n IS AT MOST 122) OR (n IS AT LEAST 48 AND n IS AT MOST 57) THEN
+        GIVE c.
+    OTHERWISE
+        GIVE "-".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maSlugLoop TAKING cs AS List<String> AND prevDash AS Bool AND acc AS String GIVING
+    String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            LET out BE maSlugChar(c).
+            IF out IS EQUAL TO "-" THEN
+                IF prevDash THEN
+                    GIVE maSlugLoop(rest, TRUE, acc).
+                OTHERWISE
+                    GIVE maSlugLoop(rest, TRUE, acc JOINED WITH "-").
+                END IF.
+            OTHERWISE
+                GIVE maSlugLoop(rest, FALSE, acc JOINED WITH out).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION maTrimDashLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS GREATER THAN 0 AND strSlice(s, 0, 1) IS EQUAL TO "-" THEN
+        GIVE maTrimDashLeft(strSlice(s, 1, strLength(s))).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maTrimDashRight TAKING s AS String GIVING String.
+    IF strLength(s) IS GREATER THAN 0 AND strSlice(s, strLength(s) MINUS 1, strLength(s)) IS
+        EQUAL TO "-" THEN
+        GIVE maTrimDashRight(strSlice(s, 0, strLength(s) MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maSlug TAKING kod AS String GIVING String.
+    LET lowered BE maLowerAscii(kod).
+    LET dashed BE maSlugLoop(strChars(lowered), FALSE, "").
+    GIVE maTrimDashRight(maTrimDashLeft(dashed)).
+END FUNCTION.
+
+DEFINE FUNCTION maSubjectUrl TAKING site AS MaSite GIVING String.
+    GIVE "https://maturazai.pl/" JOINED WITH subject OF site.
+END FUNCTION.
+
+DEFINE FUNCTION maPseudoTitle TAKING record AS JValue AND kod AS String GIVING String.
+    LET title BE maFieldText(maMetaObj(record), "tytul").
+    IF strLength(title) IS GREATER THAN 0 THEN
+        GIVE title.
+    OTHERWISE
+        GIVE kod.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION maPseudoPaper TAKING record AS JValue AND site AS MaSite GIVING JValue.
+    LET kod BE maFieldText(record, "kod").
+    LET pid BE "maturazai-" JOINED WITH maSlug(subject OF site) JOINED WITH "-" JOINED WITH
+        maSlug(kod).
+    LET label BE maLookupOr(subject_corpus OF site, maLabels(), subject OF site).
+    LET monthJ BE IF strLength(month OF site) IS EQUAL TO 0 THEN JNull OTHERWISE JStr(month OF
+        site) END IF.
+    LET levelJ BE IF strLength(level OF site) IS EQUAL TO 0 THEN JNull OTHERWISE JStr(level OF
+        site) END IF.
+    GIVE JObj([("id", JStr(pid)), ("subject", JStr(subject_corpus OF site)), ("subject_label",
+        JStr(label)), ("category", JStr("matura")), ("year", JInt(year OF site)), ("month",
+        monthJ), ("level", levelJ), ("title", JStr(maPseudoTitle(record, kod)))]).
+END FUNCTION.
+
+DEFINE FUNCTION maSubjects GIVING List<(String, String)>.
+    GIVE [
+        ("matematyka", "matematyka"),
+        ("polski", "jezyk-polski"),
+        ("angielski", "jezyk-angielski"),
+        ("niemiecki", "jezyk-niemiecki"),
+        ("hiszpanski", "jezyk-hiszpanski"),
+        ("wloski", "jezyk-wloski"),
+        ("rosyjski", "jezyk-rosyjski"),
+        ("francuski", "jezyk-francuski"),
+        ("chemia", "chemia"),
+        ("biologia", "biologia"),
+        ("fizyka", "fizyka"),
+        ("geografia", "geografia"),
+        ("historia", "historia"),
+        ("wos", "wos"),
+        ("informatyka", "informatyka"),
+        ("filozofia", "filozofia"),
+        ("historia_sztuki", "historia-sztuki"),
+        ("historia_muzyki", "historia-muzyki"),
+        ("lacinski", "jezyk-lacinski"),
+        ("ukrainski", "jezyk-ukrainski"),
+        ("litewski", "jezyk-litewski"),
+        ("bialoruski", "jezyk-bialoruski"),
+        ("kaszubski", "jezyk-kaszubski"),
+        ("lemkowski", "jezyk-lemkowski")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION maLabels GIVING List<(String, String)>.
+    GIVE [
+        ("jezyk-polski", "J" JOINED WITH charFromCode(281) JOINED WITH "zyk polski"),
+        ("jezyk-angielski", "J" JOINED WITH charFromCode(281) JOINED WITH
+            "zyk angielski"),
+        ("jezyk-niemiecki", "J" JOINED WITH charFromCode(281) JOINED WITH
+            "zyk niemiecki"),
+        ("jezyk-hiszpanski", "J" JOINED WITH charFromCode(281) JOINED WITH
+            "zyk hiszpa" JOINED WITH charFromCode(324) JOINED WITH "ski"),
+        ("jezyk-wloski", "J" JOINED WITH charFromCode(281) JOINED WITH "zyk w" JOINED WITH
+            charFromCode(322) JOINED WITH "oski"),
+        ("jezyk-rosyjski", "J" JOINED WITH charFromCode(281) JOINED WITH
+            "zyk rosyjski"),
+        ("jezyk-francuski", "J" JOINED WITH charFromCode(281) JOINED WITH
+            "zyk francuski"),
+        ("jezyk-lacinski", "J" JOINED WITH charFromCode(281) JOINED WITH "zyk " JOINED WITH
+            charFromCode(322) JOINED WITH "aci" JOINED WITH charFromCode(324) JOINED WITH
+            "ski"),
+        ("jezyk-ukrainski", "J" JOINED WITH charFromCode(281) JOINED WITH
+            "zyk ukrai" JOINED WITH charFromCode(324) JOINED WITH "ski"),
+        ("jezyk-litewski", "J" JOINED WITH charFromCode(281) JOINED WITH
+            "zyk litewski"),
+        ("jezyk-bialoruski", "J" JOINED WITH charFromCode(281) JOINED WITH "zyk bia" JOINED WITH
+            charFromCode(322) JOINED WITH "oruski"),
+        ("jezyk-kaszubski", "J" JOINED WITH charFromCode(281) JOINED WITH
+            "zyk kaszubski"),
+        ("jezyk-lemkowski", "J" JOINED WITH charFromCode(281) JOINED WITH "zyk " JOINED WITH
+            charFromCode(322) JOINED WITH "emkowski")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION maMonths GIVING List<(String, String)>.
+    GIVE [
+        ("maj", "maj"),
+        ("majowa", "maj"),
+        ("majowy", "maj"),
+        ("czerwiec", "czerwiec"),
+        ("czerwcowa", "czerwiec"),
+        ("czerwcowy", "czerwiec"),
+        ("sierpien", "sierpien"),
+        ("sierpniowa", "sierpien"),
+        ("sierpniowy", "sierpien"),
+        ("probna", "probna"),
+        ("pr" JOINED WITH charFromCode(243) JOINED WITH "bna", "probna"),
+        ("diagnostyczna", "diagnostyczna"),
+        ("grudzien", "grudzien"),
+        ("grudniowa", "grudzien"),
+        ("styczen", "styczen"),
+        ("marzec", "marzec")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION maLevels GIVING List<(String, String)>.
+    GIVE [
+        ("podstawowy", "podstawowa"),
+        ("podstawowa", "podstawowa"),
+        ("rozszerzony", "rozszerzona"),
+        ("rozszerzona", "rozszerzona")
+    ].
+END FUNCTION.
