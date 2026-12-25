@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// math_topics - split statistics sub-topics out of the coarse probability label.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. math_topics.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION mathPairLookupInt TAKING key AS Int AND pairs AS List<(Int, Int)> GIVING
+    Option<Int>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE mathPairLookupInt(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mathLowerCode TAKING n AS Int GIVING Int.
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE n PLUS 32.
+    OTHERWISE
+        CONSIDER mathPairLookupInt(n, [(260, 261), (262, 263), (280, 281), (321, 322),
+            (323, 324), (211, 243), (346, 347), (377, 378), (379, 380)])
+            WHEN Some(v)
+                GIVE v.
+            WHEN None
+                GIVE n.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH charFromCode(
+        mathLowerCode(charCode(c))), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION mathSredni GIVING String.
+    GIVE charFromCode(347) JOINED WITH "redni".
+END FUNCTION.
+
+DEFINE FUNCTION mathTrim TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c0 BE strSlice(s, 0, 1).
+        LET cl BE strSlice(s, n MINUS 1, n).
+        IF c0 IS EQUAL TO " " OR c0 IS EQUAL TO "\t" OR c0 IS EQUAL TO "\r" OR c0 IS EQUAL TO
+            "\n" THEN
+            GIVE mathTrim(strSlice(s, 1, n)).
+        OTHERWISE
+        IF cl IS EQUAL TO " " OR cl IS EQUAL TO "\t" OR cl IS EQUAL TO "\r" OR cl IS EQUAL TO
+            "\n" THEN
+            GIVE mathTrim(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathIsWordChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n IS AT LEAST 97 AND n IS AT MOST 122) OR
+        (n IS AT LEAST 48 AND n IS AT MOST 57) OR n IS EQUAL TO 95 OR elem(n, [260, 261, 262,
+        263, 280, 281, 321, 322, 323, 324, 211, 243, 346, 347, 377, 378, 379, 380]).
+END FUNCTION.
+
+DEFINE FUNCTION mathFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF strLength(needle) IS EQUAL TO 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE mathFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathHasPrefixAtWord TAKING low AS String AND prefix AS String AND start AS Int
+    GIVING Bool.
+    LET idx BE mathFindSub(low, prefix, start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET leftOk BE IF idx IS EQUAL TO 0 THEN TRUE OTHERWISE NOT mathIsWordChar(strSlice(low,
+            idx MINUS 1, idx)) END IF.
+        IF leftOk THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE mathHasPrefixAtWord(low, prefix, idx PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathHasPrefixWord TAKING low AS String AND prefix AS String GIVING Bool.
+    GIVE mathHasPrefixAtWord(low, prefix, 0).
+END FUNCTION.
+
+DEFINE FUNCTION mathSkipWordChars TAKING low AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(low) THEN
+        GIVE i.
+    OTHERWISE
+    IF mathIsWordChar(strSlice(low, i, i PLUS 1)) THEN
+        GIVE mathSkipWordChars(low, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathSkipSpaces TAKING low AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(low) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(low, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO
+            "\n" THEN
+            GIVE mathSkipSpaces(low, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathPhraseAfterPrefix TAKING low AS String AND firstPrefix AS String AND
+    secondPrefix AS String AND start AS Int GIVING Bool.
+    LET idx BE mathFindSub(low, firstPrefix, start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET leftOk BE IF idx IS EQUAL TO 0 THEN TRUE OTHERWISE NOT mathIsWordChar(strSlice(low,
+            idx MINUS 1, idx)) END IF.
+        IF leftOk THEN
+            LET afterFirst BE mathSkipWordChars(low, idx PLUS strLength(firstPrefix)).
+            LET afterSpaces BE mathSkipSpaces(low, afterFirst).
+            IF afterSpaces IS GREATER THAN afterFirst AND afterSpaces IS LESS THAN strLength(low)
+                AND strStartsWith(strSlice(low, afterSpaces, strLength(low)), secondPrefix) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE mathPhraseAfterPrefix(low, firstPrefix, secondPrefix, idx PLUS 1).
+            END IF.
+        OTHERWISE
+            GIVE mathPhraseAfterPrefix(low, firstPrefix, secondPrefix, idx PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathPhrasePrefixMatch TAKING low AS String AND firstPrefix AS String AND
+    secondPrefix AS String GIVING Bool.
+    GIVE mathPhraseAfterPrefix(low, firstPrefix, secondPrefix, 0).
+END FUNCTION.
+
+DEFINE FUNCTION mathHasAnyPhrase TAKING low AS String AND firstPrefix AS String AND seconds AS
+    List<String> GIVING Bool.
+    CONSIDER seconds
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(secondPrefix, rest)
+            IF mathPhrasePrefixMatch(low, firstPrefix, secondPrefix) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE mathHasAnyPhrase(low, firstPrefix, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mathHasExactWord TAKING low AS String AND word AS String AND start AS Int GIVING
+    Bool.
+    LET idx BE mathFindSub(low, word, start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET end BE idx PLUS strLength(word).
+        LET leftOk BE IF idx IS EQUAL TO 0 THEN TRUE OTHERWISE NOT mathIsWordChar(strSlice(low,
+            idx MINUS 1, idx)) END IF.
+        LET rightOk BE IF end IS EQUAL TO strLength(low) THEN TRUE OTHERWISE NOT mathIsWordChar(
+            strSlice(low, end, end PLUS 1)) END IF.
+        IF leftOk AND rightOk THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE mathHasExactWord(low, word, idx PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathHasAnyExactWord TAKING low AS String AND words AS List<String> GIVING Bool.
+    CONSIDER words
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(word, rest)
+            IF mathHasExactWord(low, word, 0) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE mathHasAnyExactWord(low, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mathMeanForms GIVING List<String>.
+    LET base BE mathSredni().
+    GIVE [base JOINED WITH "a", base JOINED WITH charFromCode(261), base JOINED WITH "e", base
+        JOINED WITH "ej", base JOINED WITH "ich", base JOINED WITH "ie", base JOINED WITH
+        "iego", base JOINED WITH "iemu", base JOINED WITH "im", base JOINED WITH "imi"].
+END FUNCTION.
+
+DEFINE FUNCTION mathMeanSpecificPrefixes GIVING List<String>.
+    GIVE ["arytmetyczn", "wa" JOINED WITH charFromCode(380) JOINED WITH "on", "geometryczn",
+        "harmoniczn"].
+END FUNCTION.
+
+DEFINE FUNCTION mathProbabilityWords GIVING List<String>.
+    GIVE ["kuli", "kart", "karty", "kartach", "kart" JOINED WITH charFromCode(281), "kart"
+        JOINED WITH charFromCode(261), "kartom", "kartami", "silnia", "silnie", "silni"
+        JOINED WITH charFromCode(281), "silniy"].
+END FUNCTION.
+
+DEFINE FUNCTION mathProbabilitySubstrings GIVING List<String>.
+    GIVE ["prawdopodob", "losow", "rzuc", "kostk", "monet", "bernoull", "zdarzen", "kombinacj",
+        "permutacj", "dwumian"].
+END FUNCTION.
+
+DEFINE FUNCTION mathHasProbabilityCue TAKING low AS String GIVING Bool.
+    IF any(WITH p AS String GIVE strContains(low, p), mathProbabilitySubstrings()) THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE mathHasAnyExactWord(low, mathProbabilityWords()).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathHasStatsKeyword TAKING low AS String GIVING Bool.
+    GIVE any(WITH k AS String GIVE strContains(low, k), [mathSredni(), "median", "dominant",
+        "modaln", "odchylen", "wariancj", "kwartyl", "percentyl", "rozst" JOINED WITH
+        charFromCode(281) JOINED WITH "p"]).
+END FUNCTION.
+
+DEFINE FUNCTION mathMeanTopics TAKING low AS String AND base AS String AND meanLabel AS String
+    GIVING List<String>.
+    GIVE concat([
+        IF mathHasAnyPhrase(low, base, ["arytmetyczn"]) THEN [meanLabel JOINED WITH
+            " arytmetyczna"] OTHERWISE Nil END IF,
+        IF mathHasAnyPhrase(low, base, ["wa" JOINED WITH charFromCode(380) JOINED WITH "on"])
+            THEN [meanLabel JOINED WITH " wa" JOINED WITH charFromCode(380) JOINED WITH "ona"]
+            OTHERWISE Nil END IF,
+        IF mathHasAnyPhrase(low, base, ["geometryczn"]) THEN [meanLabel JOINED WITH
+            " geometryczna"] OTHERWISE Nil END IF,
+        IF mathHasAnyPhrase(low, base, ["harmoniczn"]) THEN [meanLabel JOINED WITH
+            " harmoniczna"] OTHERWISE Nil END IF
+    ]).
+END FUNCTION.
+
+DEFINE FUNCTION mathLocationTopics TAKING low AS String GIVING List<String>.
+    GIVE concat([
+        IF mathHasPrefixWord(low, "median") THEN ["mediana"] OTHERWISE Nil END IF,
+        IF mathHasPrefixWord(low, "dominant") OR mathHasPrefixWord(low, "modaln") THEN
+            ["dominanta"] OTHERWISE Nil END IF
+    ]).
+END FUNCTION.
+
+DEFINE FUNCTION mathDeviationTopics TAKING low AS String GIVING List<String>.
+    LET odchyleniAlt BE "odchyleni".
+    LET odchylenAlt BE "odchyle" JOINED WITH charFromCode(324).
+    LET przecietn BE "przeci" JOINED WITH charFromCode(281) JOINED WITH "tn".
+    GIVE concat([
+        IF mathHasAnyPhrase(low, odchyleniAlt, ["standardow"]) OR mathHasAnyPhrase(low,
+            odchylenAlt, ["standardow"]) THEN ["odchylenie standardowe"] OTHERWISE Nil END IF,
+        IF mathHasAnyPhrase(low, odchyleniAlt, [przecietn]) OR mathHasAnyPhrase(low,
+            odchylenAlt, [przecietn]) THEN ["odchylenie przeci" JOINED WITH charFromCode(281)
+            JOINED WITH "tne"] OTHERWISE Nil END IF
+    ]).
+END FUNCTION.
+
+DEFINE FUNCTION mathSpreadTopics TAKING low AS String GIVING List<String>.
+    LET rozstep BE "rozst" JOINED WITH charFromCode(281) JOINED WITH "p".
+    GIVE concat([
+        IF mathHasPrefixWord(low, "wariancj") THEN ["wariancja"] OTHERWISE Nil END IF,
+        IF mathHasPrefixWord(low, "kwartyl") THEN ["kwartyl"] OTHERWISE Nil END IF,
+        IF mathHasPrefixWord(low, "percentyl") THEN ["percentyl"] OTHERWISE Nil END IF,
+        IF mathHasPrefixWord(low, rozstep) THEN [rozstep] OTHERWISE Nil END IF
+    ]).
+END FUNCTION.
+
+DEFINE FUNCTION mathStatisticsTopicsLow TAKING low AS String GIVING List<String>.
+    IF NOT mathHasStatsKeyword(low) THEN
+        GIVE Nil.
+    OTHERWISE
+        LET base BE mathSredni().
+        LET meanLabel BE base JOINED WITH "a".
+        LET flat BE concat([mathMeanTopics(low, base, meanLabel), mathLocationTopics(low),
+            mathDeviationTopics(low), mathSpreadTopics(low)]).
+        IF mathHasAnyExactWord(low, mathMeanForms()) AND NOT mathHasAnyPhrase(low, base,
+            mathMeanSpecificPrefixes()) THEN
+            GIVE append(flat, [meanLabel]).
+        OTHERWISE
+            GIVE flat.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathStatisticsTopicsOpt TAKING text AS Option<String> GIVING List<String>.
+    CONSIDER text
+        WHEN None
+            GIVE Nil.
+        WHEN Some(t)
+            IF strLength(t) IS EQUAL TO 0 THEN
+                GIVE Nil.
+            OTHERWISE
+                GIVE mathStatisticsTopicsLow(mathLower(t)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mathStatisticsTopics TAKING text AS String GIVING List<String>.
+    GIVE mathStatisticsTopicsOpt(Some(text)).
+END FUNCTION.
+
+DEFINE FUNCTION mathSplitOnSubLoop TAKING s AS String AND sep AS String AND start AS Int AND acc
+    AS List<String> GIVING List<String>.
+    LET idx BE mathFindSub(s, sep, start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE reverse(Cons(strSlice(s, start, strLength(s)), acc)).
+    OTHERWISE
+        GIVE mathSplitOnSubLoop(s, sep, idx PLUS strLength(sep), Cons(strSlice(s, start, idx),
+            acc)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathSplitOnSub TAKING s AS String AND sep AS String GIVING List<String>.
+    GIVE mathSplitOnSubLoop(s, sep, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION mathContainsLower TAKING labels AS List<String> AND label AS String GIVING Bool.
+    LET want BE mathLower(label).
+    GIVE any(WITH x AS String GIVE mathLower(x) IS EQUAL TO want, labels).
+END FUNCTION.
+
+DEFINE FUNCTION mathNonEmptyPartsLoop TAKING parts AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER parts
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(part, rest)
+            LET t BE mathTrim(part).
+            IF strLength(t) IS GREATER THAN 0 THEN
+                GIVE mathNonEmptyPartsLoop(rest, Cons(t, acc)).
+            OTHERWISE
+                GIVE mathNonEmptyPartsLoop(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mathKeepPartsLoop TAKING parts AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER parts
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(part, rest)
+            LET t BE mathTrim(part).
+            IF strLength(t) IS GREATER THAN 0 AND NOT strContains(mathLower(t), "prawdopodob")
+                THEN
+                GIVE mathKeepPartsLoop(rest, Cons(t, acc)).
+            OTHERWISE
+                GIVE mathKeepPartsLoop(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mathJoinISpace TAKING parts AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN p
+        OTHERWISE acc JOINED WITH " i " JOINED WITH p END IF, "", arrayNew(parts)).
+END FUNCTION.
+
+DEFINE FUNCTION mathDropProbabilityLoop TAKING existing AS List<String> AND acc AS List<String>
+    GIVING List<String>.
+    CONSIDER existing
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(label, rest)
+            LET parts BE mathKeepPartsLoop(mathSplitOnSub(label, " i "), Nil).
+            IF length(parts) IS GREATER THAN 0 THEN
+                GIVE mathDropProbabilityLoop(rest, Cons(mathJoinISpace(parts), acc)).
+            OTHERWISE
+                GIVE mathDropProbabilityLoop(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mathJoinComma TAKING parts AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN p
+        OTHERWISE acc JOINED WITH ", " JOINED WITH p END IF, "", arrayNew(parts)).
+END FUNCTION.
+
+DEFINE FUNCTION mathAddStatsLoop TAKING stats AS List<String> AND existing AS List<String> GIVING
+    List<String>.
+    CONSIDER stats
+        WHEN []
+            GIVE existing.
+        WHEN Cons(label, rest)
+            IF mathContainsLower(existing, label) THEN
+                GIVE mathAddStatsLoop(rest, existing).
+            OTHERWISE
+                GIVE mathAddStatsLoop(rest, append(existing, [label])).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mathRefineMath TAKING topics AS Option<String> AND text AS Option<String> GIVING
+    Option<String>.
+    LET stats BE mathStatisticsTopicsOpt(text).
+    IF length(stats) IS EQUAL TO 0 THEN
+        GIVE topics.
+    OTHERWISE
+        LET rawTopics BE CONSIDER topics WHEN Some(t) GIVE t WHEN None GIVE "" END CONSIDER.
+        LET rawText BE CONSIDER text WHEN Some(t) GIVE t WHEN None GIVE "" END CONSIDER.
+        LET existing0 BE mathNonEmptyPartsLoop(mathSplitOnSub(rawTopics, ","), Nil).
+        LET existing1 BE IF mathHasProbabilityCue(mathLower(rawText)) THEN existing0 OTHERWISE
+            mathDropProbabilityLoop(existing0, Nil) END IF.
+        LET existing2 BE mathAddStatsLoop(stats, existing1).
+        LET existing3 BE IF mathContainsLower(existing2, "statystyka") THEN existing2 OTHERWISE
+            append(existing2, ["statystyka"]) END IF.
+        LET out BE mathJoinComma(existing3).
+        IF strLength(out) IS EQUAL TO 0 THEN
+            GIVE None.
+        OTHERWISE
+            GIVE Some(out).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mathRefineTopics TAKING topics AS Option<String> AND text AS Option<String> AND
+    subject AS Option<String> GIVING Option<String>.
+    CONSIDER subject
+        WHEN Some(s)
+            IF s IS EQUAL TO "matematyka" THEN
+                GIVE mathRefineMath(topics, text).
+            OTHERWISE
+                GIVE topics.
+            END IF.
+        WHEN None
+            GIVE topics.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mathRefineTopicsFor TAKING topics AS Option<String> AND text AS Option<String>
+    AND subject AS String GIVING Option<String>.
+    GIVE mathRefineTopics(topics, text, Some(subject)).
+END FUNCTION.

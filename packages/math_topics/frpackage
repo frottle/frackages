@@ -1,0 +1,5 @@
+name: math_topics
+license: AGPL-3.0-or-later
+entry: math_topics.fr
+sources: math_topics.fr
+description: split statistics sub-topics out of the coarse probability label for mathematics tasks
