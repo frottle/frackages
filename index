@@ -69,3 +69,4 @@ queue
 ipaddress
 binascii
 hashlib
+hmac

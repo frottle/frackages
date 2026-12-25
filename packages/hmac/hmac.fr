@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// hmac - HMAC-SHA256 message authentication and comparison in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. hmac.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "hashlib".
+IMPORT "bits".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION hmacZeros TAKING n AS Int GIVING List<Int>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(0, hmacZeros(n MINUS 1)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hmacValidBytes TAKING bytes AS List<Int> GIVING Bool.
+    GIVE all(WITH b AS Int GIVE b IS AT LEAST 0 AND b IS AT MOST 255, bytes).
+END FUNCTION.
+
+DEFINE FUNCTION hmacStringBytes TAKING s AS String GIVING List<Int>.
+    GIVE map(WITH c AS String GIVE charCode(c), strChars(s)).
+END FUNCTION.
+
+DEFINE FUNCTION hmacXorPadLoop TAKING bytes AS List<Int> AND pad AS Int AND acc AS List<Int>
+    GIVING List<Int>.
+    CONSIDER bytes
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(b, rest)
+            GIVE hmacXorPadLoop(rest, pad, Cons(bitXor(b, pad), acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION hmacXorPad TAKING bytes AS List<Int> AND pad AS Int GIVING List<Int>.
+    GIVE hmacXorPadLoop(bytes, pad, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION hmacNormalizeKey TAKING key AS List<Int> GIVING List<Int>.
+    IF length(key) IS GREATER THAN 64 THEN
+        GIVE hashlibSha256BytesFromBytes(key).
+    OTHERWISE
+        GIVE key.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hmacPadKey TAKING key AS List<Int> GIVING List<Int>.
+    LET norm BE hmacNormalizeKey(key).
+    GIVE append(norm, hmacZeros(64 MINUS length(norm))).
+END FUNCTION.
+
+DEFINE FUNCTION hmacSha256Bytes TAKING key AS List<Int> AND msg AS List<Int> GIVING List<Int>.
+    IF NOT hmacValidBytes(key) OR NOT hmacValidBytes(msg) THEN
+        GIVE error("hmac: bytes must be in 0..255").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET padded BE hmacPadKey(key).
+    LET ipad BE hmacXorPad(padded, 54).
+    LET opad BE hmacXorPad(padded, 92).
+    LET innerInput BE append(ipad, msg).
+    LET inner BE hashlibSha256BytesFromBytes(innerInput).
+    LET outerInput BE append(opad, inner).
+    GIVE hashlibSha256BytesFromBytes(outerInput).
+END FUNCTION.
+
+DEFINE FUNCTION hmacBytesToStringLoop TAKING bytes AS List<Int> AND acc AS String GIVING String.
+    CONSIDER bytes
+        WHEN []
+            GIVE acc.
+        WHEN Cons(b, rest)
+            GIVE hmacBytesToStringLoop(rest, acc JOINED WITH charFromCode(b)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION hmacSha256 TAKING key AS String AND msg AS String GIVING String.
+    LET digest BE hmacSha256Bytes(hmacStringBytes(key), hmacStringBytes(msg)).
+    GIVE hmacBytesToStringLoop(digest, "").
+END FUNCTION.
+
+DEFINE FUNCTION hmacSha256HexBytes TAKING key AS List<Int> AND msg AS List<Int> GIVING String.
+    GIVE hashlibHexLoop(hmacSha256Bytes(key, msg), "").
+END FUNCTION.
+
+DEFINE FUNCTION hmacSha256Hex TAKING key AS String AND msg AS String GIVING String.
+    GIVE hmacSha256HexBytes(hmacStringBytes(key), hmacStringBytes(msg)).
+END FUNCTION.
+
+DEFINE FUNCTION hmacCompareLoop TAKING a AS List<Int> AND b AS List<Int> AND diff AS Int GIVING
+    Int.
+    CONSIDER a
+        WHEN []
+            GIVE diff.
+        WHEN Cons(x, restA)
+            CONSIDER b
+                WHEN []
+                    GIVE diff PLUS 1.
+                WHEN Cons(y, restB)
+                    LET d BE IF x IS EQUAL TO y THEN 0 OTHERWISE 1 END IF.
+                    GIVE hmacCompareLoop(restA, restB, diff PLUS d).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION hmacCompareBytes TAKING a AS List<Int> AND b AS List<Int> GIVING Bool.
+    IF length(a) IS NOT EQUAL TO length(b) THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE hmacCompareLoop(a, b, 0) IS EQUAL TO 0.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hmacCompare TAKING a AS String AND b AS String GIVING Bool.
+    GIVE hmacCompareBytes(hmacStringBytes(a), hmacStringBytes(b)).
+END FUNCTION.

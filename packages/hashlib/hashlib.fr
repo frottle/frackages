@@ -224,6 +224,17 @@ DEFINE FUNCTION hashlibInitial GIVING ShaState.
         e AS 1359893119, f AS 2600822924, g AS 528734635, h AS 1541459225 END WITH.
 END FUNCTION.
 
+DEFINE FUNCTION hashlibSha256StateFromBytes TAKING bytes AS List<Int> GIVING ShaState.
+    IF NOT all(WITH b AS Int GIVE b IS AT LEAST 0 AND b IS AT MOST 255, bytes) THEN
+        GIVE error("hashlib: bytes must be in 0..255").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET padded BE hashlibPad(bytes).
+    LET k BE arrayNew(hashlibConstants()).
+    GIVE hashlibBlocksLoop(padded, hashlibInitial(), k).
+END FUNCTION.
+
 DEFINE FUNCTION hashlibSha256State TAKING s AS String GIVING ShaState.
     IF NOT strIsAscii(s) THEN
         GIVE error("hashlib: sha256 expects an ASCII string").
@@ -231,9 +242,7 @@ DEFINE FUNCTION hashlibSha256State TAKING s AS String GIVING ShaState.
         GIVE().
     END IF.
     LET bytes BE map(WITH c AS String GIVE charCode(c), strChars(s)).
-    LET padded BE hashlibPad(bytes).
-    LET k BE arrayNew(hashlibConstants()).
-    GIVE hashlibBlocksLoop(padded, hashlibInitial(), k).
+    GIVE hashlibSha256StateFromBytes(bytes).
 END FUNCTION.
 
 DEFINE FUNCTION hashlibWordBytes TAKING w AS Int GIVING List<Int>.
@@ -289,4 +298,16 @@ END FUNCTION.
 
 DEFINE FUNCTION hashlibSha256Hex TAKING s AS String GIVING String.
     GIVE hashlibHexLoop(hashlibSha256Bytes(s), "").
+END FUNCTION.
+
+DEFINE FUNCTION hashlibSha256BytesFromBytes TAKING bytes AS List<Int> GIVING List<Int>.
+    GIVE hashlibWordsToBytes(hashlibStateWords(hashlibSha256StateFromBytes(bytes)), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION hashlibSha256FromBytes TAKING bytes AS List<Int> GIVING String.
+    GIVE hashlibBytesToStringLoop(hashlibSha256BytesFromBytes(bytes), "").
+END FUNCTION.
+
+DEFINE FUNCTION hashlibSha256HexFromBytes TAKING bytes AS List<Int> GIVING String.
+    GIVE hashlibHexLoop(hashlibSha256BytesFromBytes(bytes), "").
 END FUNCTION.

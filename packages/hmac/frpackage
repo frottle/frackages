@@ -1,0 +1,6 @@
+name: hmac
+license: AGPL-3.0-or-later
+entry: hmac.fr
+sources: hmac.fr
+deps: hashlib, bits
+description: HMAC-SHA256 over byte lists and strings, hex digests, and constant-time comparison
