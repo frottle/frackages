@@ -1,0 +1,5 @@
+name: sections
+license: AGPL-3.0-or-later
+entry: sections.fr
+sources: sections.fr
+description: task marker detection and section slicing over page lines

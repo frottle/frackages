@@ -1,0 +1,693 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// sections - task marker detection and section slicing over page lines.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. sections.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD SectionLine WITH
+    y0 AS Float,
+    text AS String
+END RECORD.
+
+DEFINE RECORD SectionPage WITH
+    page AS Int,
+    lines AS List<SectionLine>
+END RECORD.
+
+DEFINE RECORD SectionMarker WITH
+    id AS String,
+    kind AS String,
+    page AS Int,
+    y0 AS Float,
+    line_idx AS Int,
+    points AS Option<Int>
+END RECORD.
+
+DEFINE RECORD SectionSlice WITH
+    id AS String,
+    points AS Option<Int>,
+    page_from AS Int,
+    page_to AS Int,
+    y_from AS Float,
+    y_to AS Option<Float>,
+    text AS String
+END RECORD.
+
+DEFINE RECORD SectionFlatLine WITH
+    page AS Int,
+    line_idx AS Int,
+    y0 AS Float,
+    text AS String
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION sectionsTrimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, 0, 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE sectionsTrimLeft(strSlice(s, 1, strLength(s))).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsTrimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, n MINUS 1, n).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE sectionsTrimRight(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsTrim TAKING s AS String GIVING String.
+    GIVE sectionsTrimRight(sectionsTrimLeft(s)).
+END FUNCTION.
+
+DEFINE FUNCTION sectionsLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFindCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE sectionsFindCharFrom(s, ch, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsIsDigitChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsParseDigitsFrom TAKING s AS String AND i AS Int AND acc AS String GIVING
+    (String, Int).
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE (acc, i).
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF sectionsIsDigitChar(c) THEN
+            GIVE sectionsParseDigitsFrom(s, i PLUS 1, acc JOINED WITH c).
+        OTHERWISE
+            GIVE (acc, i).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsParseNumberTail TAKING s AS String AND i AS Int GIVING Option<(String,
+    Int)>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE None.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF sectionsIsDigitChar(c) THEN
+            CONSIDER sectionsParseDigitsFrom(s, i, "")
+                WHEN (d1, j)
+                    IF j PLUS 1 IS LESS THAN strLength(s) AND strSlice(s, j, j PLUS 1) IS EQUAL TO
+                        "." AND sectionsIsDigitChar(strSlice(s, j PLUS 1, j PLUS 2)) THEN
+                        CONSIDER sectionsParseDigitsFrom(s, j PLUS 1, "")
+                            WHEN (d2, k)
+                                GIVE Some((d1 JOINED WITH "." JOINED WITH d2, k)).
+                        END CONSIDER.
+                    OTHERWISE
+                        GIVE Some((d1, j)).
+                    END IF.
+            END CONSIDER.
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsParsePointsFrom TAKING s AS String AND start AS Int GIVING Option<Int>.
+    LET p BE sectionsFindCharFrom(s, "(", start).
+    IF p IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET close BE sectionsFindCharFrom(s, ")", p PLUS 1).
+        IF close IS LESS THAN 0 THEN
+            GIVE None.
+        OTHERWISE
+            LET inner BE strSlice(s, p PLUS 1, close).
+            LET t BE sectionsTrim(inner).
+            LET n BE sectionsFirstPointsNumber(t).
+            GIVE n.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFirstPointsNumber TAKING t AS String GIVING Option<Int>.
+    LET n BE strLength(t).
+    LET i BE sectionsSkipZeroRange(t, 0).
+    CONSIDER sectionsParseDigitsFrom(t, i, "")
+        WHEN (digits, j)
+            IF strLength(digits) IS GREATER THAN 0 THEN
+                GIVE Some(strToInt(digits)).
+            OTHERWISE
+                GIVE None.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsSkipZeroRange TAKING t AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(t) THEN
+        GIVE i.
+    OTHERWISE
+    IF strSlice(t, i, i PLUS 1) IS EQUAL TO "0" THEN
+        LET j BE sectionsSkipSpaces(t, i PLUS 1).
+        IF j IS LESS THAN strLength(t) AND sectionsIsDash(strSlice(t, j, j PLUS 1)) THEN
+            GIVE sectionsSkipSpaces(t, j PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsIsDash TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE c IS EQUAL TO "-" OR n IS EQUAL TO 8211 OR n IS EQUAL TO 8212.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsSkipSpaces TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" THEN
+            GIVE sectionsSkipSpaces(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsIsArkuszText TAKING text AS String GIVING Bool.
+    LET t BE sectionsTrimRight(sectionsTrimLeft(text)).
+    IF NOT strStartsWith(t, "ARKUSZ ") THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET rest BE sectionsTrim(sectionsTrimLeft(strSlice(t, 7, strLength(t)))).
+        LET rest2 BE IF strLength(rest) IS GREATER THAN 0 AND strSlice(rest, strLength(rest) MINUS
+            1, strLength(rest)) IS EQUAL TO "." THEN strSlice(rest, 0, strLength(rest) MINUS 1)
+            OTHERWISE rest END IF.
+        GIVE sectionsValidRomanOrDigits(rest2).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsValidRomanOrDigits TAKING s AS String GIVING Bool.
+    IF strLength(s) IS LESS THAN 1 OR strLength(s) IS GREATER THAN 4 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE elem(c, ["I", "V", "X"]) OR sectionsIsDigitChar(c),
+            strChars(s)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsPrefixMatch TAKING text AS String AND prefix AS String GIVING Bool.
+    GIVE strStartsWith(sectionsLower(sectionsTrimLeft(text)), sectionsLower(prefix)).
+END FUNCTION.
+
+DEFINE FUNCTION sectionsParseMarker TAKING text0 AS String GIVING Option<(String, String,
+    Option<Int>)>.
+    LET text BE sectionsTrim(text0).
+    IF sectionsIsArkuszText(text0) THEN
+        GIVE Some(("__arkusz__", "break", None)).
+    OTHERWISE
+    IF sectionsPrefixMatch(text, "Przykladowe zadanie") OR sectionsPrefixMatch(text,
+        "Przyk" JOINED WITH charFromCode(322) JOINED WITH "adowe zadanie") THEN
+        GIVE sectionsParseExample(text).
+    OTHERWISE
+    IF sectionsPrefixMatch(text, "Zadanie egzaminacyjne") THEN
+        GIVE Some(("PE", "praktyczne", None)).
+    OTHERWISE
+    IF sectionsPrefixMatch(text, "Temat ") THEN
+        GIVE sectionsParseTemat(text).
+    OTHERWISE
+    IF sectionsPrefixMatch(text, "Task ") THEN
+        GIVE sectionsParseTask(text).
+    OTHERWISE
+    IF sectionsPrefixMatch(text, "Zad.") THEN
+        GIVE sectionsParseBareZad(text).
+    OTHERWISE
+        GIVE sectionsParseZadanie(text).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsAfterPrefix TAKING text AS String AND prefix AS String GIVING String.
+    LET t BE sectionsTrimLeft(text).
+    GIVE sectionsTrimLeft(strSlice(t, strLength(prefix), strLength(t))).
+END FUNCTION.
+
+DEFINE FUNCTION sectionsParseExample TAKING text AS String GIVING Option<(String, String,
+    Option<Int>)>.
+    LET t BE sectionsTrimLeft(text).
+    LET prefixLen BE IF sectionsLower(strSlice(t, 0, 9)) IS EQUAL TO "przykladowe" THEN 18
+        OTHERWISE 19 END IF.
+    LET rest BE sectionsTrim(sectionsTrimLeft(strSlice(t, prefixLen, strLength(t)))).
+    IF strLength(rest) IS EQUAL TO 0 OR rest IS EQUAL TO "." THEN
+        GIVE Some(("__example_bare__", "przyklad", None)).
+    OTHERWISE
+        CONSIDER sectionsParseNumberTail(rest, 0)
+            WHEN Some(p)
+                CONSIDER p
+                    WHEN (digits, j)
+                        GIVE Some(("P" JOINED WITH digits, "przyklad", None)).
+                END CONSIDER.
+            WHEN None
+                GIVE Some(("__example_bare__", "przyklad", None)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsParseTemat TAKING text AS String GIVING Option<(String, String,
+    Option<Int>)>.
+    LET rest BE sectionsAfterPrefix(text, "Temat").
+    CONSIDER sectionsParseNumberTail(rest, 0)
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (digits, j)
+                    GIVE Some(("Temat " JOINED WITH digits, "temat", None)).
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsParseTask TAKING text AS String GIVING Option<(String, String,
+    Option<Int>)>.
+    LET rest BE sectionsAfterPrefix(text, "Task").
+    CONSIDER sectionsParseNumberTail(rest, 0)
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (digits, j)
+                    GIVE Some((digits, "zadanie", sectionsParsePointsFrom(rest, j))).
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsParseBareZad TAKING text AS String GIVING Option<(String, String,
+    Option<Int>)>.
+    LET rest BE sectionsAfterPrefix(text, "Zad.").
+    LET points BE sectionsParsePointsFrom(rest, 0).
+    CONSIDER points
+        WHEN Some(p)
+            GIVE Some(("__bare__", "zadanie", Some(p))).
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFindKeywordFrom TAKING text AS String AND word AS String AND i AS Int GIVING
+    Int.
+    IF i PLUS strLength(word) IS GREATER THAN strLength(text) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF sectionsLower(strSlice(text, i, i PLUS strLength(word))) IS EQUAL TO sectionsLower(word)
+        THEN
+        GIVE i.
+    OTHERWISE
+        GIVE sectionsFindKeywordFrom(text, word, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsParseZadanie TAKING text AS String GIVING Option<(String, String,
+    Option<Int>)>.
+    LET idx BE sectionsFindKeywordFrom(text, "Zadanie ", 0).
+    IF idx IS LESS THAN 0 OR idx IS GREATER THAN 5 THEN
+        GIVE None.
+    OTHERWISE
+        LET prefix BE sectionsTrim(strSlice(text, 0, idx)).
+        LET rest BE sectionsTrimLeft(strSlice(text, idx PLUS 8, strLength(text))).
+        CONSIDER sectionsParseNumberTail(rest, 0)
+            WHEN Some(p)
+                CONSIDER p
+                    WHEN (digits, j)
+                        LET points BE sectionsParsePointsFrom(rest, j).
+                        IF strLength(prefix) IS GREATER THAN 0 AND points IS EQUAL TO None THEN
+                            GIVE None.
+                        OTHERWISE
+                            GIVE Some((digits, "zadanie", points)).
+                        END IF.
+                END CONSIDER.
+            WHEN None
+                GIVE None.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsSeenAdd TAKING seen AS List<String> AND id AS String GIVING Bool.
+    IF elem(id, seen) THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE TRUE.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFindMarkersLoop TAKING pages AS List<SectionPage> AND pageIdx AS Int AND
+    seen AS List<String> AND arkusz AS Int AND bare AS Int AND example AS Int AND acc AS
+    List<SectionMarker> GIVING List<SectionMarker>.
+    CONSIDER pages
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(page, restPages)
+            CONSIDER sectionsFindMarkersLines(lines OF page, page OF page, 0, seen, arkusz, bare,
+                example, acc)
+                WHEN (seen2, arkusz2, bare2, example2, acc2)
+                    GIVE sectionsFindMarkersLoop(restPages, pageIdx PLUS 1, seen2, arkusz2, bare2,
+                        example2, acc2).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFindMarkersLines TAKING lines AS List<SectionLine> AND pageNo AS Int AND
+    lineIdx AS Int AND seen AS List<String> AND arkusz AS Int AND bare AS Int AND example AS Int
+    AND acc AS List<SectionMarker> GIVING (List<String>, Int, Int, Int, List<SectionMarker>).
+    CONSIDER lines
+        WHEN []
+            GIVE (seen, arkusz, bare, example, acc).
+        WHEN Cons(line, rest)
+            CONSIDER sectionsParseMarker(text OF line)
+                WHEN None
+                    GIVE sectionsFindMarkersLines(rest, pageNo, lineIdx PLUS 1, seen, arkusz, bare,
+                        example, acc).
+                WHEN Some(p)
+                    CONSIDER p
+                        WHEN (rawId, kind, points)
+                            IF kind IS EQUAL TO "break" THEN
+                                LET a2 BE arkusz PLUS 1.
+                                LET id2 BE "__arkusz_" JOINED WITH intToStr(a2).
+                                LET m BE SectionMarker WITH id AS id2, kind AS kind, page AS pageNo,
+                                    y0 AS y0 OF line, line_idx AS lineIdx, points AS points
+                                    END WITH.
+                                GIVE sectionsFindMarkersLines(rest, pageNo, lineIdx PLUS 1, seen,
+                                    a2, bare, example, Cons(m, acc)).
+                            OTHERWISE
+                                LET (id2, bare2, example2) BE sectionsNumberMarker(rawId, bare,
+                                    example).
+                                IF NOT sectionsSeenAdd(seen, id2) THEN
+                                    GIVE sectionsFindMarkersLines(rest, pageNo, lineIdx PLUS 1,
+                                        seen, arkusz, bare2, example2, acc).
+                                OTHERWISE
+                                    LET m BE SectionMarker WITH id AS id2, kind AS kind, page AS
+                                        pageNo, y0 AS y0 OF line, line_idx AS lineIdx, points AS
+                                        points END WITH.
+                                    GIVE sectionsFindMarkersLines(rest, pageNo, lineIdx PLUS 1,
+                                        Cons(id2, seen), arkusz, bare2, example2, Cons(m, acc)).
+                                END IF.
+                            END IF.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsNumberMarker TAKING rawId AS String AND bare AS Int AND example AS Int
+    GIVING (String, Int, Int).
+    IF rawId IS EQUAL TO "__bare__" THEN
+        GIVE ("Z" JOINED WITH intToStr(bare PLUS 1), bare PLUS 1, example).
+    OTHERWISE
+    IF rawId IS EQUAL TO "__example_bare__" THEN
+        GIVE ("PB" JOINED WITH intToStr(example PLUS 1), bare, example PLUS 1).
+    OTHERWISE
+        GIVE (rawId, bare, example).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFindMarkers TAKING pages AS List<SectionPage> GIVING List<SectionMarker>.
+    GIVE sectionsFindMarkersLoop(pages, 0, Nil, 0, 0, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFlattenLoop TAKING pages AS List<SectionPage> AND acc AS
+    List<SectionFlatLine> GIVING List<SectionFlatLine>.
+    CONSIDER pages
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(page, rest)
+            GIVE sectionsFlattenLinesLoop(rest, page OF page, lines OF page, 0, acc).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFlattenLinesLoop TAKING restPages AS List<SectionPage> AND pageNo AS Int
+    AND lines AS List<SectionLine> AND lineIdx AS Int AND acc AS List<SectionFlatLine> GIVING
+    List<SectionFlatLine>.
+    CONSIDER lines
+        WHEN []
+            GIVE sectionsFlattenLoop(restPages, acc).
+        WHEN Cons(l, rest)
+            LET fl BE SectionFlatLine WITH page AS pageNo, line_idx AS lineIdx, y0 AS y0 OF l,
+                text AS text OF l END WITH.
+            GIVE sectionsFlattenLinesLoop(restPages, pageNo, rest, lineIdx PLUS 1, Cons(fl, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFlatten TAKING pages AS List<SectionPage> GIVING List<SectionFlatLine>.
+    GIVE sectionsFlattenLoop(pages, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFindFlatIndex TAKING flat AS List<SectionFlatLine> AND pageNo AS Int AND
+    lineIdx AS Int AND i AS Int GIVING Int.
+    CONSIDER flat
+        WHEN []
+            GIVE NEGATIVE 1.
+        WHEN Cons(f, rest)
+            IF page OF f IS EQUAL TO pageNo AND line_idx OF f IS EQUAL TO lineIdx THEN
+                GIVE i.
+            OTHERWISE
+                GIVE sectionsFindFlatIndex(rest, pageNo, lineIdx, i PLUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFirstPageIndex TAKING flat AS List<SectionFlatLine> AND pageNo AS Int AND i
+    AS Int GIVING Int.
+    CONSIDER flat
+        WHEN []
+            GIVE NEGATIVE 1.
+        WHEN Cons(f, rest)
+            IF page OF f IS AT LEAST pageNo THEN
+                GIVE i.
+            OTHERWISE
+                GIVE sectionsFirstPageIndex(rest, pageNo, i PLUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsRuleLine TAKING text AS String GIVING Bool.
+    LET t BE sectionsTrim(text).
+    IF strLength(t) IS LESS THAN 4 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE elem(c, [".", "_", charFromCode(8230), charFromCode(183),
+            charFromCode(8226), charFromCode(8211), charFromCode(8212), "="]), strChars(t)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsRuleRunLoop TAKING flat AS List<SectionFlatLine> AND i AS Int AND hi AS Int
+    AND run AS Int GIVING Option<Int>.
+    IF i IS AT LEAST hi THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER flat
+            WHEN []
+                GIVE None.
+            WHEN Cons(f, rest)
+                IF sectionsRuleLine(text OF f) THEN
+                    IF run PLUS 1 IS AT LEAST 5 THEN
+                        GIVE Some(i MINUS run).
+                    OTHERWISE
+                        GIVE sectionsRuleRunLoop(rest, i PLUS 1, hi, run PLUS 1).
+                    END IF.
+                OTHERWISE
+                    GIVE sectionsRuleRunLoop(rest, i PLUS 1, hi, 0).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFirstRuleBlock TAKING flat AS List<SectionFlatLine> AND lo AS Int AND hi AS
+    Int GIVING Option<Int>.
+    GIVE sectionsRuleRunLoop(sectionsDropN(lo, flat), lo, hi, 0).
+END FUNCTION.
+
+DEFINE FUNCTION sectionsDropN TAKING n AS Int AND xs AS List<SectionFlatLine> GIVING
+    List<SectionFlatLine>.
+    IF n IS AT MOST 0 THEN
+        GIVE xs.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE sectionsDropN(n MINUS 1, rest).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsFlatGet TAKING flat AS List<SectionFlatLine> AND i AS Int GIVING
+    Option<SectionFlatLine>.
+    CONSIDER sectionsDropN(i, flat)
+        WHEN Cons(f, rest)
+            GIVE Some(f).
+        WHEN []
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsJoinRangeLoop TAKING flat AS List<SectionFlatLine> AND start AS Int AND end
+    AS Int AND i AS Int AND acc AS String GIVING String.
+    IF i IS AT LEAST end THEN
+        GIVE acc.
+    OTHERWISE
+        CONSIDER sectionsFlatGet(flat, i)
+            WHEN Some(f)
+                GIVE sectionsJoinRangeLoop(flat, start, end, i PLUS 1, IF i IS EQUAL TO start THEN
+                    text OF f OTHERWISE acc JOINED WITH "\n" JOINED WITH text OF f END IF).
+            WHEN None
+                GIVE acc.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsLastPage TAKING flat AS List<SectionFlatLine> GIVING Int.
+    CONSIDER reverse(flat)
+        WHEN Cons(f, rest)
+            GIVE page OF f.
+        WHEN []
+            GIVE 0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsSliceLoop TAKING flat AS List<SectionFlatLine> AND markers AS
+    List<SectionMarker> AND idx AS Int AND acc AS List<SectionSlice> GIVING List<SectionSlice>.
+    CONSIDER markers
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(m, rest)
+            IF kind OF m IS EQUAL TO "break" THEN
+                GIVE sectionsSliceLoop(flat, rest, idx PLUS 1, acc).
+            OTHERWISE
+                CONSIDER rest
+                    WHEN Cons(nextM, rest2)
+                        IF kind OF nextM IS EQUAL TO "break" AND page OF nextM IS GREATER THAN page
+                            OF m THEN
+                            GIVE sectionsSliceNextBreak(flat, m, nextM, rest, idx, acc).
+                        OTHERWISE
+                            GIVE sectionsSliceNextNormal(flat, m, nextM, rest, idx, acc).
+                        END IF.
+                    WHEN []
+                        GIVE sectionsSliceLast(flat, m, idx, acc).
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsSliceNextNormal TAKING flat AS List<SectionFlatLine> AND m AS
+    SectionMarker AND nextM AS SectionMarker AND rest AS List<SectionMarker> AND idx AS Int AND acc
+    AS List<SectionSlice> GIVING List<SectionSlice>.
+    LET start BE sectionsFindFlatIndex(flat, page OF m, line_idx OF m, 0).
+    LET end BE sectionsFindFlatIndex(flat, page OF nextM, line_idx OF nextM, 0).
+    LET end2 BE IF end IS LESS THAN 0 THEN length(flat) OTHERWISE end END IF.
+    LET txt BE sectionsJoinRangeLoop(flat, start, end2, start, "").
+    LET sl BE sectionsMakeSlice(m, page OF nextM, Some(y0 OF nextM), txt).
+    GIVE sectionsSliceLoop(flat, rest, idx PLUS 1, Cons(sl, acc)).
+END FUNCTION.
+
+DEFINE FUNCTION sectionsSliceNextBreakNoCut TAKING flat AS List<SectionFlatLine> AND m AS
+    SectionMarker AND nextM AS SectionMarker AND rest AS List<SectionMarker> AND idx AS Int AND
+    acc AS List<SectionSlice> AND end0 AS Int AND start AS Int GIVING List<SectionSlice>.
+    LET txt BE sectionsJoinRangeLoop(flat, start, end0, start, "").
+    LET sl BE sectionsMakeSlice(m, page OF nextM MINUS 1, None, txt).
+    GIVE sectionsSliceLoop(flat, rest, idx PLUS 1, Cons(sl, acc)).
+END FUNCTION.
+
+DEFINE FUNCTION sectionsSliceNextBreak TAKING flat AS List<SectionFlatLine> AND m AS
+    SectionMarker AND nextM AS SectionMarker AND rest AS List<SectionMarker> AND idx AS Int AND
+    acc AS List<SectionSlice> GIVING List<SectionSlice>.
+    LET start BE sectionsFindFlatIndex(flat, page OF m, line_idx OF m, 0).
+    LET pageStart BE sectionsFirstPageIndex(flat, page OF nextM, 0).
+    LET end0 BE IF pageStart IS LESS THAN 0 THEN length(flat) OTHERWISE pageStart END IF.
+    CONSIDER sectionsFirstRuleBlock(flat, start PLUS 1, end0)
+        WHEN Some(cut)
+            CONSIDER sectionsFlatGet(flat, cut)
+                WHEN Some(cf)
+                    LET txt BE sectionsJoinRangeLoop(flat, start, cut, start, "").
+                    LET sl BE sectionsMakeSlice(m, page OF nextM MINUS 1, Some(y0 OF cf), txt).
+                    GIVE sectionsSliceLoop(flat, rest, idx PLUS 1, Cons(sl, acc)).
+                WHEN None
+                    GIVE sectionsSliceNextBreakNoCut(flat, m, nextM, rest, idx, acc, end0, start).
+            END CONSIDER.
+        WHEN None
+            GIVE sectionsSliceNextBreakNoCut(flat, m, nextM, rest, idx, acc, end0, start).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsSliceLastNoCut TAKING flat AS List<SectionFlatLine> AND m AS SectionMarker
+    AND idx AS Int AND acc AS List<SectionSlice> AND start AS Int GIVING List<SectionSlice>.
+    LET end0 BE length(flat).
+    LET txt BE sectionsJoinRangeLoop(flat, start, end0, start, "").
+    LET sl BE sectionsMakeSlice(m, sectionsLastPage(flat), None, txt).
+    GIVE sectionsSliceLoop(flat, Nil, idx PLUS 1, Cons(sl, acc)).
+END FUNCTION.
+
+DEFINE FUNCTION sectionsSliceLast TAKING flat AS List<SectionFlatLine> AND m AS SectionMarker AND
+    idx AS Int AND acc AS List<SectionSlice> GIVING List<SectionSlice>.
+    LET start BE sectionsFindFlatIndex(flat, page OF m, line_idx OF m, 0).
+    LET end0 BE length(flat).
+    CONSIDER sectionsFirstRuleBlock(flat, start PLUS 1, end0)
+        WHEN Some(cut)
+            CONSIDER sectionsFlatGet(flat, cut)
+                WHEN Some(cf)
+                    LET txt BE sectionsJoinRangeLoop(flat, start, cut, start, "").
+                    LET sl BE sectionsMakeSlice(m, page OF cf, Some(y0 OF cf), txt).
+                    GIVE sectionsSliceLoop(flat, Nil, idx PLUS 1, Cons(sl, acc)).
+                WHEN None
+                    GIVE sectionsSliceLastNoCut(flat, m, idx, acc, start).
+            END CONSIDER.
+        WHEN None
+            GIVE sectionsSliceLastNoCut(flat, m, idx, acc, start).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsMakeSlice TAKING m AS SectionMarker AND pageTo AS Int AND yTo AS
+    Option<Float> AND text AS String GIVING SectionSlice.
+    GIVE SectionSlice WITH id AS id OF m, points AS points OF m, page_from AS page OF m, page_to AS
+        pageTo, y_from AS y0 OF m, y_to AS yTo, text AS text END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION sectionsSliceSections TAKING pages AS List<SectionPage> AND markers AS
+    List<SectionMarker> GIVING List<SectionSlice>.
+    GIVE sectionsSliceLoop(sectionsFlatten(pages), markers, 0, Nil).
+END FUNCTION.

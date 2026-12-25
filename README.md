@@ -103,6 +103,7 @@ Container tooling:
 - `inventory` - exam paper id parsing, subject/category/year/month/level/variant extraction, and directory kind/sequence classification
 - `answers` - answer-key letter extraction (single, numbered, compact T/F, choice lists, combos, `lub` alternatives) and parent/Z-number lookup fallback
 - `jev` - Jev typed answer flattening, capability vectors, stable grouping, and topic criteria
+- `sections` - task marker detection (Zadanie/Temat/Task/przykładowe/bare/Arkusz), points parsing, and page/line section slicing with ruled-space cropping
 
 ## Install
 
