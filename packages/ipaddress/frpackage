@@ -1,0 +1,5 @@
+name: ipaddress
+license: AGPL-3.0-or-later
+entry: ipaddress.fr
+sources: ipaddress.fr
+description: IPv4 parsing/formatting, integer conversion, private/loopback checks, CIDR, networks, masks, broadcasts

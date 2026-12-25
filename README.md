@@ -95,6 +95,7 @@ Container tooling:
 - `http` - HTTP status text/class helpers and case-insensitive header parsing/rendering
 - `enum` - named integer enumerations with label/value lookup, case-insensitive parsing, and introspection
 - `queue` - persistent FIFO queues with rotation and LIFO stacks built on `deque`
+- `ipaddress` - IPv4 parsing/formatting, integer conversion, private/loopback checks, CIDR, networks, masks, and broadcasts
 
 ## Install
 

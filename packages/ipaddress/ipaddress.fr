@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// ipaddress - IPv4 address and CIDR helpers written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. ipaddress.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD Ipv4 WITH
+    value AS Int
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION ipPow2 TAKING n AS Int GIVING Int.
+    IF n IS AT MOST 0 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE 2 TIMES ipPow2(n MINUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipSplitDotsLoop TAKING s AS String AND i AS Int AND start AS Int AND acc AS
+    List<String> GIVING List<String>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE reverse(Cons(strSlice(s, start, strLength(s)), acc)).
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "." THEN
+        GIVE ipSplitDotsLoop(s, i PLUS 1, i PLUS 1, Cons(strSlice(s, start, i), acc)).
+    OTHERWISE
+        GIVE ipSplitDotsLoop(s, i PLUS 1, start, acc).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipSplitDots TAKING s AS String GIVING List<String>.
+    GIVE ipSplitDotsLoop(s, 0, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION ipParseDigitsLoop TAKING s AS String AND i AS Int AND acc AS Int GIVING
+    Option<Int>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE Some(acc).
+    OTHERWISE
+        LET d BE charCode(strSlice(s, i, i PLUS 1)) MINUS 48.
+        IF d IS LESS THAN 0 OR d IS GREATER THAN 9 THEN
+            GIVE None.
+        OTHERWISE
+            GIVE ipParseDigitsLoop(s, i PLUS 1, acc TIMES 10 PLUS d).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipParseOctet TAKING s AS String GIVING Option<Int>.
+    LET n BE strLength(s).
+    IF n IS LESS THAN 1 OR n IS GREATER THAN 3 THEN
+        GIVE None.
+    OTHERWISE
+    IF n IS GREATER THAN 1 AND strSlice(s, 0, 1) IS EQUAL TO "0" THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER ipParseDigitsLoop(s, 0, 0)
+            WHEN Some(v)
+                IF v IS AT MOST 255 THEN
+                    GIVE Some(v).
+                OTHERWISE
+                    GIVE None.
+                END IF.
+            WHEN None
+                GIVE None.
+        END CONSIDER.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4AccParts TAKING parts AS List<String> AND acc AS Int GIVING Option<Int>.
+    CONSIDER parts
+        WHEN []
+            GIVE Some(acc).
+        WHEN Cons(part, rest)
+            CONSIDER ipParseOctet(part)
+                WHEN Some(o)
+                    GIVE ipv4AccParts(rest, acc TIMES 256 PLUS o).
+                WHEN None
+                    GIVE None.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4Parse TAKING s AS String GIVING Option<Ipv4>.
+    LET parts BE ipSplitDots(s).
+    IF length(parts) IS NOT EQUAL TO 4 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER ipv4AccParts(parts, 0)
+            WHEN Some(v)
+                GIVE Some(Ipv4 WITH value AS v END WITH).
+            WHEN None
+                GIVE None.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4FromInt TAKING value AS Int GIVING Option<Ipv4>.
+    IF value IS LESS THAN 0 OR value IS GREATER THAN 4294967295 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(Ipv4 WITH value AS value END WITH).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4ToInt TAKING ip AS Ipv4 GIVING Int.
+    GIVE value OF ip.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4ToString TAKING ip AS Ipv4 GIVING String.
+    LET v BE value OF ip.
+    LET a BE v DIVIDED BY 16777216.
+    LET b BE (v DIVIDED BY 65536) MODULO 256.
+    LET c BE (v DIVIDED BY 256) MODULO 256.
+    LET d BE v MODULO 256.
+    GIVE intToStr(a) JOINED WITH "." JOINED WITH intToStr(b) JOINED WITH "." JOINED WITH intToStr(
+        c) JOINED WITH "." JOINED WITH intToStr(d).
+END FUNCTION.
+
+DEFINE FUNCTION ipv4InRange TAKING ip AS Ipv4 AND base AS Int AND bits AS Int GIVING Bool.
+    LET size BE ipPow2(32 MINUS bits).
+    GIVE (value OF ip DIVIDED BY size) IS EQUAL TO (base DIVIDED BY size).
+END FUNCTION.
+
+DEFINE FUNCTION ipv4IsLoopback TAKING ip AS Ipv4 GIVING Bool.
+    GIVE ipv4InRange(ip, 2130706432, 8).
+END FUNCTION.
+
+DEFINE FUNCTION ipv4IsPrivate TAKING ip AS Ipv4 GIVING Bool.
+    GIVE ipv4InRange(ip, 167772160, 8) OR ipv4InRange(ip, 2886729728, 12) OR ipv4InRange(ip,
+        3232235520, 16) OR ipv4InRange(ip, 2851995648, 16) OR ipv4IsLoopback(ip).
+END FUNCTION.
+
+DEFINE FUNCTION ipv4Mask TAKING prefix AS Int GIVING Option<Ipv4>.
+    IF prefix IS LESS THAN 0 OR prefix IS GREATER THAN 32 THEN
+        GIVE None.
+    OTHERWISE
+        LET block BE ipPow2(32 MINUS prefix).
+        GIVE Some(Ipv4 WITH value AS 4294967296 MINUS block END WITH).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4Network TAKING ip AS Ipv4 AND prefix AS Int GIVING Option<Ipv4>.
+    IF prefix IS LESS THAN 0 OR prefix IS GREATER THAN 32 THEN
+        GIVE None.
+    OTHERWISE
+        LET block BE ipPow2(32 MINUS prefix).
+        LET base BE (value OF ip DIVIDED BY block) TIMES block.
+        GIVE Some(Ipv4 WITH value AS base END WITH).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4Broadcast TAKING ip AS Ipv4 AND prefix AS Int GIVING Option<Ipv4>.
+    IF prefix IS LESS THAN 0 OR prefix IS GREATER THAN 32 THEN
+        GIVE None.
+    OTHERWISE
+        LET block BE ipPow2(32 MINUS prefix).
+        LET base BE (value OF ip DIVIDED BY block) TIMES block.
+        GIVE Some(Ipv4 WITH value AS base PLUS block MINUS 1 END WITH).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4Contains TAKING network AS Ipv4 AND prefix AS Int AND ip AS Ipv4 GIVING Bool.
+    CONSIDER ipv4Network(ip, prefix)
+        WHEN Some(net)
+            GIVE value OF net IS EQUAL TO value OF network.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4SameSubnet TAKING a AS Ipv4 AND b AS Ipv4 AND prefix AS Int GIVING Bool.
+    CONSIDER ipv4Network(a, prefix)
+        WHEN Some(na)
+            GIVE ipv4Contains(na, prefix, b).
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION ipFindSlash TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "/" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE ipFindSlash(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipParsePrefix TAKING s AS String GIVING Option<Int>.
+    LET n BE strLength(s).
+    IF n IS LESS THAN 1 OR n IS GREATER THAN 2 THEN
+        GIVE None.
+    OTHERWISE
+    IF n IS GREATER THAN 1 AND strSlice(s, 0, 1) IS EQUAL TO "0" THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER ipParseOctet(s)
+            WHEN Some(p)
+                IF p IS AT MOST 32 THEN
+                    GIVE Some(p).
+                OTHERWISE
+                    GIVE None.
+                END IF.
+            WHEN None
+                GIVE None.
+        END CONSIDER.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4CidrParse TAKING s AS String GIVING Option<(Ipv4, Int)>.
+    LET slash BE ipFindSlash(s, 0).
+    IF slash IS LESS THAN 0 THEN
+        CONSIDER ipv4Parse(s)
+            WHEN Some(ip)
+                GIVE Some((ip, 32)).
+            WHEN None
+                GIVE None.
+        END CONSIDER.
+    OTHERWISE
+        CONSIDER ipv4Parse(strSlice(s, 0, slash))
+            WHEN Some(ip)
+                CONSIDER ipParsePrefix(strSlice(s, slash PLUS 1, strLength(s)))
+                    WHEN Some(prefix)
+                        GIVE Some((ip, prefix)).
+                    WHEN None
+                        GIVE None.
+                END CONSIDER.
+            WHEN None
+                GIVE None.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4CidrToString TAKING ip AS Ipv4 AND prefix AS Int GIVING String.
+    IF prefix IS EQUAL TO 32 THEN
+        GIVE ipv4ToString(ip).
+    OTHERWISE
+        GIVE ipv4ToString(ip) JOINED WITH "/" JOINED WITH intToStr(prefix).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ipv4HostCount TAKING prefix AS Int GIVING Option<Int>.
+    IF prefix IS LESS THAN 0 OR prefix IS GREATER THAN 32 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(ipPow2(32 MINUS prefix)).
+    END IF.
+END FUNCTION.

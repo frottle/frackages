@@ -93,3 +93,4 @@ copied from them:
 - http: inspired by Python http (PSF-2.0) and HTTP status/header conventions
 - enum: inspired by Python enum (PSF-2.0) and named integer enumeration patterns
 - queue: inspired by Python queue (PSF-2.0) and persistent FIFO/LIFO data structures
+- ipaddress: inspired by Python ipaddress (PSF-2.0) and IPv4/CIDR conventions
