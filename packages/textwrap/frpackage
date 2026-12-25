@@ -1,0 +1,5 @@
+name: textwrap
+license: AGPL-3.0-or-later
+entry: textwrap.fr
+sources: textwrap.fr
+description: text wrapping/filling, indentation, dedenting, and shortening helpers

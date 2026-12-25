@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// textwrap - word wrapping, indentation, dedenting, and shortening in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. textwrap.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION twIsSpace TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r".
+END FUNCTION.
+
+DEFINE FUNCTION twSplitWordsLoop TAKING cs AS List<String> AND cur AS String AND out AS List<String>
+    GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            IF strLength(cur) IS GREATER THAN 0 THEN
+                GIVE reverse(Cons(cur, out)).
+            OTHERWISE
+                GIVE reverse(out).
+            END IF.
+        WHEN Cons(c, rest)
+            IF twIsSpace(c) THEN
+                IF strLength(cur) IS GREATER THAN 0 THEN
+                    GIVE twSplitWordsLoop(rest, "", Cons(cur, out)).
+                OTHERWISE
+                    GIVE twSplitWordsLoop(rest, "", out).
+                END IF.
+            OTHERWISE
+                GIVE twSplitWordsLoop(rest, cur JOINED WITH c, out).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION twSplitWords TAKING s AS String GIVING List<String>.
+    GIVE twSplitWordsLoop(strChars(s), "", Nil).
+END FUNCTION.
+
+DEFINE FUNCTION twChunk TAKING word AS String AND width AS Int GIVING List<String>.
+    LET n BE strLength(word).
+    IF n IS AT MOST width THEN
+        GIVE [word].
+    OTHERWISE
+        GIVE Cons(strSlice(word, 0, width), twChunk(strSlice(word, width, n), width)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION twPlaceChunks TAKING chunks AS List<String> AND done AS List<String> GIVING
+    (List<String>, String).
+    CONSIDER chunks
+        WHEN []
+            GIVE (done, "").
+        WHEN Cons(c, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE (done, c).
+                WHEN ANY
+                    GIVE twPlaceChunks(rest, Cons(c, done)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION twWrapLoop TAKING words AS List<String> AND cur AS String AND done AS List<String>
+    AND width AS Int GIVING List<String>.
+    CONSIDER words
+        WHEN []
+            IF strLength(cur) IS EQUAL TO 0 THEN
+                GIVE reverse(done).
+            OTHERWISE
+                GIVE reverse(Cons(cur, done)).
+            END IF.
+        WHEN Cons(w, rest)
+            IF strLength(cur) IS EQUAL TO 0 THEN
+                IF strLength(w) IS AT MOST width THEN
+                    GIVE twWrapLoop(rest, w, done, width).
+                OTHERWISE
+                    CONSIDER twPlaceChunks(twChunk(w, width), done)
+                        WHEN (done2, last)
+                            GIVE twWrapLoop(rest, last, done2, width).
+                    END CONSIDER.
+                END IF.
+            OTHERWISE
+                IF strLength(cur) PLUS 1 PLUS strLength(w) IS AT MOST width THEN
+                    GIVE twWrapLoop(rest, cur JOINED WITH " " JOINED WITH w, done, width).
+                OTHERWISE
+                    GIVE twWrapLoop(Cons(w, rest), "", Cons(cur, done), width).
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION twWrap TAKING text AS String AND width AS Int GIVING List<String>.
+    IF width IS AT MOST 0 THEN
+        GIVE error("textwrap: width must be positive").
+    OTHERWISE
+        GIVE twWrapLoop(twSplitWords(text), "", Nil, width).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION twJoinLines TAKING lines AS List<String> GIVING String.
+    CONSIDER lines
+        WHEN []
+            GIVE "".
+        WHEN Cons(line, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE line.
+                WHEN ANY
+                    GIVE line JOINED WITH "\n" JOINED WITH twJoinLines(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION twFill TAKING text AS String AND width AS Int GIVING String.
+    GIVE twJoinLines(twWrap(text, width)).
+END FUNCTION.
+
+DEFINE FUNCTION twSplitLinesLoop TAKING cs AS List<String> AND cur AS String AND out AS List<String>
+    GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            GIVE reverse(Cons(cur, out)).
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "\n" THEN
+                GIVE twSplitLinesLoop(rest, "", Cons(cur, out)).
+            OTHERWISE
+                GIVE twSplitLinesLoop(rest, cur JOINED WITH c, out).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION twSplitLines TAKING s AS String GIVING List<String>.
+    GIVE twSplitLinesLoop(strChars(s), "", Nil).
+END FUNCTION.
+
+DEFINE FUNCTION twIndent TAKING text AS String AND prefix AS String GIVING String.
+    LET lines BE twSplitLines(text).
+    GIVE twJoinLines(map(WITH line AS String GIVE prefix JOINED WITH line, lines)).
+END FUNCTION.
+
+DEFINE FUNCTION twLeadingWs TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" THEN
+            GIVE twLeadingWs(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION twLineBlank TAKING line AS String GIVING Bool.
+    GIVE twLeadingWs(line, 0) IS EQUAL TO strLength(line).
+END FUNCTION.
+
+DEFINE FUNCTION twMinIndentLoop TAKING lines AS List<String> AND best AS Int GIVING Int.
+    CONSIDER lines
+        WHEN []
+            GIVE best.
+        WHEN Cons(line, rest)
+            IF twLineBlank(line) THEN
+                GIVE twMinIndentLoop(rest, best).
+            OTHERWISE
+                LET ind BE twLeadingWs(line, 0).
+                GIVE twMinIndentLoop(rest, min(best, ind)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION twDropLeading TAKING s AS String AND n AS Int GIVING String.
+    LET k BE min(n, twLeadingWs(s, 0)).
+    GIVE strSlice(s, k, strLength(s)).
+END FUNCTION.
+
+DEFINE FUNCTION twDedent TAKING text AS String GIVING String.
+    LET lines BE twSplitLines(text).
+    LET common BE twMinIndentLoop(lines, 1000000).
+    IF common IS EQUAL TO 1000000 THEN
+        GIVE twJoinLines(lines).
+    OTHERWISE
+        GIVE twJoinLines(map(WITH line AS String GIVE twDropLeading(line, common), lines)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION twShorten TAKING text AS String AND width AS Int AND placeholder AS String GIVING
+    String.
+    IF strLength(text) IS AT MOST width THEN
+        GIVE text.
+    OTHERWISE
+    IF width IS AT MOST strLength(placeholder) THEN
+        GIVE strSlice(placeholder, 0, width).
+    OTHERWISE
+        GIVE strSlice(text, 0, width MINUS strLength(placeholder)) JOINED WITH placeholder.
+    END IF.
+    END IF.
+END FUNCTION.

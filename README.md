@@ -83,6 +83,7 @@ Container tooling:
 - `shutil` - filesystem helpers: exists/mkdir/copy/move/remove/list/read/write and file size
 - `tempfile` - temporary file/directory creation, custom temp roots, and cleanup helpers
 - `shlex` - POSIX shell-style quoting, splitting, and joining of argument lists
+- `textwrap` - word wrap/fill, indentation, dedenting, and shortening helpers
 
 ## Install
 

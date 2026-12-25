@@ -54,3 +54,4 @@ html
 shutil
 tempfile
 shlex
+textwrap
