@@ -1,0 +1,5 @@
+name: gen
+license: AGPL-3.0-or-later
+entry: gen.fr
+sources: gen.fr
+description: seeded arkusz assembly with difficulty ramp, topic diversity, per-paper cap, subpoints, and answer lines

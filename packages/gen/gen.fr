@@ -1,0 +1,839 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// gen - seeded arkusz assembly: selection, renumbering, subpoints, and answers.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. gen.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD GenTask WITH
+    id AS String,
+    paper_id AS String,
+    number AS String,
+    orig AS String,
+    points AS Option<Int>,
+    ptype AS String,
+    subject AS String,
+    year AS Int,
+    month AS String,
+    level AS String,
+    text AS String,
+    answer AS Option<String>,
+    answer_text AS Option<String>,
+    topics AS String,
+    difficulty AS Int,
+    sub AS List<GenTask>,
+    letter AS String
+END RECORD.
+
+DEFINE RECORD GenPaper WITH
+    subject AS String,
+    level AS Option<String>,
+    category AS String,
+    seed AS Int,
+    minutes AS Int,
+    tasks AS List<GenTask>,
+    points_total AS Int,
+    generator AS String
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION genMaxPerPaper GIVING Int.
+    GIVE 2.
+END FUNCTION.
+
+DEFINE FUNCTION genBlueprint TAKING subject AS String GIVING (Int, Int, Int).
+    IF subject IS EQUAL TO "matematyka" THEN
+        GIVE (30, 23, 180).
+    OTHERWISE
+    IF subject IS EQUAL TO "biologia" THEN
+        GIVE (30, 20, 135).
+    OTHERWISE
+    IF subject IS EQUAL TO "chemia" THEN
+        GIVE (30, 21, 150).
+    OTHERWISE
+    IF subject IS EQUAL TO "fizyka" THEN
+        GIVE (25, 16, 180).
+    OTHERWISE
+    IF subject IS EQUAL TO "geografia" THEN
+        GIVE (30, 24, 135).
+    OTHERWISE
+    IF subject IS EQUAL TO "historia" THEN
+        GIVE (32, 27, 120).
+    OTHERWISE
+    IF subject IS EQUAL TO "wos" THEN
+        GIVE (30, 25, 120).
+    OTHERWISE
+    IF subject IS EQUAL TO "informatyka" THEN
+        GIVE (12, 7, 150).
+    OTHERWISE
+    IF subject IS EQUAL TO "filozofia" THEN
+        GIVE (24, 18, 120).
+    OTHERWISE
+        GIVE (25, 17, 120).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION genCollapseSpaces TAKING s AS String GIVING String.
+    LET cs BE strChars(genLower(s)).
+    LET raw BE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO " " OR c IS
+        EQUAL TO "\t" OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r" THEN acc JOINED WITH " " OTHERWISE
+        acc JOINED WITH c END IF, "", arrayNew(cs)).
+    GIVE genTrim(raw).
+END FUNCTION.
+
+DEFINE FUNCTION genTrim TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c0 BE strSlice(s, 0, 1).
+        LET cl BE strSlice(s, n MINUS 1, n).
+        IF c0 IS EQUAL TO " " THEN
+            GIVE genTrim(strSlice(s, 1, n)).
+        OTHERWISE
+        IF cl IS EQUAL TO " " THEN
+            GIVE genTrim(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genDedupeKey TAKING text AS String GIVING String.
+    LET norm BE genCollapseSpaces(text).
+    IF strLength(norm) IS GREATER THAN 120 THEN
+        GIVE strSlice(norm, 0, 120).
+    OTHERWISE
+        GIVE norm.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genIsClosed TAKING t AS GenTask GIVING Bool.
+    GIVE ptype OF t IS EQUAL TO "closed" OR ptype OF t IS EQUAL TO "true_false".
+END FUNCTION.
+
+DEFINE FUNCTION genDifficulty TAKING t AS GenTask GIVING Int.
+    LET d BE difficulty OF t.
+    IF d IS LESS THAN 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF d IS GREATER THAN 4 THEN
+        GIVE 4.
+    OTHERWISE
+        GIVE d.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genTopics TAKING t AS GenTask GIVING List<String>.
+    LET raw BE topics OF t.
+    IF strLength(raw) IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE genSplitComma(raw).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genSplitCommaLoop TAKING s AS String AND start AS Int AND i AS Int AND acc AS
+    List<String> GIVING List<String>.
+    IF i IS AT LEAST strLength(s) THEN
+        LET last BE genTrim(strSlice(s, start, strLength(s))).
+        GIVE reverse(IF strLength(last) IS EQUAL TO 0 THEN acc OTHERWISE Cons(last, acc) END IF).
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "," THEN
+        LET piece BE genTrim(strSlice(s, start, i)).
+        GIVE genSplitCommaLoop(s, i PLUS 1, i PLUS 1, IF strLength(piece) IS EQUAL TO 0 THEN acc
+            OTHERWISE Cons(piece, acc) END IF).
+    OTHERWISE
+        GIVE genSplitCommaLoop(s, start, i PLUS 1, acc).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genSplitComma TAKING s AS String GIVING List<String>.
+    GIVE genSplitCommaLoop(s, 0, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION genRngNext TAKING state AS Int GIVING (Int, Int).
+    LET s2 BE (state TIMES 1103515245 PLUS 12345) MODULO 2147483648.
+    GIVE (s2, s2).
+END FUNCTION.
+
+DEFINE FUNCTION genKeyedInsert TAKING key AS Int AND item AS GenTask AND xs AS List<(Int, GenTask)>
+    GIVING List<(Int, GenTask)>.
+    CONSIDER xs
+        WHEN []
+            GIVE [(key, item)].
+        WHEN Cons((k, x), rest)
+            IF key IS LESS THAN k THEN
+                GIVE Cons((key, item), xs).
+            OTHERWISE
+                GIVE Cons((k, x), genKeyedInsert(key, item, rest)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genShuffleLoop TAKING xs AS List<GenTask> AND state AS Int AND keyed AS
+    List<(Int, GenTask)> GIVING (List<GenTask>, Int).
+    CONSIDER xs
+        WHEN []
+            GIVE (genUnkey(keyed), state).
+        WHEN Cons(x, rest)
+            CONSIDER genRngNext(state)
+                WHEN (key, state2)
+                    GIVE genShuffleLoop(rest, state2, genKeyedInsert(key, x, keyed)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genUnkey TAKING keyed AS List<(Int, GenTask)> GIVING List<GenTask>.
+    CONSIDER keyed
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, x), rest)
+            GIVE Cons(x, genUnkey(rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genListGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE None.
+        WHEN Cons(x, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE Some(x).
+            OTHERWISE
+                GIVE genListGet(rest, i MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genListSetAt<T> TAKING xs AS List<T> AND i AS Int AND v AS T GIVING List<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE Cons(v, rest).
+            OTHERWISE
+                GIVE Cons(x, genListSetAt(rest, i MINUS 1, v)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genTierAdd TAKING tiers AS List<(Int, List<GenTask>)> AND level AS Int AND row AS
+    GenTask GIVING List<(Int, List<GenTask>)>.
+    CONSIDER tiers
+        WHEN []
+            GIVE [(level, [row])].
+        WHEN Cons((l, xs), rest)
+            IF l IS EQUAL TO level THEN
+                GIVE Cons((l, append(xs, [row])), rest).
+            OTHERWISE
+                GIVE Cons((l, xs), genTierAdd(rest, level, row)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genBuildTiersLoop TAKING rows AS List<GenTask> AND tiers AS
+    List<(Int, List<GenTask>)> GIVING List<(Int, List<GenTask>)>.
+    CONSIDER rows
+        WHEN []
+            GIVE tiers.
+        WHEN Cons(r, rest)
+            GIVE genBuildTiersLoop(rest, genTierAdd(tiers, genDifficulty(r), r)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genFreqGet TAKING pairs AS List<(String, Int)> AND key AS String GIVING Int.
+    CONSIDER pairs
+        WHEN []
+            GIVE 0.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE v.
+            OTHERWISE
+                GIVE genFreqGet(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genFreqBump TAKING pairs AS List<(String, Int)> AND key AS String GIVING
+    List<(String, Int)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE [(key, 1)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, v PLUS 1), rest).
+            OTHERWISE
+                GIVE Cons((k, v), genFreqBump(rest, key)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genTopicCost TAKING row AS GenTask AND usedTopics AS List<(String, Int)> GIVING Int.
+    CONSIDER genTopics(row)
+        WHEN []
+            GIVE 1.
+        WHEN Cons(t, rest)
+            GIVE genTopicCostLoop(rest, usedTopics, genFreqGet(usedTopics, t)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genTopicCostLoop TAKING topics AS List<String> AND usedTopics AS
+    List<(String, Int)> AND best AS Int GIVING Int.
+    CONSIDER topics
+        WHEN []
+            GIVE best.
+        WHEN Cons(t, rest)
+            LET v BE genFreqGet(usedTopics, t).
+            GIVE genTopicCostLoop(rest, usedTopics, IF v IS LESS THAN best THEN v OTHERWISE best
+                END IF).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genCostBefore TAKING a AS GenTask AND b AS GenTask AND usedPapers AS
+    List<(String, Int)> AND usedTopics AS List<(String, Int)> GIVING Bool.
+    LET ac BE genTopicCost(a, usedTopics).
+    LET bc BE genTopicCost(b, usedTopics).
+    IF ac IS NOT EQUAL TO bc THEN
+        GIVE ac IS LESS THAN bc.
+    OTHERWISE
+        LET ap BE genFreqGet(usedPapers, paper_id OF a).
+        LET bp BE genFreqGet(usedPapers, paper_id OF b).
+        GIVE ap IS LESS THAN bp.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genSortByCost TAKING xs AS List<GenTask> AND usedPapers AS List<(String, Int)>
+    AND usedTopics AS List<(String, Int)> GIVING List<GenTask>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            GIVE genCostInsert(x, genSortByCost(rest, usedPapers, usedTopics), usedPapers,
+                usedTopics).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genCostInsert TAKING x AS GenTask AND sorted AS List<GenTask> AND usedPapers AS
+    List<(String, Int)> AND usedTopics AS List<(String, Int)> GIVING List<GenTask>.
+    CONSIDER sorted
+        WHEN []
+            GIVE [x].
+        WHEN Cons(y, rest)
+            IF genCostBefore(x, y, usedPapers, usedTopics) THEN
+                GIVE Cons(x, sorted).
+            OTHERWISE
+                GIVE Cons(y, genCostInsert(x, rest, usedPapers, usedTopics)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genAbsInt TAKING x AS Int GIVING Int.
+    IF x IS LESS THAN 0 THEN
+        GIVE NEGATIVE x.
+    OTHERWISE
+        GIVE x.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genLevelBefore TAKING a AS (Int, List<GenTask>) AND b AS (Int, List<GenTask>) AND
+    target AS Int GIVING Bool.
+    CONSIDER a
+        WHEN (la, xa)
+            CONSIDER b
+                WHEN (lb, xb)
+                    LET da BE genAbsInt(la MINUS target).
+                    LET db BE genAbsInt(lb MINUS target).
+                    IF da IS NOT EQUAL TO db THEN
+                        GIVE da IS LESS THAN db.
+                    OTHERWISE
+                        GIVE length(xa) IS GREATER THAN length(xb).
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genSortTiers TAKING tiers AS List<(Int, List<GenTask>)> AND target AS Int GIVING
+    List<(Int, List<GenTask>)>.
+    CONSIDER tiers
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(t, rest)
+            GIVE genTierInsert(t, genSortTiers(rest, target), target).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genTierInsert TAKING t AS (Int, List<GenTask>) AND sorted AS
+    List<(Int, List<GenTask>)> AND target AS Int GIVING List<(Int, List<GenTask>)>.
+    CONSIDER sorted
+        WHEN []
+            GIVE [t].
+        WHEN Cons(x, rest)
+            IF genLevelBefore(t, x, target) THEN
+                GIVE Cons(t, sorted).
+            OTHERWISE
+                GIVE Cons(x, genTierInsert(t, rest, target)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genFloatAbs TAKING x AS Float GIVING Float.
+    IF x IS LESS THAN 0.0 THEN
+        GIVE NEGATIVE x.
+    OTHERWISE
+        GIVE x.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genSelectLevel TAKING tiers AS List<(Int, List<GenTask>)> AND usedPapers AS
+    List<(String, Int)> AND usedTopics AS List<(String, Int)> AND target AS Int GIVING
+    Option<(GenTask, List<(Int, List<GenTask>)>)>.
+    CONSIDER genSortTiers(tiers, target)
+        WHEN []
+            GIVE None.
+        WHEN Cons((l, xs), rest)
+            LET sorted BE genSortByCost(xs, usedPapers, usedTopics).
+            CONSIDER genPickAllowed(sorted, usedPapers, 0)
+                WHEN Some(idx)
+                    CONSIDER genListGet(sorted, idx)
+                        WHEN Some(row)
+                            LET newTier BE genRemoveAt(sorted, idx).
+                            GIVE Some((row, genTierReplace(tiers, l, newTier))).
+                        WHEN None
+                            GIVE None.
+                    END CONSIDER.
+                WHEN None
+                    GIVE genSelectLevel(rest, usedPapers, usedTopics, target).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genPickAllowed TAKING xs AS List<GenTask> AND usedPapers AS List<(String, Int)>
+    AND i AS Int GIVING Option<Int>.
+    CONSIDER xs
+        WHEN []
+            GIVE None.
+        WHEN Cons(x, rest)
+            IF genFreqGet(usedPapers, paper_id OF x) IS LESS THAN genMaxPerPaper() THEN
+                GIVE Some(i).
+            OTHERWISE
+                GIVE genPickAllowed(rest, usedPapers, i PLUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genRemoveAt TAKING xs AS List<GenTask> AND i AS Int GIVING List<GenTask>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE rest.
+            OTHERWISE
+                GIVE Cons(x, genRemoveAt(rest, i MINUS 1)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genTierReplace TAKING tiers AS List<(Int, List<GenTask>)> AND level AS Int AND xs
+    AS List<GenTask> GIVING List<(Int, List<GenTask>)>.
+    CONSIDER tiers
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((l, ys), rest)
+            IF l IS EQUAL TO level THEN
+                GIVE Cons((l, xs), rest).
+            OTHERWISE
+                GIVE Cons((l, ys), genTierReplace(rest, level, xs)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genSelectLoop TAKING want AS Int AND i AS Int AND ramp0 AS Float AND ramp1 AS Float
+    AND tiers AS List<(Int, List<GenTask>)> AND state AS Int AND usedPapers AS List<(String, Int)>
+    AND usedTopics AS List<(String, Int)> AND acc AS List<GenTask> GIVING List<GenTask>.
+    IF i IS AT LEAST want THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET denom BE IF want MINUS 1 IS AT MOST 0 THEN 1.0 OTHERWISE intToFloat(want MINUS 1) END
+            IF.
+        LET targetFloat BE ramp0 PLUS (ramp1 MINUS ramp0) TIMES intToFloat(i) DIVIDED BY denom.
+        LET target BE floatToInt(targetFloat PLUS 0.5).
+        CONSIDER genSelectLevel(tiers, usedPapers, usedTopics, target)
+            WHEN None
+                GIVE reverse(acc).
+            WHEN Some(p)
+                CONSIDER p
+                    WHEN (row, tiers2)
+                        LET wp2 BE genFreqBump(usedPapers, paper_id OF row).
+                        LET wt2 BE genBumpTopics(usedTopics, genTopics(row)).
+                        GIVE genSelectLoop(want, i PLUS 1, ramp0, ramp1, tiers2, state, wp2, wt2,
+                            Cons(row, acc)).
+                END CONSIDER.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genBumpTopics TAKING used AS List<(String, Int)> AND topics AS List<String> GIVING
+    List<(String, Int)>.
+    CONSIDER topics
+        WHEN []
+            GIVE used.
+        WHEN Cons(t, rest)
+            GIVE genBumpTopics(genFreqBump(used, t), rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genSelectBucket TAKING bucket AS List<GenTask> AND want AS Int AND ramp0 AS Float
+    AND ramp1 AS Float AND seedState AS Int AND usedPapers AS List<(String, Int)> AND usedTopics AS
+    List<(String, Int)> GIVING (List<GenTask>, Int).
+    IF want IS AT MOST 0 OR length(bucket) IS EQUAL TO 0 THEN
+        GIVE (Nil, seedState).
+    OTHERWISE
+        LET tiers BE genBuildTiersLoop(bucket, Nil).
+        LET (shuffledTiers, state2) BE genShuffleTiers(tiers, seedState, Nil).
+        GIVE (genSelectLoop(want, 0, ramp0, ramp1, shuffledTiers, state2, usedPapers, usedTopics,
+            Nil), state2).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genShuffleTiers TAKING tiers AS List<(Int, List<GenTask>)> AND state AS Int AND acc
+    AS List<(Int, List<GenTask>)> GIVING (List<(Int, List<GenTask>)>, Int).
+    CONSIDER tiers
+        WHEN []
+            GIVE (reverse(acc), state).
+        WHEN Cons((l, xs), rest)
+            CONSIDER genShuffleLoop(xs, state, Nil)
+                WHEN (shuffled, state2)
+                    GIVE genShuffleTiers(rest, state2, Cons((l, shuffled), acc)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genDedupeRows TAKING rows AS List<GenTask> AND seen AS List<String> AND closed AS
+    List<GenTask> AND open AS List<GenTask> GIVING (List<GenTask>, List<GenTask>).
+    CONSIDER rows
+        WHEN []
+            GIVE (reverse(closed), reverse(open)).
+        WHEN Cons(r, rest)
+            LET key BE genDedupeKey(text OF r).
+            IF elem(key, seen) THEN
+                GIVE genDedupeRows(rest, seen, closed, open).
+            OTHERWISE
+                IF genIsClosed(r) THEN
+                    GIVE genDedupeRows(rest, Cons(key, seen), Cons(r, closed), open).
+                OTHERWISE
+                    GIVE genDedupeRows(rest, Cons(key, seen), closed, Cons(r, open)).
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genRenumberLoop TAKING tasks AS List<GenTask> AND n AS Int AND acc AS List<GenTask>
+    GIVING List<GenTask>.
+    CONSIDER tasks
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(t, rest)
+            LET t2 BE GenTask WITH id AS id OF t, paper_id AS paper_id OF t, number AS intToStr(n),
+                orig AS number OF t, points AS points OF t, ptype AS ptype OF t, subject AS subject
+                OF t, year AS year OF t, month AS month OF t, level AS level OF t, text AS text OF
+                t, answer AS answer OF t, answer_text AS answer_text OF t, topics AS topics OF t,
+                difficulty AS difficulty OF t, sub AS sub OF t, letter AS letter OF t END WITH.
+            GIVE genRenumberLoop(rest, n PLUS 1, Cons(t2, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genSelectTasks TAKING rows AS List<GenTask> AND seed AS Int AND nTasks AS Int AND
+    nClosed AS Int GIVING List<GenTask>.
+    CONSIDER genDedupeRows(rows, Nil, Nil, Nil)
+        WHEN (closed, open)
+            LET state0 BE seed MODULO 2147483648.
+            CONSIDER genSelectBucket(closed, min(nClosed, nTasks), 0.3, 2.4, state0, Nil, Nil)
+                WHEN (pickedClosed, state1)
+                    LET remaining BE nTasks MINUS length(pickedClosed).
+                    LET usedPapers BE genCountPapers(pickedClosed, Nil).
+                    LET usedTopics BE genCountTopics(pickedClosed, Nil).
+                    CONSIDER genSelectBucket(open, remaining, 1.5, 3.6, state1, usedPapers,
+                        usedTopics)
+                        WHEN (pickedOpen, state2)
+                            GIVE genRenumberLoop(append(pickedClosed, pickedOpen), 1, Nil).
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genCountPapers TAKING tasks AS List<GenTask> AND acc AS List<(String, Int)>
+    GIVING List<(String, Int)>.
+    CONSIDER tasks
+        WHEN []
+            GIVE acc.
+        WHEN Cons(t, rest)
+            GIVE genCountPapers(rest, genFreqBump(acc, paper_id OF t)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genCountTopics TAKING tasks AS List<GenTask> AND acc AS List<(String, Int)>
+    GIVING List<(String, Int)>.
+    CONSIDER tasks
+        WHEN []
+            GIVE acc.
+        WHEN Cons(t, rest)
+            GIVE genCountTopics(rest, genBumpTopics(acc, genTopics(t))).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genFindChildren TAKING children AS List<(String, String, List<GenTask>)> AND
+    paper AS String AND parent AS String GIVING List<GenTask>.
+    CONSIDER children
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((p, par, subs), rest)
+            IF p IS EQUAL TO paper AND par IS EQUAL TO parent THEN
+                GIVE subs.
+            OTHERWISE
+                GIVE genFindChildren(rest, paper, parent).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genSumSubPoints TAKING subs AS List<GenTask> GIVING Int.
+    GIVE arrayFold(WITH acc AS Int AND s AS GenTask GIVE CONSIDER points OF s WHEN Some(p) GIVE acc
+        PLUS p WHEN None GIVE acc END CONSIDER, 0, arrayNew(subs)).
+END FUNCTION.
+
+DEFINE FUNCTION genAttachPoints TAKING t AS GenTask AND subs AS List<GenTask> GIVING
+    Option<Int>.
+    CONSIDER points OF t
+        WHEN Some(p)
+            GIVE Some(p).
+        WHEN None
+            LET total BE genSumSubPoints(subs).
+            GIVE IF total IS GREATER THAN 0 THEN Some(total) OTHERWISE None END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genAttachLoop TAKING tasks AS List<GenTask> AND children AS List<(String, String,
+    List<GenTask>)> AND acc AS List<GenTask> GIVING List<GenTask>.
+    CONSIDER tasks
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(t, rest)
+            LET parent BE IF strLength(orig OF t) IS GREATER THAN 0 THEN orig OF t OTHERWISE number
+                OF t END IF.
+            LET subs BE genFindChildren(children, paper_id OF t, parent).
+            LET pts BE genAttachPoints(t, subs).
+            LET t2 BE GenTask WITH id AS id OF t, paper_id AS paper_id OF t, number AS number OF t,
+                orig AS orig OF t, points AS pts, ptype AS ptype OF t, subject AS subject OF t,
+                year AS year OF t, month AS month OF t, level AS level OF t, text AS text OF t,
+                answer AS answer OF t, answer_text AS answer_text OF t, topics AS topics OF t,
+                difficulty AS difficulty OF t, sub AS subs, letter AS letter OF t END WITH.
+            GIVE genAttachLoop(rest, children, Cons(t2, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genAttachChildren TAKING tasks AS List<GenTask> AND children AS
+    List<(String, String, List<GenTask>)> GIVING List<GenTask>.
+    GIVE genAttachLoop(tasks, children, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION genCollapseWhitespace TAKING s AS String GIVING String.
+    LET cs BE strChars(s).
+    LET raw BE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO " " OR c IS
+        EQUAL TO "\t" OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r" THEN acc JOINED WITH " " OTHERWISE
+        acc JOINED WITH c END IF, "", arrayNew(cs)).
+    GIVE genTrim(raw).
+END FUNCTION.
+
+DEFINE FUNCTION genCollapseText TAKING s AS String GIVING String.
+    GIVE genCollapseWhitespace(s).
+END FUNCTION.
+
+DEFINE FUNCTION genAnswerValue TAKING t AS GenTask GIVING String.
+    CONSIDER answer OF t
+        WHEN Some(a)
+            IF strLength(genCollapseText(a)) IS GREATER THAN 0 THEN
+                GIVE genCollapseText(a).
+            OTHERWISE
+                GIVE genAnswerText(t).
+            END IF.
+        WHEN None
+            GIVE genAnswerText(t).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genAnswerText TAKING t AS GenTask GIVING String.
+    CONSIDER answer_text OF t
+        WHEN Some(a)
+            GIVE genCollapseText(a).
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genSubAnswerLineLoop TAKING subs AS List<GenTask> AND idx AS Int AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER subs
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(s, rest)
+            LET ans BE genAnswerValue(s).
+            IF strLength(ans) IS GREATER THAN 0 THEN
+                LET letter BE charFromCode(97 PLUS idx).
+                GIVE genSubAnswerLineLoop(rest, idx PLUS 1, Cons(letter JOINED WITH ") " JOINED WITH
+                    ans, acc)).
+            OTHERWISE
+                GIVE genSubAnswerLineLoop(rest, idx PLUS 1, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genJoinSemi TAKING parts AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN p
+        OTHERWISE acc JOINED WITH "; " JOINED WITH p END IF, "", arrayNew(parts)).
+END FUNCTION.
+
+DEFINE FUNCTION genAnswerLineLimit TAKING task AS GenTask AND limit AS Int GIVING String.
+    LET joined BE IF length(sub OF task) IS GREATER THAN 0 THEN genJoinSemi(genSubAnswerLineLoop(sub
+        OF task, 0, Nil)) OTHERWISE genAnswerValue(task) END IF.
+    IF strLength(joined) IS EQUAL TO 0 THEN
+        GIVE charFromCode(8212).
+    OTHERWISE
+    IF strLength(joined) IS AT MOST limit THEN
+        GIVE joined.
+    OTHERWISE
+        GIVE genTrim(strSlice(joined, 0, limit MINUS 1)) JOINED WITH charFromCode(8230).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genAnswerLine TAKING task AS GenTask GIVING String.
+    GIVE genAnswerLineLimit(task, 400).
+END FUNCTION.
+
+DEFINE FUNCTION genSubLetter TAKING sub AS GenTask GIVING String.
+    LET num BE number OF sub.
+    LET dot BE genFindLastDot(num, strLength(num) MINUS 1).
+    LET suffix BE genLower(IF dot IS LESS THAN 0 THEN num OTHERWISE strSlice(num, dot PLUS 1,
+        strLength(num)) END IF).
+    IF strLength(suffix) IS EQUAL TO 1 AND charCode(suffix) IS AT LEAST 48 AND charCode(suffix) IS
+        AT MOST 57 THEN
+        GIVE charFromCode(96 PLUS strToInt(suffix)).
+    OTHERWISE
+        GIVE suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genFindLastDot TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "." THEN
+        GIVE i.
+    OTHERWISE
+        GIVE genFindLastDot(s, i MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genSubLetters TAKING subs AS List<GenTask> GIVING List<GenTask>.
+    CONSIDER subs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(s, rest)
+            LET s2 BE GenTask WITH id AS id OF s, paper_id AS paper_id OF s, number AS number OF s,
+                orig AS orig OF s, points AS points OF s, ptype AS ptype OF s, subject AS subject OF
+                s, year AS year OF s, month AS month OF s, level AS level OF s, text AS text OF s,
+                answer AS answer OF s, answer_text AS answer_text OF s, topics AS topics OF s,
+                difficulty AS difficulty OF s, sub AS sub OF s, letter AS genSubLetter(s) END WITH.
+            GIVE Cons(s2, genSubLetters(rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genPositivePoints TAKING p AS Int GIVING Int.
+    IF p IS GREATER THAN 0 THEN
+        GIVE p.
+    OTHERWISE
+        GIVE 1.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION genFinalizePoints TAKING t AS GenTask GIVING Int.
+    CONSIDER points OF t
+        WHEN Some(p)
+            GIVE genPositivePoints(p).
+        WHEN None
+            GIVE 1.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genFinalizeTasksLoop TAKING tasks AS List<GenTask> AND total AS Int AND acc AS
+    List<GenTask> GIVING (List<GenTask>, Int).
+    CONSIDER tasks
+        WHEN []
+            GIVE (reverse(acc), total).
+        WHEN Cons(t, rest)
+            LET pts BE genFinalizePoints(t).
+            LET t2 BE GenTask WITH id AS id OF t, paper_id AS paper_id OF t, number AS number OF t,
+                orig AS orig OF t, points AS Some(pts), ptype AS ptype OF t,
+                subject AS subject OF t, year AS year OF t, month AS month OF t,
+                level AS level OF t, text AS text OF t, answer AS answer OF t,
+                answer_text AS answer_text OF t, topics AS topics OF t,
+                difficulty AS difficulty OF t, sub AS genSubLetters(sub OF t),
+                letter AS letter OF t END WITH.
+            GIVE genFinalizeTasksLoop(rest, total PLUS pts, Cons(t2, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genFinalize TAKING tasks AS List<GenTask> AND subject AS String AND level AS
+    Option<String> AND seed AS Int AND category AS String GIVING GenPaper.
+    CONSIDER genBlueprint(subject)
+        WHEN (bpTasks, bpClosed, minutes)
+            CONSIDER genFinalizeTasksLoop(tasks, 0, Nil)
+                WHEN (finalTasks, total)
+                    GIVE GenPaper WITH subject AS subject, level AS level, category AS category,
+                        seed AS seed, minutes AS minutes, tasks AS finalTasks,
+                        points_total AS total, generator AS "https://gen.matura.lol" END WITH.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION genBuildPaper TAKING rows AS List<GenTask> AND children AS List<(String, String,
+    List<GenTask>)> AND subject AS String AND level AS Option<String> AND seed AS Int AND nTasks
+    AS Option<Int> AND nClosed AS Option<Int> AND category AS String GIVING GenPaper.
+    CONSIDER genBlueprint(subject)
+        WHEN (bpTasks, bpClosed, minutes)
+            LET total BE CONSIDER nTasks WHEN Some(n) GIVE n WHEN None GIVE bpTasks END CONSIDER.
+            LET closed BE CONSIDER nClosed WHEN Some(n) GIVE max(0, min(n, total)) WHEN None GIVE
+                min(bpClosed, total) END CONSIDER.
+            LET tasks BE genSelectTasks(rows, seed, total, closed).
+            IF length(tasks) IS EQUAL TO 0 THEN
+                GIVE error("no eligible questions for this subject").
+            OTHERWISE
+                GIVE genFinalize(genAttachChildren(tasks, children), subject, level, seed,
+                    category).
+            END IF.
+    END CONSIDER.
+END FUNCTION.

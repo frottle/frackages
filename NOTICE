@@ -110,3 +110,4 @@ copied from them:
 - rerank: port of matura.lol/search_matugen explainable local reranker features (AGPL-3.0-or-later)
 - similar: port of matura.lol/search_matugen TF-IDF cosine question similarity and diversity rules (AGPL-3.0-or-later)
 - markdown: port of matura.lol/search_matugen safe Markdown rendering subset (AGPL-3.0-or-later)
+- gen: port of matura.lol/search_matugen seeded arkusz assembly and answer-line helpers (AGPL-3.0-or-later)
