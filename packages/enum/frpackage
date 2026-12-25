@@ -1,0 +1,5 @@
+name: enum
+license: AGPL-3.0-or-later
+entry: enum.fr
+sources: enum.fr
+description: named integer enumerations with label/value lookup, case-insensitive parsing, and introspection

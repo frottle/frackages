@@ -91,3 +91,4 @@ copied from them:
 - calendar: inspired by Python calendar (PSF-2.0) and calendar grid conventions
 - colorsys: inspired by Python colorsys (PSF-2.0) and color-space conversion formulas
 - http: inspired by Python http (PSF-2.0) and HTTP status/header conventions
+- enum: inspired by Python enum (PSF-2.0) and named integer enumeration patterns

@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// enum - named integer enumerations written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. enum.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD EnumDef WITH
+    name AS String,
+    items AS List<(String, Int)>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION enumLabelLoop TAKING labels AS List<String> AND i AS Int AND acc AS
+    List<(String, Int)> GIVING List<(String, Int)>.
+    CONSIDER labels
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(label, rest)
+            GIVE enumLabelLoop(rest, i PLUS 1, Cons((label, i), acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION enumNew TAKING name AS String AND labels AS List<String> GIVING EnumDef.
+    GIVE EnumDef WITH name AS name, items AS enumLabelLoop(labels, 0, Nil) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION enumFromPairs TAKING name AS String AND pairs AS List<(String, Int)> GIVING
+    EnumDef.
+    GIVE EnumDef WITH name AS name, items AS pairs END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION enumName TAKING e AS EnumDef GIVING String.
+    GIVE name OF e.
+END FUNCTION.
+
+DEFINE FUNCTION enumValue TAKING e AS EnumDef AND label AS String GIVING Option<Int>.
+    CONSIDER items OF e
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO label THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE enumValue(EnumDef WITH name AS name OF e, items AS rest END WITH, label).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION enumLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION enumParse TAKING e AS EnumDef AND label AS String GIVING Option<Int>.
+    LET want BE enumLower(label).
+    CONSIDER items OF e
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF enumLower(k) IS EQUAL TO want THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE enumParse(EnumDef WITH name AS name OF e, items AS rest END WITH, label).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION enumLabel TAKING e AS EnumDef AND value AS Int GIVING Option<String>.
+    CONSIDER items OF e
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF v IS EQUAL TO value THEN
+                GIVE Some(k).
+            OTHERWISE
+                GIVE enumLabel(EnumDef WITH name AS name OF e, items AS rest END WITH, value).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION enumHasLabel TAKING e AS EnumDef AND label AS String GIVING Bool.
+    CONSIDER enumValue(e, label)
+        WHEN Some(ANY)
+            GIVE TRUE.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION enumHasValue TAKING e AS EnumDef AND value AS Int GIVING Bool.
+    CONSIDER enumLabel(e, value)
+        WHEN Some(ANY)
+            GIVE TRUE.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION enumSize TAKING e AS EnumDef GIVING Int.
+    GIVE length(items OF e).
+END FUNCTION.
+
+DEFINE FUNCTION enumLabels TAKING e AS EnumDef GIVING List<String>.
+    GIVE map(WITH p AS (String, Int) GIVE ITEM 0 OF p, items OF e).
+END FUNCTION.
+
+DEFINE FUNCTION enumValues TAKING e AS EnumDef GIVING List<Int>.
+    GIVE map(WITH p AS (String, Int) GIVE ITEM 1 OF p, items OF e).
+END FUNCTION.
+
+DEFINE FUNCTION enumEntries TAKING e AS EnumDef GIVING List<(String, Int)>.
+    GIVE items OF e.
+END FUNCTION.
