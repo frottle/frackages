@@ -1,0 +1,5 @@
+name: similar
+license: AGPL-3.0-or-later
+entry: similar.fr
+sources: similar.fr
+description: TF-IDF cosine similarity between questions with paper-copy filtering and diversity

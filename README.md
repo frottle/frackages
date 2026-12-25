@@ -107,6 +107,7 @@ Container tooling:
 - `matching` - Meilisearch-style typo tolerance tiers and frequency-based relaxed attempt ordering
 - `query_syntax` - SearXNG-style bang, quoted phrase, exclusion, lucky, and bang suggestion parsing
 - `rerank` - explainable local reranker with base/coverage/anchor/meta/phrase/length/quality/excerpt feature contributions
+- `similar` - TF-IDF cosine question similarity with unigram/bigram vectors, paper-copy filtering, and greedy diversity
 
 ## Install
 

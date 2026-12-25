@@ -1,0 +1,489 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// similar - TF-IDF cosine similarity between questions for the similar panel.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. similar.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD SimilarRow WITH
+    id AS String,
+    paper_id AS String,
+    text AS String
+END RECORD.
+
+DEFINE RECORD SimilarVec WITH
+    tokens AS List<(String, Float)>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION similarKeep GIVING Int.
+    GIVE 8.
+END FUNCTION.
+
+DEFINE FUNCTION similarCandidates GIVING Int.
+    GIVE 40.
+END FUNCTION.
+
+DEFINE FUNCTION similarSameTask GIVING Float.
+    GIVE 0.85.
+END FUNCTION.
+
+DEFINE FUNCTION similarDiversity GIVING Float.
+    GIVE 0.8.
+END FUNCTION.
+
+DEFINE FUNCTION similarMinScore GIVING Float.
+    GIVE 0.05.
+END FUNCTION.
+
+DEFINE FUNCTION similarPaperKeyLoop TAKING s AS String AND end AS Int GIVING String.
+    IF end IS AT MOST 0 THEN
+        GIVE s.
+    OTHERWISE
+        LET c BE strSlice(s, end MINUS 1, end).
+        LET n BE charCode(c).
+        IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+            GIVE similarPaperKeyLoop(s, end MINUS 1).
+        OTHERWISE
+        IF c IS EQUAL TO "-" THEN
+            GIVE strSlice(s, 0, end MINUS 1).
+        OTHERWISE
+            GIVE s.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION similarReplaceStara TAKING s AS String GIVING String.
+    LET needle BE "-matura-stara-".
+    LET idx BE similarFindSub(s, needle, 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE s.
+    OTHERWISE
+        GIVE strSlice(s, 0, idx) JOINED WITH "-matura-" JOINED WITH strSlice(s, idx PLUS
+            strLength(needle), strLength(s)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION similarPaperKey TAKING paperId AS String GIVING String.
+    LET noDigits BE similarPaperKeyLoop(paperId, strLength(paperId)).
+    GIVE similarReplaceStara(noDigits).
+END FUNCTION.
+
+DEFINE FUNCTION similarFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF strLength(needle) IS EQUAL TO 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE similarFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION similarLowerChar TAKING c AS String GIVING String.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE charFromCode(n PLUS 32).
+    OTHERWISE
+        GIVE c.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION similarIsTokenChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n
+        IS AT LEAST 97 AND n IS AT MOST 122).
+END FUNCTION.
+
+DEFINE FUNCTION similarWordsLoop TAKING cs AS List<String> AND cur AS String AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            IF strLength(cur) IS AT LEAST 3 THEN
+                GIVE reverse(Cons(cur, acc)).
+            OTHERWISE
+                GIVE reverse(acc).
+            END IF.
+        WHEN Cons(c, rest)
+            IF similarIsTokenChar(c) THEN
+                GIVE similarWordsLoop(rest, cur JOINED WITH similarLowerChar(c), acc).
+            OTHERWISE
+                IF strLength(cur) IS AT LEAST 3 THEN
+                    GIVE similarWordsLoop(rest, "", Cons(cur, acc)).
+                OTHERWISE
+                    GIVE similarWordsLoop(rest, "", acc).
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarWords TAKING text AS String GIVING List<String>.
+    GIVE similarWordsLoop(strChars(text), "", Nil).
+END FUNCTION.
+
+DEFINE FUNCTION similarBigramsLoop TAKING words AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER words
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(a, rest)
+            CONSIDER rest
+                WHEN Cons(b, r2)
+                    GIVE similarBigramsLoop(rest, Cons(a JOINED WITH "_" JOINED WITH b, acc)).
+                WHEN []
+                    GIVE reverse(acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarAllTokens TAKING text AS String GIVING List<String>.
+    LET words BE similarWords(text).
+    GIVE append(words, similarBigramsLoop(words, Nil)).
+END FUNCTION.
+
+DEFINE FUNCTION similarTfAdd TAKING counts AS List<(String, Int)> AND tok AS String GIVING
+    List<(String, Int)>.
+    CONSIDER counts
+        WHEN []
+            GIVE [(tok, 1)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO tok THEN
+                GIVE Cons((k, v PLUS 1), rest).
+            OTHERWISE
+                GIVE Cons((k, v), similarTfAdd(rest, tok)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarCountsLoop TAKING toks AS List<String> AND acc AS List<(String, Int)> GIVING
+    List<(String, Int)>.
+    CONSIDER toks
+        WHEN []
+            GIVE acc.
+        WHEN Cons(t, rest)
+            GIVE similarCountsLoop(rest, similarTfAdd(acc, t)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarCounts TAKING text AS String GIVING List<(String, Int)>.
+    GIVE similarCountsLoop(similarAllTokens(text), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION similarTokenDf TAKING docs AS List<List<(String, Int)>> AND tok AS String GIVING
+    Int.
+    CONSIDER docs
+        WHEN []
+            GIVE 0.
+        WHEN Cons(d, rest)
+            IF similarCountGet(d, tok) IS GREATER THAN 0 THEN
+                GIVE 1 PLUS similarTokenDf(rest, tok).
+            OTHERWISE
+                GIVE similarTokenDf(rest, tok).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarCountGet TAKING counts AS List<(String, Int)> AND tok AS String GIVING Int.
+    CONSIDER counts
+        WHEN []
+            GIVE 0.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO tok THEN
+                GIVE v.
+            OTHERWISE
+                GIVE similarCountGet(rest, tok).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarIdf TAKING df AS Int AND n AS Int GIVING Float.
+    GIVE floatSqrt(floatLog(intToFloat(1 PLUS n) DIVIDED BY intToFloat(1 PLUS df)) PLUS 1.0).
+END FUNCTION.
+
+DEFINE FUNCTION similarWeight TAKING df AS Int AND n AS Int GIVING Float.
+    IF df IS AT LEAST 2 AND intToFloat(df) IS AT MOST intToFloat(n) TIMES 0.9 THEN
+        GIVE similarIdf(df, n).
+    OTHERWISE
+        GIVE 0.0.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION similarVecLoop TAKING counts AS List<(String, Int)> AND docs AS
+    List<List<(String, Int)>> AND n AS Int AND acc AS List<(String, Float)> GIVING
+    List<(String, Float)>.
+    CONSIDER counts
+        WHEN []
+            GIVE acc.
+        WHEN Cons((tok, count), rest)
+            LET df BE similarTokenDf(docs, tok).
+            LET w BE similarWeight(df, n).
+            LET val BE IF w IS EQUAL TO 0.0 THEN 0.0 OTHERWISE floatLog(intToFloat(count) PLUS 1.0)
+                TIMES w END IF.
+            GIVE similarVecLoop(rest, docs, n, Cons((tok, val), acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarNorm TAKING vec AS List<(String, Float)> GIVING Float.
+    GIVE floatSqrt(arrayFold(WITH acc AS Float AND p AS (String, Float) GIVE acc PLUS (ITEM 1 OF p)
+        TIMES (ITEM 1 OF p), 0.0, arrayNew(vec))).
+END FUNCTION.
+
+DEFINE FUNCTION similarNormalizeLoop TAKING vec AS List<(String, Float)> AND norm AS Float AND acc
+    AS List<(String, Float)> GIVING List<(String, Float)>.
+    CONSIDER vec
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((t, v), rest)
+            LET val BE IF norm IS EQUAL TO 0.0 THEN v OTHERWISE v DIVIDED BY norm END IF.
+            GIVE similarNormalizeLoop(rest, norm, Cons((t, val), acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarNormalize TAKING vec AS List<(String, Float)> GIVING List<(String, Float)>.
+    GIVE similarNormalizeLoop(vec, similarNorm(vec), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION similarVecGet TAKING vec AS List<(String, Float)> AND tok AS String GIVING Float.
+    CONSIDER vec
+        WHEN []
+            GIVE 0.0.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO tok THEN
+                GIVE v.
+            OTHERWISE
+                GIVE similarVecGet(rest, tok).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarDotLoop TAKING a AS List<(String, Float)> AND b AS List<(String, Float)>
+    AND acc AS Float GIVING Float.
+    CONSIDER a
+        WHEN []
+            GIVE acc.
+        WHEN Cons((tok, v), rest)
+            GIVE similarDotLoop(rest, b, acc PLUS v TIMES similarVecGet(b, tok)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarDot TAKING a AS List<(String, Float)> AND b AS List<(String, Float)> GIVING
+    Float.
+    GIVE similarDotLoop(a, b, 0.0).
+END FUNCTION.
+
+DEFINE FUNCTION similarRound4 TAKING x AS Float GIVING Float.
+    LET n BE floatToInt(x TIMES 10000.0 PLUS 0.5).
+    GIVE intToFloat(n) DIVIDED BY 10000.0.
+END FUNCTION.
+
+DEFINE FUNCTION similarCandLoop TAKING vecs AS List<SimilarVec> AND keys AS List<String> AND ids
+    AS List<String> AND me AS Int AND j AS Int AND myVec AS List<(String, Float)> AND myKey AS
+    String AND acc AS List<(Float, Int)> GIVING List<(Float, Int)>.
+    CONSIDER vecs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(v, rest)
+            CONSIDER keys
+                WHEN Cons(k, krest)
+                    CONSIDER ids
+                        WHEN Cons(id, irest)
+                            LET score BE IF j IS EQUAL TO me THEN 0.0 OTHERWISE similarDot(myVec,
+                                tokens OF v) END IF.
+                            LET ok BE j IS NOT EQUAL TO me AND k IS NOT EQUAL TO myKey AND score
+                                IS AT LEAST similarMinScore() AND score IS LESS THAN
+                                similarSameTask().
+                            IF ok THEN
+                                GIVE similarCandLoop(rest, krest, irest, me, j PLUS 1, myVec, myKey,
+                                    Cons((score, j), acc)).
+                            OTHERWISE
+                                GIVE similarCandLoop(rest, krest, irest, me, j PLUS 1, myVec, myKey,
+                                    acc).
+                            END IF.
+                        WHEN []
+                            GIVE acc.
+                    END CONSIDER.
+                WHEN []
+                    GIVE acc.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarKeyAt TAKING keys AS List<String> AND i AS Int GIVING String.
+    CONSIDER keys
+        WHEN []
+            GIVE "".
+        WHEN Cons(k, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE k.
+            OTHERWISE
+                GIVE similarKeyAt(rest, i MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarVecAt TAKING vecs AS List<SimilarVec> AND i AS Int GIVING
+    List<(String, Float)>.
+    CONSIDER vecs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(v, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE tokens OF v.
+            OTHERWISE
+                GIVE similarVecAt(rest, i MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarIdAt TAKING ids AS List<String> AND i AS Int GIVING String.
+    GIVE similarKeyAt(ids, i).
+END FUNCTION.
+
+DEFINE FUNCTION similarSortCands TAKING xs AS List<(Float, Int)> GIVING List<(Float, Int)>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            GIVE similarInsertCand(x, similarSortCands(rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarInsertCand TAKING x AS (Float, Int) AND sorted AS List<(Float, Int)> GIVING
+    List<(Float, Int)>.
+    CONSIDER sorted
+        WHEN []
+            GIVE [x].
+        WHEN Cons((s, idx), rest)
+            IF ITEM 0 OF x IS GREATER THAN s THEN
+                GIVE Cons(x, sorted).
+            OTHERWISE
+                GIVE Cons((s, idx), similarInsertCand(x, rest)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarTakeCands TAKING n AS Int AND xs AS List<(Float, Int)> GIVING
+    List<(Float, Int)>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, similarTakeCands(n MINUS 1, rest)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION similarDiverseLoop TAKING cands AS List<(Float, Int)> AND picked AS List<Int> AND
+    vecs AS List<SimilarVec> AND acc AS List<(Float, Int)> GIVING List<(Float, Int)>.
+    CONSIDER cands
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((score, j), rest)
+            IF length(acc) IS AT LEAST similarKeep() THEN
+                GIVE reverse(acc).
+            OTHERWISE
+                IF similarNearPicked(picked, j, vecs) THEN
+                    GIVE similarDiverseLoop(rest, picked, vecs, acc).
+                OTHERWISE
+                    GIVE similarDiverseLoop(rest, Cons(j, picked), vecs, Cons((score, j), acc)).
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarNearPicked TAKING picked AS List<Int> AND j AS Int AND vecs AS
+    List<SimilarVec> GIVING Bool.
+    CONSIDER picked
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(p, rest)
+            IF similarDot(similarVecAt(vecs, p), similarVecAt(vecs, j)) IS AT LEAST
+                similarDiversity() THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE similarNearPicked(rest, j, vecs).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarPickedToPairs TAKING picked AS List<(Float, Int)> AND ids AS List<String>
+    GIVING List<(String, Float)>.
+    CONSIDER picked
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((score, j), rest)
+            GIVE Cons((similarIdAt(ids, j), similarRound4(score)), similarPickedToPairs(rest, ids)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarBuildVecsLoop TAKING docs AS List<List<(String, Int)>> AND n AS Int AND acc
+    AS List<SimilarVec> GIVING List<SimilarVec>.
+    CONSIDER docs
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(d, rest)
+            LET raw BE similarVecLoop(d, docs, n, Nil).
+            LET norm BE similarNormalize(raw).
+            GIVE similarBuildVecsLoop(rest, n, Cons(SimilarVec WITH tokens AS norm END WITH, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION similarRowIds TAKING rows AS List<SimilarRow> GIVING List<String>.
+    GIVE map(WITH r AS SimilarRow GIVE id OF r, rows).
+END FUNCTION.
+
+DEFINE FUNCTION similarRowKeys TAKING rows AS List<SimilarRow> GIVING List<String>.
+    GIVE map(WITH r AS SimilarRow GIVE similarPaperKey(paper_id OF r), rows).
+END FUNCTION.
+
+DEFINE FUNCTION similarRowDocs TAKING rows AS List<SimilarRow> GIVING List<List<(String, Int)>>.
+    GIVE map(WITH r AS SimilarRow GIVE similarCounts(text OF r), rows).
+END FUNCTION.
+
+DEFINE FUNCTION similarProcessLoop TAKING rows AS List<SimilarRow> AND vecs AS List<SimilarVec> AND
+    keys AS List<String> AND ids AS List<String> AND me AS Int AND acc AS
+    List<(String, List<(String, Float)>)> GIVING List<(String, List<(String, Float)>)>.
+    IF me IS AT LEAST length(rows) THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET myVec BE similarVecAt(vecs, me).
+        LET myKey BE similarKeyAt(keys, me).
+        LET cands BE similarCandLoop(vecs, keys, ids, me, 0, myVec, myKey, Nil).
+        LET top BE similarTakeCands(similarCandidates(), similarSortCands(cands)).
+        LET picked BE similarDiverseLoop(top, Nil, vecs, Nil).
+        IF length(picked) IS EQUAL TO 0 THEN
+            GIVE similarProcessLoop(rows, vecs, keys, ids, me PLUS 1, acc).
+        OTHERWISE
+            LET pairs BE similarPickedToPairs(picked, ids).
+            GIVE similarProcessLoop(rows, vecs, keys, ids, me PLUS 1, Cons((similarIdAt(ids, me),
+                pairs), acc)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION similarForSubject TAKING rows AS List<SimilarRow> GIVING List<(String,
+    List<(String, Float)>)>.
+    LET n BE length(rows).
+    IF n IS LESS THAN 2 THEN
+        GIVE Nil.
+    OTHERWISE
+        LET docs BE similarRowDocs(rows).
+        LET vecs BE similarBuildVecsLoop(docs, n, Nil).
+        LET keys BE similarRowKeys(rows).
+        LET ids BE similarRowIds(rows).
+        GIVE similarProcessLoop(rows, vecs, keys, ids, 0, Nil).
+    END IF.
+END FUNCTION.

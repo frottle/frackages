@@ -108,3 +108,4 @@ copied from them:
 - matching: port of matura.lol/search_matugen Meilisearch-style typo tiers and frequency ordering (AGPL-3.0-or-later)
 - query_syntax: port of matura.lol/search_matugen SearXNG-style query parsing and bang suggestions (AGPL-3.0-or-later)
 - rerank: port of matura.lol/search_matugen explainable local reranker features (AGPL-3.0-or-later)
+- similar: port of matura.lol/search_matugen TF-IDF cosine question similarity and diversity rules (AGPL-3.0-or-later)
