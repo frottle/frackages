@@ -1,0 +1,6 @@
+name: sprawnamatura_import
+license: AGPL-3.0-or-later
+entry: sprawnamatura_import.fr
+sources: sprawnamatura_import.fr
+deps: json, normalize
+description: source metadata, answer entries, and duplicate-leftover matching for sprawnamatura tasks

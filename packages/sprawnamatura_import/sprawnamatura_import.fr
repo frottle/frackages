@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// sprawnamatura_import - source metadata, answer entries, and duplicate-leftover matching.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. sprawnamatura_import.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "normalize".
+
+DEFINE RECORD SprawnaMeta WITH
+    year AS Int,
+    month AS String,
+    category AS String,
+    level AS String
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION sprawnaPairLookupInt TAKING key AS Int AND pairs AS List<(Int, Int)> GIVING
+    Option<Int>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE sprawnaPairLookupInt(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaLowerCode TAKING n AS Int GIVING Int.
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE n PLUS 32.
+    OTHERWISE
+        CONSIDER sprawnaPairLookupInt(n, [(260, 261), (262, 263), (280, 281), (321, 322),
+            (323, 324), (211, 243), (346, 347), (377, 378), (379, 380)])
+            WHEN Some(v)
+                GIVE v.
+            WHEN None
+                GIVE n.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH charFromCode(
+        sprawnaLowerCode(charCode(c))), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaIsFoldChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS EQUAL TO 32 OR (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 97 AND n IS
+        AT MOST 122).
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaFold TAKING text AS String GIVING String.
+    LET folded BE normalizeFoldChars(sprawnaLower(text)).
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF sprawnaIsFoldChar(c) THEN acc JOINED
+        WITH c OTHERWISE acc JOINED WITH " " END IF, "", arrayNew(strChars(folded))).
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaTokenBump TAKING xs AS List<String> AND token AS String GIVING List<String>.
+    IF elem(token, xs) THEN
+        GIVE xs.
+    OTHERWISE
+        GIVE append(xs, [token]).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaTokenScan TAKING cs AS List<String> AND cur AS String AND acc AS List<String>
+    GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            IF strLength(cur) IS AT LEAST 3 THEN
+                GIVE sprawnaTokenBump(acc, cur).
+            OTHERWISE
+                GIVE acc.
+            END IF.
+        WHEN Cons(c, rest)
+            IF sprawnaIsFoldChar(c) AND c IS NOT EQUAL TO " " THEN
+                GIVE sprawnaTokenScan(rest, cur JOINED WITH c, acc).
+            OTHERWISE
+                IF strLength(cur) IS AT LEAST 3 THEN
+                    GIVE sprawnaTokenScan(rest, "", sprawnaTokenBump(acc, cur)).
+                OTHERWISE
+                    GIVE sprawnaTokenScan(rest, "", acc).
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaTokens TAKING text AS String GIVING List<String>.
+    GIVE sprawnaTokenScan(strChars(sprawnaFold(text)), "", Nil).
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaContentTokens TAKING text AS String GIVING List<String>.
+    GIVE filter(WITH t AS String GIVE NOT elem(t, sprawnaInstructionWords()), sprawnaTokens(text)).
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaIntersectionCount TAKING a AS List<String> AND b AS List<String> GIVING Int.
+    GIVE length(filter(WITH x AS String GIVE elem(x, b), a)).
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaUnionCount TAKING a AS List<String> AND b AS List<String> GIVING Int.
+    GIVE length(a) PLUS length(filter(WITH x AS String GIVE NOT elem(x, a), b)).
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaSimilarity TAKING a AS String AND b AS String GIVING Float.
+    LET ta BE sprawnaContentTokens(a).
+    LET tb BE sprawnaContentTokens(b).
+    LET inter BE sprawnaIntersectionCount(ta, tb).
+    LET uni BE max(1, sprawnaUnionCount(ta, tb)).
+    GIVE intToFloat(inter) DIVIDED BY intToFloat(uni).
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaStrLessLoop TAKING a AS List<String> AND b AS List<String> GIVING Bool.
+    CONSIDER a
+        WHEN []
+            GIVE NOT (length(b) IS EQUAL TO 0).
+        WHEN Cons(x, xs)
+            CONSIDER b
+                WHEN []
+                    GIVE FALSE.
+                WHEN Cons(y, ys)
+                    IF charCode(x) IS LESS THAN charCode(y) THEN
+                        GIVE TRUE.
+                    OTHERWISE
+                    IF charCode(x) IS GREATER THAN charCode(y) THEN
+                        GIVE FALSE.
+                    OTHERWISE
+                        GIVE sprawnaStrLessLoop(xs, ys).
+                    END IF.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaStrLess TAKING a AS String AND b AS String GIVING Bool.
+    GIVE sprawnaStrLessLoop(strChars(a), strChars(b)).
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaScoreBefore TAKING a AS (Float, String) AND b AS (Float, String) GIVING
+    Bool.
+    IF ITEM 0 OF a IS NOT EQUAL TO ITEM 0 OF b THEN
+        GIVE ITEM 0 OF a IS GREATER THAN ITEM 0 OF b.
+    OTHERWISE
+        GIVE sprawnaStrLess(ITEM 1 OF b, ITEM 1 OF a).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaInsertScore TAKING acc AS List<(Float, String)> AND item AS (Float, String)
+    GIVING List<(Float, String)>.
+    CONSIDER acc
+        WHEN []
+            GIVE [item].
+        WHEN Cons(x, rest)
+            IF sprawnaScoreBefore(item, x) THEN
+                GIVE Cons(item, acc).
+            OTHERWISE
+                GIVE Cons(x, sprawnaInsertScore(rest, item)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaSortScoresLoop TAKING xs AS List<(Float, String)> AND acc AS
+    List<(Float, String)> GIVING List<(Float, String)>.
+    CONSIDER xs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(x, rest)
+            GIVE sprawnaSortScoresLoop(rest, sprawnaInsertScore(acc, x)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaScoresLoop TAKING existing AS List<(String, String)> AND text AS String AND
+    claimed AS List<String> AND acc AS List<(Float, String)> GIVING List<(Float, String)>.
+    CONSIDER existing
+        WHEN []
+            GIVE acc.
+        WHEN Cons((number, other), rest)
+            IF elem(number, claimed) THEN
+                GIVE sprawnaScoresLoop(rest, text, claimed, acc).
+            OTHERWISE
+                LET score BE sprawnaSimilarity(text, other).
+                GIVE sprawnaScoresLoop(rest, text, claimed, Cons((score, number), acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaRunnerScore TAKING rest AS List<(Float, String)> GIVING Float.
+    CONSIDER rest
+        WHEN []
+            GIVE 0.0.
+        WHEN Cons(next, tail)
+            GIVE ITEM 0 OF next.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaDuplicateNumber TAKING text AS String AND existing AS
+    List<(String, String)> AND claimed AS List<String> GIVING Option<String>.
+    IF length(sprawnaContentTokens(text)) IS LESS THAN 4 THEN
+        GIVE None.
+    OTHERWISE
+        LET scores BE sprawnaSortScoresLoop(sprawnaScoresLoop(existing, text, claimed, Nil), Nil).
+        CONSIDER scores
+            WHEN []
+                GIVE None.
+            WHEN Cons(best, rest)
+                LET bestScore BE ITEM 0 OF best.
+                LET bestNumber BE ITEM 1 OF best.
+                LET runner BE sprawnaRunnerScore(rest).
+                IF bestScore IS AT LEAST 0.7 AND (bestScore MINUS runner) IS AT LEAST 0.15 THEN
+                    GIVE Some(bestNumber).
+                OTHERWISE
+                    GIVE None.
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaMonthNorm TAKING value AS String GIVING String.
+    LET text BE sprawnaLower(value).
+    CONSIDER sprawnaMonths()
+        WHEN []
+            GIVE "".
+        WHEN Cons((key, month), rest)
+            IF strContains(text, key) THEN
+                GIVE month.
+            OTHERWISE
+                GIVE sprawnaMonthRest(text, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaMonthRest TAKING text AS String AND months AS List<(String, String)> GIVING
+    String.
+    CONSIDER months
+        WHEN []
+            GIVE "".
+        WHEN Cons((key, month), rest)
+            IF strContains(text, key) THEN
+                GIVE month.
+            OTHERWISE
+                GIVE sprawnaMonthRest(text, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaParse4 TAKING s AS String AND i AS Int GIVING Int.
+    IF i PLUS 4 IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+        LET c0 BE charCode(strSlice(s, i, i PLUS 1)).
+        LET c1 BE charCode(strSlice(s, i PLUS 1, i PLUS 2)).
+        LET c2 BE charCode(strSlice(s, i PLUS 2, i PLUS 3)).
+        LET c3 BE charCode(strSlice(s, i PLUS 3, i PLUS 4)).
+        IF c0 IS AT LEAST 48 AND c0 IS AT MOST 57 AND c1 IS AT LEAST 48 AND c1 IS AT MOST 57 AND
+            c2 IS AT LEAST 48 AND c2 IS AT MOST 57 AND c3 IS AT LEAST 48 AND c3 IS AT MOST 57 THEN
+            GIVE (c0 MINUS 48) TIMES 1000 PLUS (c1 MINUS 48) TIMES 100 PLUS (c2 MINUS 48) TIMES 10
+                PLUS (c3 MINUS 48).
+        OTHERWISE
+            GIVE NEGATIVE 1.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaFindYearLoop TAKING s AS String AND i AS Int GIVING Int.
+    IF i PLUS 4 IS GREATER THAN strLength(s) THEN
+        GIVE 0.
+    OTHERWISE
+        LET y BE sprawnaParse4(s, i).
+        IF y IS AT LEAST 1900 AND y IS AT MOST 2099 THEN
+            GIVE y.
+        OTHERWISE
+            GIVE sprawnaFindYearLoop(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaFindYear TAKING s AS String GIVING Int.
+    GIVE sprawnaFindYearLoop(s, 0).
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaLevelFromOpt TAKING level AS Option<String> GIVING String.
+    CONSIDER level
+        WHEN Some(lv)
+            IF lv IS EQUAL TO "pp" THEN
+                GIVE "podstawowa".
+            OTHERWISE
+            IF lv IS EQUAL TO "pr" THEN
+                GIVE "rozszerzona".
+            OTHERWISE
+                GIVE "".
+            END IF.
+            END IF.
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaSourceMeta TAKING source AS String AND level AS Option<String> GIVING
+    SprawnaMeta.
+    LET year BE sprawnaFindYear(source).
+    LET probna BE "pr" JOINED WITH charFromCode(243) JOINED WITH "bna".
+    LET category BE IF strContains(source, probna) OR strContains(source, "probna") THEN "probna"
+        OTHERWISE "matura" END IF.
+    LET month BE sprawnaMonthNorm(source).
+    LET level0 BE sprawnaLevelFromOpt(level).
+    LET level1 BE IF strLength(level0) IS GREATER THAN 0 THEN level0 OTHERWISE IF strContains(
+        source, "rozszerzona") THEN "rozszerzona" OTHERWISE "podstawowa" END IF END IF.
+    GIVE SprawnaMeta WITH year AS year, month AS month, category AS category, level AS level1 END
+        WITH.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaNumber TAKING tid AS String GIVING String.
+    LET idx BE sprawnaLastHyphen(tid, strLength(tid) MINUS 1).
+    IF idx IS LESS THAN 0 THEN
+        GIVE tid.
+    OTHERWISE
+        LET suffix BE strSlice(tid, idx PLUS 1, strLength(tid)).
+        IF strLength(suffix) IS GREATER THAN 0 AND all(WITH c AS String GIVE charCode(c) IS AT LEAST
+            48 AND charCode(c) IS AT MOST 57, strChars(suffix)) THEN
+            GIVE intToStr(strToInt(suffix)).
+        OTHERWISE
+            GIVE tid.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaLastHyphen TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "-" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE sprawnaLastHyphen(s, i MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaTaskUrl TAKING task AS JValue GIVING Option<String>.
+    CONSIDER getField(task, "id")
+        WHEN Some(JStr(id))
+            IF strLength(id) IS GREATER THAN 0 THEN
+                GIVE Some("https://www.sprawnamatura.pl/task/" JOINED WITH id).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaOptJStr TAKING value AS Option<String> GIVING JValue.
+    CONSIDER value
+        WHEN Some(s)
+            IF strLength(s) IS GREATER THAN 0 THEN
+                GIVE JStr(s).
+            OTHERWISE
+                GIVE JNull.
+            END IF.
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaTaskStr TAKING task AS JValue AND key AS String GIVING Option<String>.
+    CONSIDER getField(task, key)
+        WHEN Some(JStr(s))
+            GIVE Some(s).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaAppendPoints TAKING base AS List<(String, JValue)> AND task AS JValue
+    GIVING List<(String, JValue)>.
+    CONSIDER getField(task, "points")
+        WHEN Some(JNull)
+            GIVE base.
+        WHEN Some(v)
+            GIVE append(base, [("points", v)]).
+        WHEN None
+            GIVE base.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaAppendType TAKING base AS List<(String, JValue)> AND task AS JValue
+    GIVING List<(String, JValue)>.
+    CONSIDER sprawnaTaskStr(task, "type")
+        WHEN Some(t)
+            IF strLength(t) IS GREATER THAN 0 THEN
+                GIVE append(base, [("ptype", JStr(IF t IS EQUAL TO "closed" THEN "closed"
+                    OTHERWISE "open" END IF))]).
+            OTHERWISE
+                GIVE base.
+            END IF.
+        WHEN None
+            GIVE base.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaEntry TAKING task AS JValue GIVING JValue.
+    LET answer BE sprawnaOptJStr(sprawnaTaskStr(task, "correct_answer")).
+    LET solution BE sprawnaOptJStr(sprawnaTaskStr(task, "solution")).
+    LET url BE sprawnaOptJStr(sprawnaTaskUrl(task)).
+    LET base BE [("answer", answer), ("answer_text", solution), ("source_url", url)].
+    LET withPoints BE sprawnaAppendPoints(base, task).
+    LET withType BE sprawnaAppendType(withPoints, task).
+    CONSIDER sprawnaTaskStr(task, "category")
+        WHEN Some(c)
+            IF strLength(c) IS GREATER THAN 0 THEN
+                GIVE JObj(append(withType, [("topics", JStr(c))])).
+            OTHERWISE
+                GIVE JObj(withType).
+            END IF.
+        WHEN None
+            GIVE JObj(withType).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaInstructionWords GIVING List<String>.
+    GIVE [
+        "danego",
+        "danej",
+        "dokoncz",
+        "doko" JOINED WITH charFromCode(324) JOINED WITH "cz",
+        "falszywe",
+        "fa" JOINED WITH charFromCode(322) JOINED WITH "szywe",
+        "jest",
+        "ktore",
+        "kt" JOINED WITH charFromCode(243) JOINED WITH "re",
+        "liczb",
+        "liczby",
+        "obliczenia",
+        "oce" JOINED WITH charFromCode(324),
+        "odpowiedz",
+        "odpowied" JOINED WITH charFromCode(378),
+        "podaj",
+        "podanych",
+        "poni" JOINED WITH charFromCode(380) JOINED WITH "szych",
+        "poprawna",
+        "poprawne",
+        "prawdziwe",
+        "prawdziwosc",
+        "prawdziwo" JOINED WITH charFromCode(347) JOINED WITH charFromCode(263),
+        "rowna",
+        "r" JOINED WITH charFromCode(243) JOINED WITH "wna",
+        "sposrod",
+        "spo" JOINED WITH charFromCode(347) JOINED WITH "r" JOINED WITH
+            charFromCode(243) JOINED WITH "d",
+        "stwierdzen",
+        "stwierdze" JOINED WITH charFromCode(324),
+        "uzasadnij",
+        "wlasciwa",
+        "wybierz",
+        "wyznacz",
+        "w" JOINED WITH charFromCode(322) JOINED WITH "a" JOINED WITH
+            charFromCode(347) JOINED WITH "ciw" JOINED WITH charFromCode(261),
+        "zapisz",
+        "zaznacz",
+        "zdanie"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION sprawnaMonths GIVING List<(String, String)>.
+    GIVE [
+        ("maj", "maj"),
+        ("czerwiec", "czerwiec"),
+        ("sierpien", "sierpien"),
+        ("sierpnia", "sierpien"),
+        ("stycze" JOINED WITH charFromCode(324), "styczen"),
+        ("styczen", "styczen"),
+        ("luty", "luty"),
+        ("marzec", "marzec"),
+        ("kwiecie" JOINED WITH charFromCode(324), "kwiecien"),
+        ("kwiecien", "kwiecien"),
+        ("grudzie" JOINED WITH charFromCode(324), "grudzien"),
+        ("grudzien", "grudzien"),
+        ("listopad", "listopad"),
+        ("pa" JOINED WITH charFromCode(378) JOINED WITH "dziernik", "pazdziernik"),
+        ("wrzesie" JOINED WITH charFromCode(324), "wrzesien"),
+        ("wrzesien", "wrzesien")
+    ].
+END FUNCTION.

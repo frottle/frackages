@@ -132,6 +132,7 @@ Container tooling:
 - `aggs` - Elasticsearch-style aggregation validation, SQL condition building, and in-memory terms/stats/histogram/range/percentile/filter buckets
 - `biologhelp_import` - link corpus questions and subpoints to biologhelp.pl task pages without copying content
 - `cloudflare` - Cloudflare analytics token resolution, fallback hourly traffic data, count formatting, and GraphQL stats parsing
+- `sprawnamatura_import` - source-label metadata, answer entry construction, and text-similarity leftover matching for sprawnamatura tasks
 
 ## Install
 
