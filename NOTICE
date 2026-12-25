@@ -128,3 +128,4 @@ copied from them:
 - front: port of matura.lol/search_matugen front-proxy rate-limit and cache-policy constants (AGPL-3.0-or-later)
 - solutions: port of matura.lol/search_matugen per-paper AI solution JSON storage rules (AGPL-3.0-or-later)
 - assets: port of matura.lol/search_matugen CSS/JS asset minification, media-type, and ETag rules (AGPL-3.0-or-later)
+- clef: port of matura.lol/search_matugen Clef 2 configuration, request payloads, and tag parsing (AGPL-3.0-or-later)

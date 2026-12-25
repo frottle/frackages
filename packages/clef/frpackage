@@ -1,0 +1,6 @@
+name: clef
+license: AGPL-3.0-or-later
+entry: clef.fr
+sources: clef.fr
+deps: json, codecs, jev, metatags
+description: Clef 2 CoralBricks client configuration, payloads, HTTP post, and tag parsing

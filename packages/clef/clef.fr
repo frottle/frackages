@@ -1,0 +1,823 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// clef - Clef 2 (CoralBricks SystemOne) client configuration, payloads, and tag parsing.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. clef.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "codecs".
+IMPORT "jev".
+IMPORT "metatags".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION clefDefaultUrl GIVING String.
+    GIVE "https://inference.coralbricks.ai/v1/systemone".
+END FUNCTION.
+
+DEFINE FUNCTION clefDefaultModel GIVING String.
+    GIVE "clef-2".
+END FUNCTION.
+
+DEFINE FUNCTION clefApiKeyEnvVars GIVING List<String>.
+    GIVE ["CLEF_API_KEY", "CORALBRICKS_API_KEY"].
+END FUNCTION.
+
+DEFINE FUNCTION clefUserAgent GIVING String.
+    GIVE "matura.lol-clef/1.0 (+https://matura.lol)".
+END FUNCTION.
+
+DEFINE FUNCTION clefTagsPath TAKING dataRoot AS String GIVING String.
+    GIVE dataRoot JOINED WITH "/clef/tags.jsonl".
+END FUNCTION.
+
+DEFINE FUNCTION clefLogPath TAKING dataRoot AS String GIVING String.
+    GIVE dataRoot JOINED WITH "/clef/clef-tag.log".
+END FUNCTION.
+
+DEFINE FUNCTION clefTrimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, 0, 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE clefTrimLeft(strSlice(s, 1, strLength(s))).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION clefTrimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, n MINUS 1, n).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE clefTrimRight(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION clefTrim TAKING s AS String GIVING String.
+    GIVE clefTrimRight(clefTrimLeft(s)).
+END FUNCTION.
+
+DEFINE FUNCTION clefStripCharLeft TAKING s AS String AND ch AS String GIVING String.
+    IF strLength(s) IS GREATER THAN 0 AND strSlice(s, 0, 1) IS EQUAL TO ch THEN
+        GIVE clefStripCharLeft(strSlice(s, 1, strLength(s)), ch).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION clefStripCharRight TAKING s AS String AND ch AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS GREATER THAN 0 AND strSlice(s, n MINUS 1, n) IS EQUAL TO ch THEN
+        GIVE clefStripCharRight(strSlice(s, 0, n MINUS 1), ch).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION clefStripChar TAKING s AS String AND ch AS String GIVING String.
+    GIVE clefStripCharRight(clefStripCharLeft(s, ch), ch).
+END FUNCTION.
+
+DEFINE FUNCTION clefStripQuotes TAKING s AS String GIVING String.
+    GIVE clefStripChar(clefStripChar(s, charFromCode(34)), charFromCode(39)).
+END FUNCTION.
+
+DEFINE FUNCTION clefDotEnvLineValue TAKING line AS String AND name AS String GIVING
+    Option<String>.
+    LET eq BE charFromCode(61).
+    LET prefix BE name JOINED WITH eq.
+    LET lowerPrefix BE clefLower(name) JOINED WITH eq.
+    IF strStartsWith(line, prefix) THEN
+        GIVE Some(clefStripQuotes(clefTrim(strSlice(line, strLength(prefix), strLength(line))))).
+    OTHERWISE
+    IF strStartsWith(line, lowerPrefix) THEN
+        GIVE Some(clefStripQuotes(clefTrim(strSlice(line, strLength(lowerPrefix), strLength(
+            line))))).
+    OTHERWISE
+        GIVE None.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION clefLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF charCode(c) IS AT LEAST 65 AND
+        charCode(c) IS AT MOST 90 THEN acc JOINED WITH charFromCode(charCode(c) PLUS 32) OTHERWISE
+        acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION clefDotEnvNamesLoop TAKING line AS String AND names AS List<String> GIVING
+    Option<String>.
+    CONSIDER names
+        WHEN []
+            GIVE None.
+        WHEN Cons(name, rest)
+            CONSIDER clefDotEnvLineValue(line, name)
+                WHEN Some(value)
+                    GIVE Some(value).
+                WHEN None
+                    GIVE clefDotEnvNamesLoop(line, rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefDotEnvLinesLoop TAKING lines AS List<String> AND names AS List<String> GIVING
+    Option<String>.
+    CONSIDER lines
+        WHEN []
+            GIVE None.
+        WHEN Cons(raw, rest)
+            LET line BE clefTrim(raw).
+            IF strLength(line) IS EQUAL TO 0 OR strStartsWith(line, "#") THEN
+                GIVE clefDotEnvLinesLoop(rest, names).
+            OTHERWISE
+                CONSIDER clefDotEnvNamesLoop(line, names)
+                    WHEN Some(value)
+                        GIVE Some(value).
+                    WHEN None
+                        GIVE clefDotEnvLinesLoop(rest, names).
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefDotEnvValue TAKING text AS String AND names AS List<String> GIVING
+    Option<String>.
+    GIVE clefDotEnvLinesLoop(splitLines(text), names).
+END FUNCTION.
+
+DEFINE FUNCTION clefNonEmptyOpt TAKING value AS Option<String> GIVING Option<String>.
+    CONSIDER value
+        WHEN None
+            GIVE None.
+        WHEN Some(s)
+            IF strLength(s) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some(s).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefFirstSome TAKING values AS List<Option<String>> GIVING Option<String>.
+    CONSIDER values
+        WHEN []
+            GIVE None.
+        WHEN Cons(v, rest)
+            CONSIDER clefNonEmptyOpt(v)
+                WHEN Some(s)
+                    GIVE Some(s).
+                WHEN None
+                    GIVE clefFirstSome(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefDotEnvOpt TAKING text AS Option<String> GIVING Option<String>.
+    CONSIDER text
+        WHEN Some(t)
+            GIVE clefDotEnvValue(t, clefApiKeyEnvVars()).
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefGetApiKeyPure TAKING explicit AS Option<String> AND envClef AS Option<String>
+    AND envCoral AS Option<String> AND dotEnvText AS Option<String> GIVING Option<String>.
+    LET dotValue BE clefDotEnvOpt(dotEnvText).
+    GIVE clefFirstSome([explicit, envClef, envCoral, dotValue]).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION clefEnvOption TAKING name AS String GIVING Option<String>.
+    LET value BE envVar(name).
+    IF strLength(value) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(value).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION clefGetApiKey TAKING explicit AS Option<String> AND projectRoot AS String
+    GIVING Option<String>.
+    LET envClef BE clefEnvOption("CLEF_API_KEY").
+    LET envCoral BE clefEnvOption("CORALBRICKS_API_KEY").
+    LET envPath BE projectRoot JOINED WITH "/.env".
+    LET dotText BE IF pathExists(envPath) THEN Some(readFile(envPath)) OTHERWISE None END IF.
+    GIVE clefGetApiKeyPure(explicit, envClef, envCoral, dotText).
+END FUNCTION.
+
+DEFINE FUNCTION clefGetUrlPure TAKING explicit AS Option<String> AND envUrl AS Option<String> GIVING
+    String.
+    CONSIDER clefFirstSome([explicit, envUrl])
+        WHEN Some(value)
+            GIVE value.
+        WHEN None
+            GIVE clefDefaultUrl().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION clefGetUrl TAKING explicit AS Option<String> GIVING String.
+    GIVE clefGetUrlPure(explicit, clefEnvOption("CLEF_URL")).
+END FUNCTION.
+
+DEFINE FUNCTION clefGetModelPure TAKING explicit AS Option<String> AND envModel AS Option<String>
+    GIVING String.
+    CONSIDER clefFirstSome([explicit, envModel])
+        WHEN Some(value)
+            GIVE value.
+        WHEN None
+            GIVE clefDefaultModel().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION clefGetModel TAKING explicit AS Option<String> GIVING String.
+    GIVE clefGetModelPure(explicit, clefEnvOption("CLEF_MODEL")).
+END FUNCTION.
+
+DEFINE FUNCTION clefHeaders TAKING apiKey AS String GIVING List<(String, String)>.
+    GIVE [("Authorization", "Bearer " JOINED WITH apiKey), ("Content-Type", "application/json"),
+        ("Accept", "application/json"), ("User-Agent", clefUserAgent())].
+END FUNCTION.
+
+DEFINE FUNCTION clefRenderHeadersLoop TAKING headers AS List<(String, String)> GIVING String.
+    CONSIDER headers
+        WHEN []
+            GIVE "".
+        WHEN Cons((name, value), rest)
+            GIVE name JOINED WITH ": " JOINED WITH value JOINED WITH "\r\n" JOINED WITH
+                clefRenderHeadersLoop(rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefRenderHeaders TAKING headers AS List<(String, String)> GIVING String.
+    GIVE clefRenderHeadersLoop(headers).
+END FUNCTION.
+
+DEFINE FUNCTION clefFieldValue TAKING v AS JValue AND key AS String GIVING JValue.
+    CONSIDER getField(v, key)
+        WHEN Some(value)
+            GIVE value.
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefFieldStr TAKING v AS JValue AND key AS String GIVING Option<String>.
+    CONSIDER getField(v, key)
+        WHEN Some(JStr(s))
+            GIVE Some(s).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefTruncate TAKING s AS String AND limit AS Int GIVING String.
+    IF strLength(s) IS GREATER THAN limit THEN
+        GIVE strSlice(s, 0, limit).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION clefTextOrEmpty TAKING q AS JValue GIVING String.
+    CONSIDER clefFieldStr(q, "text")
+        WHEN Some(t)
+            GIVE clefTruncate(t, 6000).
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefSubjectOr TAKING q AS JValue GIVING String.
+    CONSIDER clefFieldStr(q, "subject")
+        WHEN Some(s)
+            GIVE s.
+        WHEN None
+            GIVE "przedmiot".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefBuildState TAKING q AS JValue GIVING JValue.
+    GIVE JObj([("przedmiot", clefFieldValue(q, "subject")), ("poziom", clefFieldValue(q, "level")),
+        ("kategoria", clefFieldValue(q, "category")), ("punkty", clefFieldValue(q, "points")),
+        ("zadanie", JStr(clefTextOrEmpty(q)))]).
+END FUNCTION.
+
+DEFINE FUNCTION clefCriteriaObject TAKING pairs AS List<(String, String)> GIVING JValue.
+    GIVE JObj(map(WITH p AS (String, String) GIVE (ITEM 0 OF p, JStr(ITEM 1 OF p)), pairs)).
+END FUNCTION.
+
+DEFINE FUNCTION clefChoiceQuestion TAKING instructions AS String AND criteria AS JValue GIVING
+    JValue.
+    GIVE JObj([("type", JStr("choice")), ("instructions", JStr(instructions)), ("criteria",
+        criteria)]).
+END FUNCTION.
+
+DEFINE FUNCTION clefScoreQuestion TAKING instructions AS String AND criteria AS JValue GIVING
+    JValue.
+    GIVE JObj([("type", JStr("score")), ("instructions", JStr(instructions)), ("criteria",
+        criteria)]).
+END FUNCTION.
+
+DEFINE FUNCTION clefNoulQuestion TAKING instructions AS String GIVING JValue.
+    GIVE JObj([("type", JStr("noul")), ("instructions", JStr(instructions))]).
+END FUNCTION.
+
+DEFINE FUNCTION clefStringListJson TAKING xs AS List<String> GIVING JValue.
+    GIVE JArr(map(WITH x AS String GIVE JStr(x), xs)).
+END FUNCTION.
+
+DEFINE FUNCTION clefInstructionFor TAKING key AS String GIVING String.
+    CONSIDER clefQuestionInstructions()
+        WHEN []
+            GIVE "".
+        WHEN Cons((name, text), rest)
+            IF name IS EQUAL TO key THEN
+                GIVE text.
+            OTHERWISE
+                GIVE clefInstructionForRest(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefInstructionForRest TAKING pairs AS List<(String, String)> AND key AS String
+    GIVING String.
+    CONSIDER pairs
+        WHEN []
+            GIVE "".
+        WHEN Cons((name, text), rest)
+            IF name IS EQUAL TO key THEN
+                GIVE text.
+            OTHERWISE
+                GIVE clefInstructionForRest(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefSubjectInstruction TAKING subject AS String GIVING String.
+    GIVE "Czy to zadanie rzeczywi" JOINED WITH charFromCode(347) JOINED WITH "cie dotyczy " JOINED
+        WITH "przedmiotu: " JOINED WITH subject JOINED WITH "?".
+END FUNCTION.
+
+DEFINE FUNCTION clefCapabilitiesJsonLoop TAKING caps AS List<(String, String)> AND acc AS
+    List<(String, JValue)> GIVING List<(String, JValue)>.
+    CONSIDER caps
+        WHEN []
+            GIVE acc.
+        WHEN Cons((name, instruction), rest)
+            GIVE clefCapabilitiesJsonLoop(rest, append(acc, [(name, clefNoulQuestion(
+                instruction))])).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefBuildQuestions TAKING q AS JValue AND criteria AS List<(String, String)>
+    GIVING JValue.
+    LET subject BE clefSubjectOr(q).
+    LET base BE [
+        ("dzial", clefChoiceQuestion(clefInstructionFor("dzial"), clefCriteriaObject(criteria))),
+        ("trudnosc", clefScoreQuestion(clefInstructionFor("trudnosc"), clefStringListJson(
+            clefDifficultyLabels()))),
+        ("metoda", clefChoiceQuestion(clefInstructionFor("metoda"), clefCriteriaObject(
+            clefMethods()))),
+        ("forma", clefChoiceQuestion(clefInstructionFor("forma"), clefCriteriaObject(
+            clefAnswerForms()))),
+        ("poziom_bloom", clefChoiceQuestion(clefInstructionFor("poziom_bloom"),
+            clefCriteriaObject(clefBloomCriteria()))),
+        ("czas", clefScoreQuestion(clefInstructionFor("czas"), clefStringListJson(
+            clefTimeCriteria()))),
+        ("wymaga_tablic", clefNoulQuestion(clefInstructionFor("wymaga_tablic"))),
+        ("wymaga_kalkulatora", clefNoulQuestion(clefInstructionFor("wymaga_kalkulatora"))),
+        ("zgodny_przedmiot", clefNoulQuestion(clefSubjectInstruction(subject)))
+    ].
+    LET withCaps BE clefCapabilitiesJsonLoop(clefCapabilities(), base).
+    GIVE JObj(withCaps).
+END FUNCTION.
+
+DEFINE FUNCTION clefCriteriaPairs TAKING labels AS List<String> GIVING List<(String, String)>.
+    GIVE map(WITH label AS String GIVE (label, label), labels).
+END FUNCTION.
+
+DEFINE FUNCTION clefBuildPayload TAKING q AS JValue AND model AS String GIVING JValue.
+    LET subject BE clefSubjectOr(q).
+    LET category BE clefFieldStr(q, "category").
+    LET labels BE jevTopicCriteria(subject, category).
+    LET criteria BE clefCriteriaPairs(labels).
+    GIVE JObj([("state", clefBuildState(q)), ("model", JStr(model)), ("questions",
+        clefBuildQuestions(q, criteria))]).
+END FUNCTION.
+
+DEFINE FUNCTION clefFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE clefFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION clefParseStatusLine TAKING line AS String GIVING Int.
+    LET sp1 BE clefFindSub(line, " ", 0).
+    IF sp1 IS LESS THAN 0 THEN
+        GIVE 0.
+    OTHERWISE
+        LET start BE sp1 PLUS 1.
+        LET sp2 BE clefFindSub(line, " ", start).
+        LET end BE IF sp2 IS LESS THAN 0 THEN strLength(line) OTHERWISE sp2 END IF.
+        GIVE strToInt(strSlice(line, start, end)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION clefParseResponse TAKING raw AS String GIVING (Int, String).
+    LET sep BE clefFindSub(raw, "\r\n\r\n", 0).
+    IF sep IS LESS THAN 0 THEN
+        GIVE (0, raw).
+    OTHERWISE
+        LET head BE strSlice(raw, 0, sep).
+        LET body BE strSlice(raw, sep PLUS 4, strLength(raw)).
+        LET nl BE clefFindSub(head, "\r\n", 0).
+        LET statusLine BE IF nl IS LESS THAN 0 THEN head OTHERWISE strSlice(head, 0, nl) END IF.
+        GIVE (clefParseStatusLine(statusLine), body).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION clefPostOnce TAKING url AS String AND apiKey AS String AND body AS
+    String GIVING (Int, String).
+    LET raw BE arrayToList(httpRequestRaw("POST", url, clefRenderHeaders(clefHeaders(apiKey)),
+        body)).
+    LET text BE codecsUtf8Decode(raw).
+    GIVE clefParseResponse(text).
+END FUNCTION.
+
+DEFINE FUNCTION clefRetryable TAKING status AS Int GIVING Bool.
+    GIVE status IS EQUAL TO 429 OR status IS EQUAL TO 500 OR status IS EQUAL TO 502 OR status IS
+        EQUAL TO 503 OR status IS EQUAL TO 504.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION clefPostLoop TAKING url AS String AND apiKey AS String AND body AS
+    String AND retries AS Int AND attempt AS Int GIVING JValue.
+    LET result BE clefPostOnce(url, apiKey, body).
+    CONSIDER result
+        WHEN (status, responseBody)
+            IF status IS AT LEAST 200 AND status IS LESS THAN 300 THEN
+                GIVE parseJson(responseBody).
+            OTHERWISE
+            IF clefRetryable(status) AND attempt IS LESS THAN retries THEN
+                GIVE clefPostLoop(url, apiKey, body, retries, attempt PLUS 1).
+            OTHERWISE
+                GIVE error("HTTP " JOINED WITH intToStr(status) JOINED WITH ": " JOINED WITH
+                    clefTruncate(responseBody, 300)).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION clefPost TAKING url AS String AND apiKey AS String AND body AS String
+    GIVING JValue.
+    GIVE clefPostLoop(url, apiKey, body, 8, 0).
+END FUNCTION.
+
+DEFINE FUNCTION clefProbListJson TAKING probs AS List<(String, Float)> GIVING JValue.
+    GIVE JObj(map(WITH p AS (String, Float) GIVE (ITEM 0 OF p, JNum(ITEM 1 OF p)), probs)).
+END FUNCTION.
+
+DEFINE FUNCTION clefFloatListJson TAKING xs AS List<Float> GIVING JValue.
+    GIVE JArr(map(WITH x AS Float GIVE JNum(x), xs)).
+END FUNCTION.
+
+DEFINE FUNCTION clefIndexOrNone TAKING xs AS List<String> AND value AS String GIVING
+    Option<Int>.
+    GIVE clefIndexLoop(xs, value, 0).
+END FUNCTION.
+
+DEFINE FUNCTION clefIndexLoop TAKING xs AS List<String> AND value AS String AND i AS Int GIVING
+    Option<Int>.
+    CONSIDER xs
+        WHEN []
+            GIVE None.
+        WHEN Cons(x, rest)
+            IF x IS EQUAL TO value THEN
+                GIVE Some(i).
+            OTHERWISE
+                GIVE clefIndexLoop(rest, value, i PLUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefAnswerField TAKING answers AS JValue AND key AS String GIVING JValue.
+    CONSIDER getField(answers, key)
+        WHEN Some(JObj(fields))
+            GIVE JObj(fields).
+        WHEN ANY
+            GIVE JObj(Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefNoulValue TAKING answers AS JValue AND key AS String GIVING Option<JValue>.
+    CONSIDER getField(clefAnswerField(answers, key), "noul")
+        WHEN Some(JNum(f))
+            GIVE Some(JNum(f)).
+        WHEN Some(JInt(n))
+            GIVE Some(JNum(intToFloat(n))).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefScoreValue TAKING answers AS JValue AND key AS String GIVING Option<Float>.
+    CONSIDER getField(clefAnswerField(answers, key), "score")
+        WHEN Some(JNum(f))
+            GIVE Some(f).
+        WHEN Some(JInt(n))
+            GIVE Some(intToFloat(n)).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefChoiceStr TAKING answers AS JValue AND key AS String GIVING Option<String>.
+    CONSIDER getField(clefAnswerField(answers, key), "choice")
+        WHEN Some(JStr(s))
+            GIVE Some(s).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefBloomValue TAKING answers AS JValue GIVING JValue.
+    CONSIDER clefChoiceStr(answers, "poziom_bloom")
+        WHEN Some(choice)
+            CONSIDER clefIndexOrNone(metatagsBloom(), choice)
+                WHEN Some(idx)
+                    GIVE JInt(idx).
+                WHEN None
+                    GIVE JNull.
+            END CONSIDER.
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefTimeValue TAKING answers AS JValue GIVING JValue.
+    CONSIDER clefScoreValue(answers, "czas")
+        WHEN Some(score)
+            GIVE JInt(max(0, min(4, floatToInt(score PLUS 0.5)))).
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefOptJ TAKING value AS Option<JValue> GIVING JValue.
+    CONSIDER value
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefTagExtras TAKING answers AS JValue GIVING List<(String, JValue)>.
+    GIVE [("bloom", clefBloomValue(answers)), ("time_band", clefTimeValue(answers)),
+        ("needs_formula_sheet", clefOptJ(clefNoulValue(answers, "wymaga_tablic"))),
+        ("needs_calculator", clefOptJ(clefNoulValue(answers, "wymaga_kalkulatora"))),
+        ("subject_ok", clefOptJ(clefNoulValue(answers, "zgodny_przedmiot")))].
+END FUNCTION.
+
+DEFINE FUNCTION clefInputTokens TAKING response AS JValue GIVING JValue.
+    CONSIDER getField(response, "usage")
+        WHEN Some(JObj(fields))
+            CONSIDER getField(JObj(fields), "input_tokens")
+                WHEN Some(JInt(n))
+                    GIVE JInt(n).
+                WHEN Some(JNum(f))
+                    GIVE JNum(f).
+                WHEN ANY
+                    GIVE JNull.
+            END CONSIDER.
+        WHEN ANY
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefAnswersObj TAKING response AS JValue GIVING JValue.
+    CONSIDER getField(response, "answers")
+        WHEN Some(JObj(fields))
+            GIVE JObj(fields).
+        WHEN ANY
+            GIVE JObj(Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefIdOrEmpty TAKING q AS JValue GIVING String.
+    CONSIDER clefFieldStr(q, "id")
+        WHEN Some(s)
+            GIVE s.
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefModelOut TAKING response AS JValue AND model AS String GIVING String.
+    CONSIDER clefFieldStr(response, "model")
+        WHEN Some(s)
+            GIVE s.
+        WHEN None
+            GIVE model.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION clefTagFromResponse TAKING q AS JValue AND response AS JValue AND model AS String
+    GIVING JValue.
+    LET answers BE clefAnswersObj(response).
+    LET parsed BE jevParseAnswers(answers).
+    LET id BE clefIdOrEmpty(q).
+    LET subjectOpt BE clefFieldStr(q, "subject").
+    LET modelOut BE clefModelOut(response, model).
+    LET vector BE jevCapabilityVector(parsed).
+    LET (gid, label) BE jevGroupOf(parsed, subjectOpt).
+    LET base BE [("topic", JStr(topic OF parsed)), ("difficulty", JInt(difficulty OF parsed)),
+        ("difficulty_label", JStr(difficulty_label OF parsed)), ("method", JStr(method OF parsed)),
+        ("answer_form", JStr(answer_form OF parsed)), ("method_probs", clefProbListJson(
+        method_probs OF parsed)), ("form_probs", clefProbListJson(form_probs OF parsed)),
+        ("capabilities", clefProbListJson(capabilities OF parsed)), ("vector",
+        clefFloatListJson(vector)), ("id", JStr(id)), ("subject", CONSIDER subjectOpt WHEN Some(s)
+        GIVE JStr(s) WHEN None GIVE JNull END CONSIDER), ("model", JStr(modelOut)),
+        ("input_tokens", clefInputTokens(response)), ("group_id", JStr(gid)), ("group_label",
+        JStr(label))].
+    GIVE JObj(append(base, clefTagExtras(answers))).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION clefTagQuestion TAKING q AS JValue AND url AS String AND apiKey AS
+    String AND model AS String GIVING JValue.
+    LET payload BE clefBuildPayload(q, model).
+    LET response BE clefPost(url, apiKey, renderJson(payload)).
+    GIVE clefTagFromResponse(q, response, model).
+END FUNCTION.
+
+DEFINE FUNCTION clefMethods GIVING List<(String, String)>.
+    GIVE [
+        ("rachunek", "obliczenia, przekszta" JOINED WITH charFromCode(322) JOINED WITH
+            "cenia algebraiczne, wyznaczanie warto" JOINED WITH charFromCode(347) JOINED WITH
+            "ci"),
+        ("dowod", "dow" JOINED WITH charFromCode(243) JOINED WITH
+            "d lub uzasadnienie matematyczne/logiczne"),
+        ("analiza_zrodla", "analiza tekstu, " JOINED WITH charFromCode(378) JOINED WITH
+            "r" JOINED WITH charFromCode(243) JOINED WITH "d" JOINED WITH
+            charFromCode(322) JOINED WITH "a historycznego lub literackiego"),
+        ("interpretacja_danych", "odczyt i interpretacja wykresu, tabeli, danych"),
+        ("doswiadczenie", "opis do" JOINED WITH charFromCode(347) JOINED WITH
+            "wiadczenia, obserwacji, eksperymentu"),
+        ("rysunek_techniczny", "projekt, schemat, rysunek techniczny, konstrukcja"),
+        ("algorytm", "algorytm, programowanie, pseudokod, z" JOINED WITH
+            charFromCode(322) JOINED WITH "o" JOINED WITH charFromCode(380) JOINED WITH
+            "ono" JOINED WITH charFromCode(347) JOINED WITH charFromCode(263)),
+        ("wypowiedz", "wypowied" JOINED WITH charFromCode(378) JOINED WITH
+            " pisemna, rozprawka, list, esej"),
+        ("gramatyka", "gramatyka, sk" JOINED WITH charFromCode(322) JOINED WITH
+            "adnia, s" JOINED WITH charFromCode(322) JOINED WITH "ownictwo, t" JOINED WITH
+            charFromCode(322) JOINED WITH "umaczenie"),
+        ("fakty", "odtworzenie wiedzy faktograficznej, nazwy, daty, definicje"),
+        ("inne", charFromCode(380) JOINED WITH "adna z powy" JOINED WITH
+            charFromCode(380) JOINED WITH "szych metod")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION clefAnswerForms GIVING List<(String, String)>.
+    GIVE [
+        ("liczba", "liczba lub wynik liczbowy"),
+        ("wyrazenie", "wyra" JOINED WITH charFromCode(380) JOINED WITH "enie, wz" JOINED WITH
+            charFromCode(243) JOINED WITH "r lub r" JOINED WITH charFromCode(243) JOINED WITH
+            "wnanie"),
+        ("wybor", "wyb" JOINED WITH charFromCode(243) JOINED WITH
+            "r jednej z podanych odpowiedzi (A/B/C/D)"),
+        ("prawda_falsz", "prawda/fa" JOINED WITH charFromCode(322) JOINED WITH
+            "sz lub tak/nie"),
+        ("krotka_odpowiedz", "kr" JOINED WITH charFromCode(243) JOINED WITH
+            "tka odpowied" JOINED WITH charFromCode(378) JOINED WITH " tekstowa (s" JOINED WITH
+            charFromCode(322) JOINED WITH "owo, zdanie)"),
+        ("wypracowanie", "d" JOINED WITH charFromCode(322) JOINED WITH "u" JOINED WITH
+            charFromCode(380) JOINED WITH "sza wypowied" JOINED WITH
+            charFromCode(378) JOINED WITH " pisemna"),
+        ("dowod", "dow" JOINED WITH charFromCode(243) JOINED WITH "d lub pe" JOINED WITH
+            charFromCode(322) JOINED WITH "ne uzasadnienie"),
+        ("rysunek", "rysunek, wykres lub schemat"),
+        ("kod", "kod, pseudokod lub algorytm"),
+        ("inne", charFromCode(380) JOINED WITH "adna z powy" JOINED WITH
+            charFromCode(380) JOINED WITH "szych form")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION clefCapabilities GIVING List<(String, String)>.
+    GIVE [
+        ("wymaga_rachunku", "Czy do rozwi" JOINED WITH charFromCode(261) JOINED WITH
+            "zania potrzebne s" JOINED WITH charFromCode(261) JOINED WITH
+            " obliczenia lub przekszta" JOINED WITH charFromCode(322) JOINED WITH
+            "cenia?"),
+        ("wymaga_dowodu", "Czy trzeba przeprowadzi" JOINED WITH charFromCode(263) JOINED WITH
+            " dow" JOINED WITH charFromCode(243) JOINED WITH "d lub pe" JOINED WITH
+            charFromCode(322) JOINED WITH "ne uzasadnienie?"),
+        ("wymaga_analizy_tekstu", "Czy trzeba przeanalizowa" JOINED WITH
+            charFromCode(263) JOINED WITH " tekst lub " JOINED WITH
+            charFromCode(378) JOINED WITH "r" JOINED WITH charFromCode(243) JOINED WITH
+            "d" JOINED WITH charFromCode(322) JOINED WITH "o?"),
+        ("wymaga_interpretacji_danych", "Czy trzeba odczyta" JOINED WITH
+            charFromCode(263) JOINED WITH " lub zinterpretowa" JOINED WITH
+            charFromCode(263) JOINED WITH " wykres, tabel" JOINED WITH
+            charFromCode(281) JOINED WITH " lub dane?"),
+        ("wymaga_doswiadczenia", "Czy zadanie dotyczy do" JOINED WITH
+            charFromCode(347) JOINED WITH
+            "wiadczenia, obserwacji lub eksperymentu?"),
+        ("wymaga_programowania", "Czy trzeba napisa" JOINED WITH charFromCode(263) JOINED WITH
+            " lub przeanalizowa" JOINED WITH charFromCode(263) JOINED WITH
+            " algorytm/kod?"),
+        ("wymaga_wiedzy_faktograficznej", "Czy trzeba przypomnie" JOINED WITH
+            charFromCode(263) JOINED WITH
+            " sobie konkretne fakty, daty, nazwy lub definicje?"),
+        ("wymaga_rysunku", "Czy potrzebny jest rysunek, wykres lub schemat?"),
+        ("wymaga_wyjasnienia", "Czy trzeba co" JOINED WITH charFromCode(347) JOINED WITH
+            " wyja" JOINED WITH charFromCode(347) JOINED WITH "ni" JOINED WITH
+            charFromCode(263) JOINED WITH " lub opisa" JOINED WITH charFromCode(263) JOINED WITH
+            " s" JOINED WITH charFromCode(322) JOINED WITH "owami?"),
+        ("wymaga_pojec", "Czy kluczowa jest znajomo" JOINED WITH charFromCode(347) JOINED WITH
+            charFromCode(263) JOINED WITH " i rozumienie poj" JOINED WITH
+            charFromCode(281) JOINED WITH charFromCode(263) JOINED WITH "?")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION clefDifficultyLabels GIVING List<String>.
+    GIVE [
+        "bardzo " JOINED WITH charFromCode(322) JOINED WITH "atwe",
+        charFromCode(322) JOINED WITH "atwe",
+        charFromCode(347) JOINED WITH "rednie",
+        "trudne",
+        "bardzo trudne"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION clefBloomCriteria GIVING List<(String, String)>.
+    GIVE [
+        ("zapami" JOINED WITH charFromCode(281) JOINED WITH
+            "tanie", "przypomnienie faktu, daty, definicji, wzoru"),
+        ("zrozumienie", "wyja" JOINED WITH charFromCode(347) JOINED WITH
+            "nienie, opis, interpretacja poj" JOINED WITH charFromCode(281) JOINED WITH
+            "cia"),
+        ("zastosowanie", "u" JOINED WITH charFromCode(380) JOINED WITH
+            "ycie znanej metody lub wzoru do obliczenia"),
+        ("analiza", "roz" JOINED WITH charFromCode(322) JOINED WITH "o" JOINED WITH
+            charFromCode(380) JOINED WITH "enie problemu, wnioskowanie, dowodzenie"),
+        ("ocena", "ocena, uzasadnienie stanowiska, tworzenie rozwi" JOINED WITH
+            charFromCode(261) JOINED WITH "zania")
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION clefTimeCriteria GIVING List<String>.
+    GIVE [
+        "do 2 minut",
+        "3-5 minut",
+        "6-10 minut",
+        "11-20 minut",
+        "powy" JOINED WITH charFromCode(380) JOINED WITH "ej 20 minut"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION clefQuestionInstructions GIVING List<(String, String)>.
+    GIVE [
+        ("dzial", "Do kt" JOINED WITH charFromCode(243) JOINED WITH "rego dzia" JOINED WITH
+            charFromCode(322) JOINED WITH "u nale" JOINED WITH charFromCode(380) JOINED WITH
+            "y to zadanie? Wybierz najlepiej pasuj" JOINED WITH charFromCode(261) JOINED WITH
+            "cy."),
+        ("trudnosc", "Jak trudne jest to zadanie dla przeci" JOINED WITH
+            charFromCode(281) JOINED WITH "tnego ucznia zdaj" JOINED WITH
+            charFromCode(261) JOINED WITH "cego ten egzamin?"),
+        ("metoda", "Jak przede wszystkim rozwi" JOINED WITH charFromCode(261) JOINED WITH
+            "zuje si" JOINED WITH charFromCode(281) JOINED WITH " to zadanie?"),
+        ("forma", "Jakiej formy odpowiedzi wymaga to zadanie?"),
+        ("poziom_bloom", "Kt" JOINED WITH charFromCode(243) JOINED WITH
+            "ry poziom my" JOINED WITH charFromCode(347) JOINED WITH
+            "lenia najlepiej opisuje to zadanie?"),
+        ("czas", "Ile czasu potrzebuje przeci" JOINED WITH charFromCode(281) JOINED WITH
+            "tny ucze" JOINED WITH charFromCode(324) JOINED WITH " na to zadanie?"),
+        ("wymaga_tablic", "Czy do rozwi" JOINED WITH charFromCode(261) JOINED WITH
+            "zania potrzebne s" JOINED WITH charFromCode(261) JOINED WITH
+            " tablice/wzory (karta wzor" JOINED WITH charFromCode(243) JOINED WITH
+            "w)?"),
+        ("wymaga_kalkulatora", "Czy do rozwi" JOINED WITH charFromCode(261) JOINED WITH
+            "zania potrzebny jest kalkulator?")
+    ].
+END FUNCTION.

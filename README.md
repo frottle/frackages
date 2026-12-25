@@ -127,6 +127,7 @@ Container tooling:
 - `front` - front-proxy rate-limit rules, no-cache prefixes, endpoints, and response constants
 - `solutions` - per-paper JSON storage for AI-generated solutions, atomic save, solved/unsolvable entries, and paper ID listing
 - `assets` - CSS/JS asset minification, media types, file listing, and strong ETags
+- `clef` - Clef 2 CoralBricks API key/env resolution, Jev payload building, HTTP posting, and tag parsing
 
 ## Install
 
