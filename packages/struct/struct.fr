@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// struct - binary integer packing and unpacking written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. struct.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION structCheckUnsigned TAKING n AS Int AND bits AS Int GIVING Int.
+    LET maxVal BE structPow2(bits).
+    IF n IS LESS THAN 0 OR n IS AT LEAST maxVal THEN
+        GIVE error("struct: value out of unsigned range").
+    OTHERWISE
+        GIVE n.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION structCheckSigned TAKING n AS Int AND bits AS Int GIVING Int.
+    LET half BE structPow2(bits MINUS 1).
+    LET full BE half TIMES 2.
+    IF n IS LESS THAN (0 MINUS half) OR n IS AT LEAST half THEN
+        GIVE error("struct: value out of signed range").
+    OTHERWISE
+    IF n IS LESS THAN 0 THEN
+        GIVE n PLUS full.
+    OTHERWISE
+        GIVE n.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION structPow2 TAKING n AS Int GIVING Int.
+    IF n IS AT MOST 0 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE 2 TIMES structPow2(n MINUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION structU8 TAKING n AS Int GIVING Array<Int>.
+    GIVE arrayNew([structCheckUnsigned(n, 8)]).
+END FUNCTION.
+
+DEFINE FUNCTION structU16BE TAKING n AS Int GIVING Array<Int>.
+    LET v BE structCheckUnsigned(n, 16).
+    GIVE arrayNew([v DIVIDED BY 256, v MODULO 256]).
+END FUNCTION.
+
+DEFINE FUNCTION structU16LE TAKING n AS Int GIVING Array<Int>.
+    LET v BE structCheckUnsigned(n, 16).
+    GIVE arrayNew([v MODULO 256, v DIVIDED BY 256]).
+END FUNCTION.
+
+DEFINE FUNCTION structU32BE TAKING n AS Int GIVING Array<Int>.
+    LET v BE structCheckUnsigned(n, 32).
+    GIVE arrayNew([v DIVIDED BY 16777216, (v DIVIDED BY 65536) MODULO 256, (v DIVIDED BY 256)
+        MODULO 256, v MODULO 256]).
+END FUNCTION.
+
+DEFINE FUNCTION structU32LE TAKING n AS Int GIVING Array<Int>.
+    LET v BE structCheckUnsigned(n, 32).
+    GIVE arrayNew([v MODULO 256, (v DIVIDED BY 256) MODULO 256, (v DIVIDED BY 65536) MODULO
+        256, v DIVIDED BY 16777216]).
+END FUNCTION.
+
+DEFINE FUNCTION structI16BE TAKING n AS Int GIVING Array<Int>.
+    GIVE structU16BE(structCheckSigned(n, 16)).
+END FUNCTION.
+
+DEFINE FUNCTION structI16LE TAKING n AS Int GIVING Array<Int>.
+    GIVE structU16LE(structCheckSigned(n, 16)).
+END FUNCTION.
+
+DEFINE FUNCTION structI32BE TAKING n AS Int GIVING Array<Int>.
+    GIVE structU32BE(structCheckSigned(n, 32)).
+END FUNCTION.
+
+DEFINE FUNCTION structI32LE TAKING n AS Int GIVING Array<Int>.
+    GIVE structU32LE(structCheckSigned(n, 32)).
+END FUNCTION.
+
+DEFINE FUNCTION structReadU8 TAKING bytes AS Array<Int> AND offset AS Int GIVING Int.
+    GIVE structCheckUnsigned(arrayGet(bytes, offset), 8).
+END FUNCTION.
+
+DEFINE FUNCTION structReadU16BE TAKING bytes AS Array<Int> AND offset AS Int GIVING Int.
+    GIVE structReadU8(bytes, offset) TIMES 256 PLUS structReadU8(bytes, offset PLUS 1).
+END FUNCTION.
+
+DEFINE FUNCTION structReadU16LE TAKING bytes AS Array<Int> AND offset AS Int GIVING Int.
+    GIVE structReadU8(bytes, offset) PLUS structReadU8(bytes, offset PLUS 1) TIMES 256.
+END FUNCTION.
+
+DEFINE FUNCTION structReadU32BE TAKING bytes AS Array<Int> AND offset AS Int GIVING Int.
+    GIVE structReadU8(bytes, offset) TIMES 16777216 PLUS structReadU8(bytes, offset PLUS 1)
+        TIMES 65536 PLUS structReadU8(bytes, offset PLUS 2) TIMES 256 PLUS structReadU8(bytes,
+        offset PLUS 3).
+END FUNCTION.
+
+DEFINE FUNCTION structReadU32LE TAKING bytes AS Array<Int> AND offset AS Int GIVING Int.
+    GIVE structReadU8(bytes, offset) PLUS structReadU8(bytes, offset PLUS 1) TIMES 256 PLUS
+        structReadU8(bytes, offset PLUS 2) TIMES 65536 PLUS structReadU8(bytes, offset PLUS 3)
+        TIMES 16777216.
+END FUNCTION.
+
+DEFINE FUNCTION structReadI16BE TAKING bytes AS Array<Int> AND offset AS Int GIVING Int.
+    LET v BE structReadU16BE(bytes, offset).
+    IF v IS AT LEAST 32768 THEN
+        GIVE v MINUS 65536.
+    OTHERWISE
+        GIVE v.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION structReadI16LE TAKING bytes AS Array<Int> AND offset AS Int GIVING Int.
+    LET v BE structReadU16LE(bytes, offset).
+    IF v IS AT LEAST 32768 THEN
+        GIVE v MINUS 65536.
+    OTHERWISE
+        GIVE v.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION structReadI32BE TAKING bytes AS Array<Int> AND offset AS Int GIVING Int.
+    LET v BE structReadU32BE(bytes, offset).
+    IF v IS AT LEAST 2147483648 THEN
+        GIVE v MINUS 4294967296.
+    OTHERWISE
+        GIVE v.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION structReadI32LE TAKING bytes AS Array<Int> AND offset AS Int GIVING Int.
+    LET v BE structReadU32LE(bytes, offset).
+    IF v IS AT LEAST 2147483648 THEN
+        GIVE v MINUS 4294967296.
+    OTHERWISE
+        GIVE v.
+    END IF.
+END FUNCTION.

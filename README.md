@@ -78,6 +78,7 @@ Container tooling:
 - `uuid` - UUID validation/parsing/formatting and deterministic or time-seeded v4 generation
 - `functools` - function combinators (pipe/compose/on/negate/applyN/fixedPoint) and diff-memory memoization cache
 - `bisect` - binary search (`left`/`right`), membership, range counts, sorted insertion/removal
+- `struct` - binary integer packing/unpacking for u8/u16/u32/i16/i32 in big and little endian
 
 ## Install
 

@@ -1,0 +1,5 @@
+name: struct
+license: AGPL-3.0-or-later
+entry: struct.fr
+sources: struct.fr
+description: binary integer packing/unpacking for u8/u16/u32/i16/i32 in big and little endian

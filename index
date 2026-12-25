@@ -49,3 +49,4 @@ decimal
 uuid
 functools
 bisect
+struct
