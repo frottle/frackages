@@ -2,5 +2,5 @@ name: postgres
 license: AGPL-3.0-or-later
 entry: postgres.fr
 sources: postgres.fr
-deps: json
-description: a small relational database written in Frottle
+deps: json, codecs
+description: PostgreSQL 18 wire-protocol server and SQL engine in Frottle, pgrust-style, plus relational helper API

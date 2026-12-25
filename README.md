@@ -44,8 +44,7 @@ Container tooling:
   `requests` and `beautifulsoup4` to fetch and render pages
 - `wasm` - Frottle to WebAssembly compiler emitting a real `.wasm` binary with
   an exported `compute() -> i32` for integer expressions
-- `postgres` - relational database engine with create/insert/select/where/
-  update/delete, JSON persistence via imports, and diff-memory database state
+- `postgres` - PostgreSQL 18 wire-protocol server in Frottle (startup/SSL negotiation, simple and extended query protocol, RowDescription/DataRow/ErrorResponse/ReadyForQuery, SQL lexer/executor for CREATE/DROP/INSERT/SELECT/WHERE/SET/SHOW/transactions) plus the relational helper API with JSON persistence and diff-memory state
 - `csv` - RFC 4180 CSV parser/serializer with quoted fields, escaped quotes, embedded newlines, and CRLF support
 - `statistics` - mean, median, variance, stddev, percentile, mode
 - `regex` - tiny regex engine with literals, `.`, `*`, `+`, `?`, `^`, `$`
