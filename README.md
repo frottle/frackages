@@ -89,6 +89,7 @@ Container tooling:
 - `fractions` - exact rational arithmetic with parsing, normalization, comparisons, and conversion
 - `xml` - lightweight XML escaping/unescaping, attribute parsing, tag lookup, and element rendering
 - `argparse` - declarative CLI option/flag/positional parsing with defaults and validation errors
+- `email` - email validation, normalization, splitting, redaction, and address-list parsing
 
 ## Install
 

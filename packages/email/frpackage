@@ -1,0 +1,5 @@
+name: email
+license: AGPL-3.0-or-later
+entry: email.fr
+sources: email.fr
+description: email address validation, normalization, splitting, redaction, and list parsing

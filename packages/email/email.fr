@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// email - email address validation, normalization, parsing, and redaction in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. email.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION emailTrimLeft TAKING s AS String AND i AS Int GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n" THEN
+            GIVE emailTrimLeft(s, i PLUS 1).
+        OTHERWISE
+            GIVE strSlice(s, i, strLength(s)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailTrimRight TAKING s AS String AND n AS Int GIVING String.
+    LET limit BE IF n IS GREATER THAN strLength(s) THEN strLength(s) OTHERWISE n END IF.
+    IF limit IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, limit MINUS 1, limit).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n" THEN
+            GIVE emailTrimRight(s, limit MINUS 1).
+        OTHERWISE
+            GIVE strSlice(s, 0, limit).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailTrim TAKING s AS String GIVING String.
+    LET left BE emailTrimLeft(s, 0).
+    GIVE emailTrimRight(left, strLength(left)).
+END FUNCTION.
+
+DEFINE FUNCTION emailLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION emailIsAscii TAKING s AS String GIVING Bool.
+    GIVE all(WITH c AS String GIVE charCode(c) IS AT MOST 127, strChars(s)).
+END FUNCTION.
+
+DEFINE FUNCTION emailFindAt TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "@" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE emailFindAt(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailFindCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE emailFindCharFrom(s, ch, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailSplit TAKING raw AS String GIVING Option<(String, String)>.
+    LET s BE emailTrim(raw).
+    LET at BE emailFindAt(s, 0).
+    IF at IS LESS THAN 0 OR at IS EQUAL TO 0 OR at IS EQUAL TO strLength(s) MINUS 1 THEN
+        GIVE None.
+    OTHERWISE
+        LET local BE strSlice(s, 0, at).
+        LET domain BE strSlice(s, at PLUS 1, strLength(s)).
+        IF emailFindAt(domain, 0) IS AT LEAST 0 THEN
+            GIVE None.
+        OTHERWISE
+            GIVE Some((local, domain)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailLocalChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    IF (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n
+        IS AT LEAST 97 AND n IS AT MOST 122) THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE elem(c, [".", "_", "%", "+", "-"]).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailLocalValid TAKING local AS String GIVING Bool.
+    LET n BE strLength(local).
+    IF n IS LESS THAN 1 OR n IS GREATER THAN 64 THEN
+        GIVE FALSE.
+    OTHERWISE
+    IF strSlice(local, 0, 1) IS EQUAL TO "." OR strSlice(local, n MINUS 1, n) IS EQUAL TO "." THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET okChars BE all(WITH c AS String GIVE emailLocalChar(c), strChars(local)).
+        GIVE okChars AND NOT strContains(local, "..").
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailSplitDotsLoop TAKING s AS String AND i AS Int AND start AS Int AND acc AS
+    List<String> GIVING List<String>.
+    LET dot BE emailFindCharFrom(s, ".", i).
+    IF dot IS LESS THAN 0 THEN
+        GIVE reverse(Cons(strSlice(s, start, strLength(s)), acc)).
+    OTHERWISE
+        GIVE emailSplitDotsLoop(s, dot PLUS 1, dot PLUS 1, Cons(strSlice(s, start, dot), acc)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailSplitDots TAKING s AS String GIVING List<String>.
+    GIVE emailSplitDotsLoop(s, 0, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION emailDomainChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n
+        IS AT LEAST 97 AND n IS AT MOST 122) OR c IS EQUAL TO "-".
+END FUNCTION.
+
+DEFINE FUNCTION emailLabelValid TAKING label AS String GIVING Bool.
+    LET n BE strLength(label).
+    IF n IS LESS THAN 1 OR n IS GREATER THAN 63 THEN
+        GIVE FALSE.
+    OTHERWISE
+    IF strSlice(label, 0, 1) IS EQUAL TO "-" OR strSlice(label, n MINUS 1, n) IS EQUAL TO "-" THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE emailDomainChar(c), strChars(label)).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailTldValid TAKING label AS String GIVING Bool.
+    GIVE strLength(label) IS AT LEAST 2 AND all(WITH c AS String DO LET n BE charCode(c). GIVE (n
+        IS AT LEAST 65 AND n IS AT MOST 90) OR (n IS AT LEAST 97 AND n IS AT MOST 122). END WITH,
+        strChars(label)).
+END FUNCTION.
+
+DEFINE FUNCTION emailDomainValid TAKING domain AS String GIVING Bool.
+    LET n BE strLength(domain).
+    IF n IS LESS THAN 3 OR n IS GREATER THAN 253 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET labels BE emailSplitDots(domain).
+        IF length(labels) IS LESS THAN 2 THEN
+            GIVE FALSE.
+        OTHERWISE
+            LET allValid BE all(WITH label AS String GIVE emailLabelValid(label), labels).
+            CONSIDER labels
+                WHEN []
+                    GIVE FALSE.
+                WHEN Cons(first, rest)
+                    GIVE allValid AND emailTldValid(emailLastLabel(labels)).
+            END CONSIDER.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailLastLabel TAKING labels AS List<String> GIVING String.
+    CONSIDER labels
+        WHEN []
+            GIVE "".
+        WHEN Cons(x, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE x.
+                WHEN ANY
+                    GIVE emailLastLabel(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION emailIsValid TAKING raw AS String GIVING Bool.
+    IF NOT emailIsAscii(raw) THEN
+        GIVE FALSE.
+    OTHERWISE
+        CONSIDER emailSplit(raw)
+            WHEN Some(p)
+                CONSIDER p
+                    WHEN (local, domain)
+                        GIVE emailLocalValid(local) AND emailDomainValid(domain).
+                END CONSIDER.
+            WHEN None
+                GIVE FALSE.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailNormalize TAKING raw AS String GIVING String.
+    CONSIDER emailSplit(raw)
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (local, domain)
+                    GIVE local JOINED WITH "@" JOINED WITH emailLower(domain).
+            END CONSIDER.
+        WHEN None
+            GIVE emailTrim(raw).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION emailRedact TAKING raw AS String GIVING String.
+    CONSIDER emailSplit(raw)
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (local, domain)
+                    IF strLength(local) IS EQUAL TO 0 THEN
+                        GIVE "***@" JOINED WITH domain.
+                    OTHERWISE
+                        GIVE strSlice(local, 0, 1) JOINED WITH "***@" JOINED WITH domain.
+                    END IF.
+            END CONSIDER.
+        WHEN None
+            GIVE raw.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION emailParseListLoop TAKING s AS String AND i AS Int AND start AS Int AND acc AS
+    List<String> GIVING List<String>.
+    LET comma BE emailFindCharFrom(s, ",", i).
+    IF comma IS LESS THAN 0 THEN
+        LET item BE emailTrim(strSlice(s, start, strLength(s))).
+        IF strLength(item) IS GREATER THAN 0 THEN
+            GIVE reverse(Cons(item, acc)).
+        OTHERWISE
+            GIVE reverse(acc).
+        END IF.
+    OTHERWISE
+        LET item BE emailTrim(strSlice(s, start, comma)).
+        IF strLength(item) IS GREATER THAN 0 THEN
+            GIVE emailParseListLoop(s, comma PLUS 1, comma PLUS 1, Cons(item, acc)).
+        OTHERWISE
+            GIVE emailParseListLoop(s, comma PLUS 1, comma PLUS 1, acc).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION emailParseList TAKING s AS String GIVING List<String>.
+    GIVE emailParseListLoop(s, 0, 0, Nil).
+END FUNCTION.
