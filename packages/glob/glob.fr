@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// glob - wildcard pattern matching written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. glob.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION globCharAt TAKING s AS String AND i AS Int GIVING String.
+    IF i IS LESS THAN 0 OR i IS AT LEAST strLength(s) THEN
+        GIVE "".
+    OTHERWISE
+        GIVE strSlice(s, i, i PLUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION globClassEndFrom TAKING pat AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(pat) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF globCharAt(pat, i) IS EQUAL TO "]" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE globClassEndFrom(pat, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION globClassEnd TAKING pat AS String AND start AS Int GIVING Int.
+    LET first BE start PLUS 1.
+    LET neg BE globCharAt(pat, first) IS EQUAL TO "!" OR globCharAt(pat, first) IS EQUAL TO "^".
+    LET bodyStart BE IF neg THEN first PLUS 1 OTHERWISE first END IF.
+    IF globCharAt(pat, bodyStart) IS EQUAL TO "]" THEN
+        GIVE globClassEndFrom(pat, bodyStart PLUS 1).
+    OTHERWISE
+        GIVE globClassEndFrom(pat, bodyStart).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION globRangeMatch TAKING ch AS String AND lo AS String AND hi AS String GIVING Bool.
+    LET n BE charCode(ch).
+    GIVE n IS AT LEAST charCode(lo) AND n IS AT MOST charCode(hi).
+END FUNCTION.
+
+DEFINE FUNCTION globClassLoop TAKING pat AS String AND i AS Int AND end AS Int AND ch AS String
+    GIVING Bool.
+    IF i IS AT LEAST end THEN
+        GIVE FALSE.
+    OTHERWISE
+    IF i PLUS 2 IS LESS THAN end AND globCharAt(pat, i PLUS 1) IS EQUAL TO "-" THEN
+        LET lo BE globCharAt(pat, i).
+        LET hi BE globCharAt(pat, i PLUS 2).
+        IF globRangeMatch(ch, lo, hi) THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE globClassLoop(pat, i PLUS 3, end, ch).
+        END IF.
+    OTHERWISE
+        IF globCharAt(pat, i) IS EQUAL TO ch THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE globClassLoop(pat, i PLUS 1, end, ch).
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION globClassMatch TAKING pat AS String AND start AS Int AND end AS Int AND ch AS String
+    GIVING Bool.
+    LET first BE start PLUS 1.
+    LET neg BE globCharAt(pat, first) IS EQUAL TO "!" OR globCharAt(pat, first) IS EQUAL TO "^".
+    LET bodyStart BE IF neg THEN first PLUS 1 OTHERWISE first END IF.
+    LET found BE globClassLoop(pat, bodyStart, end, ch).
+    IF neg THEN
+        GIVE NOT found.
+    OTHERWISE
+        GIVE found.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION globMatchStar TAKING pat AS String AND pi AS Int AND txt AS String AND ti AS Int
+    GIVING Bool.
+    LET next BE pi PLUS 1.
+    IF globCharAt(pat, next) IS EQUAL TO "*" THEN
+        GIVE globMatchStar(pat, next, txt, ti).
+    OTHERWISE
+    IF next IS AT LEAST strLength(pat) THEN
+        GIVE TRUE.
+    OTHERWISE
+    IF globMatchFrom(pat, next, txt, ti) THEN
+        GIVE TRUE.
+    OTHERWISE
+    IF ti IS AT LEAST strLength(txt) THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE globMatchStar(pat, pi, txt, ti PLUS 1).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION globMatchFrom TAKING pat AS String AND pi AS Int AND txt AS String AND ti AS Int
+    GIVING Bool.
+    IF pi IS AT LEAST strLength(pat) THEN
+        GIVE ti IS AT LEAST strLength(txt).
+    OTHERWISE
+        LET p BE globCharAt(pat, pi).
+        IF p IS EQUAL TO "*" THEN
+            GIVE globMatchStar(pat, pi, txt, ti).
+        OTHERWISE
+        IF p IS EQUAL TO "?" THEN
+            IF ti IS AT LEAST strLength(txt) THEN
+                GIVE FALSE.
+            OTHERWISE
+                GIVE globMatchFrom(pat, pi PLUS 1, txt, ti PLUS 1).
+            END IF.
+        OTHERWISE
+        IF p IS EQUAL TO "[" THEN
+            LET end BE globClassEnd(pat, pi).
+            IF end IS LESS THAN 0 THEN
+                IF ti IS AT LEAST strLength(txt) THEN
+                    GIVE FALSE.
+                OTHERWISE
+                    GIVE globCharAt(txt, ti) IS EQUAL TO "[" AND globMatchFrom(pat, pi PLUS 1,
+                        txt, ti PLUS 1).
+                END IF.
+            OTHERWISE
+                IF ti IS AT LEAST strLength(txt) THEN
+                    GIVE FALSE.
+                OTHERWISE
+                IF globClassMatch(pat, pi, end, globCharAt(txt, ti)) THEN
+                    GIVE globMatchFrom(pat, end PLUS 1, txt, ti PLUS 1).
+                OTHERWISE
+                    GIVE FALSE.
+                END IF.
+                END IF.
+            END IF.
+        OTHERWISE
+            IF ti IS AT LEAST strLength(txt) THEN
+                GIVE FALSE.
+            OTHERWISE
+                GIVE p IS EQUAL TO globCharAt(txt, ti) AND globMatchFrom(pat, pi PLUS 1, txt, ti
+                    PLUS 1).
+            END IF.
+        END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION globMatch TAKING pattern AS String AND text AS String GIVING Bool.
+    GIVE globMatchFrom(pattern, 0, text, 0).
+END FUNCTION.
+
+DEFINE FUNCTION globFilter TAKING pattern AS String AND names AS List<String> GIVING List<String>.
+    GIVE filter(WITH name AS String GIVE globMatch(pattern, name), names).
+END FUNCTION.
+
+DEFINE FUNCTION globAny TAKING patterns AS List<String> AND text AS String GIVING Bool.
+    GIVE any(WITH pattern AS String GIVE globMatch(pattern, text), patterns).
+END FUNCTION.
+
+DEFINE FUNCTION globHasMagicLoop TAKING pattern AS String AND i AS Int GIVING Bool.
+    IF i IS AT LEAST strLength(pattern) THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET c BE globCharAt(pattern, i).
+        IF c IS EQUAL TO "*" OR c IS EQUAL TO "?" OR c IS EQUAL TO "[" THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE globHasMagicLoop(pattern, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION globHasMagic TAKING pattern AS String GIVING Bool.
+    GIVE globHasMagicLoop(pattern, 0).
+END FUNCTION.

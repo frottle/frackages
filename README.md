@@ -72,6 +72,7 @@ Container tooling:
 - `heap` - persistent skew heap priority queue with push, peek, pop, and sorted drain
 - `deque` - persistent double-ended queue with amortized O(1) operations at both ends
 - `itertools` - iterator-style list combinators: enumerate, zip, chain, flatten, cycle, repeat, take/drop while, slice, product, combinations, permutations, groupBy, pairwise, accumulate, range
+- `glob` - fnmatch-style wildcard matching (`*`, `?`, `[abc]`, `[a-z]`, `[!...]`) with filtering and magic detection
 
 ## Install
 

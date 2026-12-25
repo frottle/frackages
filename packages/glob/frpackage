@@ -1,0 +1,5 @@
+name: glob
+license: AGPL-3.0-or-later
+entry: glob.fr
+sources: glob.fr
+description: fnmatch-style wildcard pattern matching with *, ?, and character classes
