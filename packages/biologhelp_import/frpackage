@@ -1,0 +1,6 @@
+name: biologhelp_import
+license: AGPL-3.0-or-later
+entry: biologhelp_import.fr
+sources: biologhelp_import.fr
+deps: json
+description: link corpus questions to biologhelp.pl task pages without copying content

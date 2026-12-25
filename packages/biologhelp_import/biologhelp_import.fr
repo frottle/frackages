@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// biologhelp_import - link corpus questions to biologhelp.pl task pages without content.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. biologhelp_import.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION biologhelpBase GIVING String.
+    GIVE "https://biologhelp.pl".
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpSplitBase TAKING number AS String GIVING String.
+    LET idx BE biologhelpFindSub(number, ".", 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE number.
+    OTHERWISE
+        GIVE strSlice(number, 0, idx).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE biologhelpFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpNumbersFor TAKING numbers AS List<(String, List<String>)> AND paperId
+    AS String GIVING Option<List<String>>.
+    CONSIDER numbers
+        WHEN []
+            GIVE None.
+        WHEN Cons((pid, ns), rest)
+            IF pid IS EQUAL TO paperId THEN
+                GIVE Some(ns).
+            OTHERWISE
+                GIVE biologhelpNumbersFor(rest, paperId).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpTaskPath TAKING tasks AS JValue AND base AS String GIVING
+    Option<String>.
+    CONSIDER tasks
+        WHEN JObj(fields)
+            CONSIDER lookup(base, fields)
+                WHEN Some(JStr(path))
+                    GIVE Some(path).
+                WHEN ANY
+                    GIVE None.
+            END CONSIDER.
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpDedupLoop TAKING xs AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER xs
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(x, rest)
+            IF elem(x, acc) THEN
+                GIVE biologhelpDedupLoop(rest, acc).
+            OTHERWISE
+                GIVE biologhelpDedupLoop(rest, Cons(x, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpDedup TAKING xs AS List<String> GIVING List<String>.
+    GIVE biologhelpDedupLoop(xs, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpEnrichForTask TAKING paperId AS String AND number AS String AND path AS
+    String GIVING JValue.
+    LET base BE biologhelpSplitBase(number).
+    LET url BE biologhelpBase() JOINED WITH path JOINED WITH "/zadanie-" JOINED WITH base.
+    GIVE JObj([("source_url", JStr(url))]).
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpEnrichNumbersLoop TAKING paperId AS String AND numbers AS List<String>
+    AND tasks AS JValue AND acc AS List<(String, JValue)> GIVING List<(String, JValue)>.
+    CONSIDER numbers
+        WHEN []
+            GIVE acc.
+        WHEN Cons(number, rest)
+            LET base BE biologhelpSplitBase(number).
+            CONSIDER biologhelpTaskPath(tasks, base)
+                WHEN Some(path)
+                    LET key BE paperId JOINED WITH "/zad/" JOINED WITH number.
+                    GIVE biologhelpEnrichNumbersLoop(paperId, rest, tasks, append(acc, [(key,
+                        biologhelpEnrichForTask(paperId, number, path))])).
+                WHEN None
+                    GIVE biologhelpEnrichNumbersLoop(paperId, rest, tasks, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpBuildLoop TAKING links AS List<(String, JValue)> AND numbers AS
+    List<(String, List<String>)> AND enrich AS List<(String, JValue)> AND missing AS List<String>
+    GIVING (List<(String, JValue)>, List<String>).
+    CONSIDER links
+        WHEN []
+            GIVE (enrich, reverse(missing)).
+        WHEN Cons((paperId, tasks), rest)
+            CONSIDER biologhelpNumbersFor(numbers, paperId)
+                WHEN Some(ns)
+                    LET enrich2 BE biologhelpEnrichNumbersLoop(paperId, biologhelpDedup(ns), tasks,
+                        enrich).
+                    GIVE biologhelpBuildLoop(rest, numbers, enrich2, missing).
+                WHEN None
+                    GIVE biologhelpBuildLoop(rest, numbers, enrich, Cons(paperId, missing)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpBuild TAKING links AS JValue AND numbers AS List<(String, List<String>)>
+    GIVING JValue.
+    CONSIDER links
+        WHEN JObj(fields)
+            CONSIDER biologhelpBuildLoop(fields, numbers, Nil, Nil)
+                WHEN (enrich, missing)
+                    GIVE JObj([("enrich", JObj(enrich)), ("papers", JObj(Nil)), ("questions",
+                        JArr(Nil)), ("missing", JArr(map(WITH m AS String GIVE JStr(m),
+                        missing)))]).
+            END CONSIDER.
+        WHEN ANY
+            GIVE error("biologhelp links must be an object").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpLoadLinksText TAKING text AS String GIVING JValue.
+    GIVE parseJson(text).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION biologhelpLoadLinks TAKING path AS String GIVING JValue.
+    GIVE parseJson(readFile(path)).
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpReplaceUnderscores TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO "_" THEN acc JOINED
+        WITH "/" OTHERWISE acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpStem TAKING name AS String GIVING String.
+    LET n BE strLength(name).
+    IF n IS GREATER THAN 5 AND strSlice(name, n MINUS 5, n) IS EQUAL TO ".json" THEN
+        GIVE strSlice(name, 0, n MINUS 5).
+    OTHERWISE
+        GIVE name.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpQuestionNumbers TAKING questions AS JValue GIVING List<String>.
+    CONSIDER questions
+        WHEN JArr(items)
+            GIVE biologhelpQuestionNumbersLoop(items, Nil).
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpQuestionNumbersLoop TAKING items AS List<JValue> AND acc AS List<String>
+    GIVING List<String>.
+    CONSIDER items
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(item, rest)
+            CONSIDER getField(item, "number")
+                WHEN Some(JStr(s))
+                    GIVE biologhelpQuestionNumbersLoop(rest, Cons(s, acc)).
+                WHEN Some(JInt(n))
+                    GIVE biologhelpQuestionNumbersLoop(rest, Cons(intToStr(n), acc)).
+                WHEN ANY
+                    GIVE biologhelpQuestionNumbersLoop(rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpSegmentPaperId TAKING fallbackId AS String AND data AS JValue GIVING
+    String.
+    CONSIDER getField(data, "paper_id")
+        WHEN Some(JStr(s))
+            GIVE s.
+        WHEN ANY
+            GIVE biologhelpReplaceUnderscores(fallbackId).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpSegmentQuestions TAKING data AS JValue GIVING JValue.
+    CONSIDER getField(data, "questions")
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE JArr(Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpSegmentNumbersFromJson TAKING fallbackId AS String AND data AS JValue
+    GIVING (String, List<String>).
+    LET paperId BE biologhelpSegmentPaperId(fallbackId, data).
+    LET questions BE biologhelpSegmentQuestions(data).
+    GIVE (paperId, biologhelpQuestionNumbers(questions)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION biologhelpLoadSegmentNumbers TAKING root AS String GIVING
+    List<(String, List<String>)>.
+    IF NOT pathExists(root) THEN
+        GIVE Nil.
+    OTHERWISE
+        LET names BE listDir(root).
+        GIVE biologhelpSegmentsLoop(root, names, Nil).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION biologhelpSegmentsLoop TAKING root AS String AND names AS
+    List<String> AND acc AS List<(String, List<String>)> GIVING List<(String, List<String>)>.
+    CONSIDER names
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(name, rest)
+            LET n BE strLength(name).
+            IF n IS GREATER THAN 5 AND strSlice(name, n MINUS 5, n) IS EQUAL TO ".json" THEN
+                CONSIDER tryParseJson(readFile(root JOINED WITH "/" JOINED WITH name))
+                    WHEN Some(data)
+                        LET (pid, ns) BE biologhelpSegmentNumbersFromJson(biologhelpStem(name),
+                            data).
+                        GIVE biologhelpSegmentsLoop(root, rest, Cons((pid, ns), acc)).
+                    WHEN None
+                        GIVE biologhelpSegmentsLoop(root, rest, acc).
+                END CONSIDER.
+            OTHERWISE
+                GIVE biologhelpSegmentsLoop(root, rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpValidLinks TAKING links AS JValue GIVING Bool.
+    CONSIDER links
+        WHEN JObj(papers)
+            GIVE all(WITH p AS (String, JValue) GIVE biologhelpValidTasks(ITEM 1 OF p), papers).
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpValidTasks TAKING tasks AS JValue GIVING Bool.
+    CONSIDER tasks
+        WHEN JObj(fields)
+            GIVE all(WITH p AS (String, JValue) GIVE biologhelpValidTask(ITEM 0 OF p, ITEM 1 OF p),
+                fields).
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION biologhelpValidTask TAKING number AS String AND path AS JValue GIVING Bool.
+    CONSIDER path
+        WHEN JStr(s)
+            GIVE strLength(number) IS GREATER THAN 0 AND all(WITH c AS String GIVE charCode(c) IS
+                AT LEAST 48 AND charCode(c) IS AT MOST 57, strChars(number)) AND strStartsWith(s,
+                "/") AND NOT strContains(s, " ").
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.

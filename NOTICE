@@ -131,3 +131,4 @@ copied from them:
 - clef: port of matura.lol/search_matugen Clef 2 configuration, request payloads, and tag parsing (AGPL-3.0-or-later)
 - config: port of matura.lol/search_matugen path, site, typo, and OCR configuration constants (AGPL-3.0-or-later)
 - aggs: port of matura.lol/search_matugen Elasticsearch-style aggregation validation and bucketing rules (AGPL-3.0-or-later)
+- biologhelp_import: port of matura.lol/search_matugen biologhelp.pl link-only importer rules (AGPL-3.0-or-later)
