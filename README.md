@@ -86,6 +86,7 @@ Container tooling:
 - `textwrap` - word wrap/fill, indentation, dedenting, and shortening helpers
 - `secrets` - random token bytes/hex/base64url generation, bounded randoms, choices, constant-time compare
 - `operator` - first-class operator functions for arithmetic, comparisons, booleans, strings, and lists
+- `fractions` - exact rational arithmetic with parsing, normalization, comparisons, and conversion
 
 ## Install
 

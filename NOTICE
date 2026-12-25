@@ -84,3 +84,4 @@ copied from them:
 - textwrap: inspired by Python textwrap (PSF-2.0) and word-wrapping conventions
 - secrets: inspired by Python secrets (PSF-2.0) and token-generation conventions
 - operator: inspired by Python operator (PSF-2.0) and functional operator wrappers
+- fractions: inspired by Python fractions (PSF-2.0) and exact rational arithmetic

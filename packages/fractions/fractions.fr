@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// fractions - exact rational arithmetic written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. fractions.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD Frac WITH
+    num AS Int,
+    den AS Int
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION fracAbsInt TAKING n AS Int GIVING Int.
+    IF n IS LESS THAN 0 THEN
+        GIVE 0 MINUS n.
+    OTHERWISE
+        GIVE n.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracGcd TAKING a AS Int AND b AS Int GIVING Int.
+    LET x BE fracAbsInt(a).
+    LET y BE fracAbsInt(b).
+    IF y IS EQUAL TO 0 THEN
+        GIVE x.
+    OTHERWISE
+        GIVE fracGcd(y, x MODULO y).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracNew TAKING num AS Int AND den AS Int GIVING Frac.
+    IF den IS EQUAL TO 0 THEN
+        GIVE error("fractions: denominator cannot be zero").
+    OTHERWISE
+        LET n BE IF den IS LESS THAN 0 THEN 0 MINUS num OTHERWISE num END IF.
+        LET d BE fracAbsInt(den).
+        LET g BE fracGcd(n, d).
+        IF g IS EQUAL TO 0 THEN
+            GIVE Frac WITH num AS 0, den AS 1 END WITH.
+        OTHERWISE
+            GIVE Frac WITH num AS n DIVIDED BY g, den AS d DIVIDED BY g END WITH.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracFromInt TAKING n AS Int GIVING Frac.
+    GIVE Frac WITH num AS n, den AS 1 END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION fracTrimLeftFrom TAKING s AS String AND i AS Int GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n" THEN
+            GIVE fracTrimLeftFrom(s, i PLUS 1).
+        OTHERWISE
+            GIVE strSlice(s, i, strLength(s)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracTrimRightFrom TAKING s AS String AND n AS Int GIVING String.
+    LET limit BE IF n IS GREATER THAN strLength(s) THEN strLength(s) OTHERWISE n END IF.
+    IF limit IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, limit MINUS 1, limit).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n" THEN
+            GIVE fracTrimRightFrom(s, limit MINUS 1).
+        OTHERWISE
+            GIVE strSlice(s, 0, limit).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracTrim TAKING s AS String GIVING String.
+    LET left BE fracTrimLeftFrom(s, 0).
+    GIVE fracTrimRightFrom(left, strLength(left)).
+END FUNCTION.
+
+DEFINE FUNCTION fracParseDigitsLoop TAKING s AS String AND i AS Int AND acc AS Int GIVING
+    Option<Int>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE Some(acc).
+    OTHERWISE
+        LET n BE charCode(strSlice(s, i, i PLUS 1)).
+        IF n IS LESS THAN 48 OR n IS GREATER THAN 57 THEN
+            GIVE None.
+        OTHERWISE
+            GIVE fracParseDigitsLoop(s, i PLUS 1, acc TIMES 10 PLUS n MINUS 48).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracParseIntOpt TAKING raw AS String GIVING Option<Int>.
+    LET s BE fracTrim(raw).
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET first BE strSlice(s, 0, 1).
+        LET sign BE IF first IS EQUAL TO "-" THEN NEGATIVE 1 OTHERWISE 1 END IF.
+        LET start BE IF first IS EQUAL TO "-" OR first IS EQUAL TO "+" THEN 1 OTHERWISE 0 END IF.
+        LET digits BE strSlice(s, start, strLength(s)).
+        IF strLength(digits) IS EQUAL TO 0 THEN
+            GIVE None.
+        OTHERWISE
+            CONSIDER fracParseDigitsLoop(digits, 0, 0)
+                WHEN Some(n)
+                    GIVE Some(sign TIMES n).
+                WHEN None
+                    GIVE None.
+            END CONSIDER.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracFindSlash TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "/" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE fracFindSlash(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracParse TAKING raw AS String GIVING Frac.
+    LET s BE fracTrim(raw).
+    LET slash BE fracFindSlash(s, 0).
+    IF slash IS LESS THAN 0 THEN
+        CONSIDER fracParseIntOpt(s)
+            WHEN Some(n)
+                GIVE fracFromInt(n).
+            WHEN None
+                GIVE error("fractions: invalid fraction").
+        END CONSIDER.
+    OTHERWISE
+        CONSIDER fracParseIntOpt(strSlice(s, 0, slash))
+            WHEN Some(n)
+                CONSIDER fracParseIntOpt(strSlice(s, slash PLUS 1, strLength(s)))
+                    WHEN Some(d)
+                        GIVE fracNew(n, d).
+                    WHEN None
+                        GIVE error("fractions: invalid fraction").
+                END CONSIDER.
+            WHEN None
+                GIVE error("fractions: invalid fraction").
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracRender TAKING f AS Frac GIVING String.
+    IF den OF f IS EQUAL TO 1 THEN
+        GIVE intToStr(num OF f).
+    OTHERWISE
+        GIVE intToStr(num OF f) JOINED WITH "/" JOINED WITH intToStr(den OF f).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracAdd TAKING a AS Frac AND b AS Frac GIVING Frac.
+    GIVE fracNew(num OF a TIMES den OF b PLUS num OF b TIMES den OF a, den OF a TIMES den OF b).
+END FUNCTION.
+
+DEFINE FUNCTION fracSub TAKING a AS Frac AND b AS Frac GIVING Frac.
+    GIVE fracNew(num OF a TIMES den OF b MINUS num OF b TIMES den OF a, den OF a TIMES den OF b).
+END FUNCTION.
+
+DEFINE FUNCTION fracMul TAKING a AS Frac AND b AS Frac GIVING Frac.
+    GIVE fracNew(num OF a TIMES num OF b, den OF a TIMES den OF b).
+END FUNCTION.
+
+DEFINE FUNCTION fracDiv TAKING a AS Frac AND b AS Frac GIVING Frac.
+    GIVE fracNew(num OF a TIMES den OF b, den OF a TIMES num OF b).
+END FUNCTION.
+
+DEFINE FUNCTION fracNeg TAKING a AS Frac GIVING Frac.
+    GIVE Frac WITH num AS 0 MINUS num OF a, den AS den OF a END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION fracAbs TAKING a AS Frac GIVING Frac.
+    GIVE Frac WITH num AS fracAbsInt(num OF a), den AS den OF a END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION fracReciprocal TAKING a AS Frac GIVING Frac.
+    GIVE fracNew(den OF a, num OF a).
+END FUNCTION.
+
+DEFINE FUNCTION fracCompare TAKING a AS Frac AND b AS Frac GIVING Int.
+    LET left BE num OF a TIMES den OF b.
+    LET right BE num OF b TIMES den OF a.
+    IF left IS LESS THAN right THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF left IS GREATER THAN right THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE 0.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fracEq TAKING a AS Frac AND b AS Frac GIVING Bool.
+    GIVE fracCompare(a, b) IS EQUAL TO 0.
+END FUNCTION.
+
+DEFINE FUNCTION fracLt TAKING a AS Frac AND b AS Frac GIVING Bool.
+    GIVE fracCompare(a, b) IS LESS THAN 0.
+END FUNCTION.
+
+DEFINE FUNCTION fracLe TAKING a AS Frac AND b AS Frac GIVING Bool.
+    GIVE fracCompare(a, b) IS AT MOST 0.
+END FUNCTION.
+
+DEFINE FUNCTION fracGt TAKING a AS Frac AND b AS Frac GIVING Bool.
+    GIVE fracCompare(a, b) IS GREATER THAN 0.
+END FUNCTION.
+
+DEFINE FUNCTION fracGe TAKING a AS Frac AND b AS Frac GIVING Bool.
+    GIVE fracCompare(a, b) IS AT LEAST 0.
+END FUNCTION.
+
+DEFINE FUNCTION fracToFloat TAKING a AS Frac GIVING Float.
+    GIVE intToFloat(num OF a) DIVIDED BY intToFloat(den OF a).
+END FUNCTION.

@@ -1,0 +1,5 @@
+name: fractions
+license: AGPL-3.0-or-later
+entry: fractions.fr
+sources: fractions.fr
+description: exact rational arithmetic with parsing, normalization, comparisons, and conversion
