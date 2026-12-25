@@ -97,3 +97,4 @@ copied from them:
 - binascii: inspired by Python binascii/zlib (PSF-2.0) and standard CRC-32/Adler-32 checksums
 - hashlib: inspired by Python hashlib (PSF-2.0) and the FIPS 180-4 SHA-256 specification
 - hmac: inspired by Python hmac (PSF-2.0) and RFC 2104 HMAC-SHA256
+- codecs: inspired by Python codecs (PSF-2.0) and the UTF-8 encoding standard

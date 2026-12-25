@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// codecs - UTF-8 encoding/decoding and ROT13 helpers in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. codecs.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION codecsIsCont TAKING b AS Int GIVING Bool.
+    GIVE b IS AT LEAST 128 AND b IS AT MOST 191.
+END FUNCTION.
+
+DEFINE FUNCTION codecsUtf8CharBytes TAKING cp AS Int GIVING List<Int>.
+    IF cp IS LESS THAN 0 OR cp IS GREATER THAN 1114111 OR (cp IS AT LEAST 55296 AND cp IS AT
+        MOST 57343) THEN
+        GIVE error("codecs: invalid Unicode code point").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF cp IS AT MOST 127 THEN
+        GIVE [cp].
+    OTHERWISE
+    IF cp IS AT MOST 2047 THEN
+        GIVE [192 PLUS cp DIVIDED BY 64, 128 PLUS cp MODULO 64].
+    OTHERWISE
+    IF cp IS AT MOST 65535 THEN
+        GIVE [224 PLUS cp DIVIDED BY 4096, 128 PLUS (cp DIVIDED BY 64) MODULO 64, 128 PLUS cp
+            MODULO 64].
+    OTHERWISE
+        GIVE [240 PLUS cp DIVIDED BY 262144, 128 PLUS (cp DIVIDED BY 4096) MODULO 64, 128 PLUS
+            (cp DIVIDED BY 64) MODULO 64, 128 PLUS cp MODULO 64].
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION codecsUtf8EncodeLoop TAKING cs AS List<String> AND acc AS List<Int> GIVING
+    List<Int>.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            LET bytes BE codecsUtf8CharBytes(charCode(c)).
+            GIVE codecsUtf8EncodeLoop(rest, append(acc, bytes)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION codecsUtf8Encode TAKING s AS String GIVING List<Int>.
+    GIVE codecsUtf8EncodeLoop(strChars(s), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION codecsUtf8ByteLengthLoop TAKING cs AS List<String> AND acc AS Int GIVING Int.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            LET n BE length(codecsUtf8CharBytes(charCode(c))).
+            GIVE codecsUtf8ByteLengthLoop(rest, acc PLUS n).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION codecsUtf8ByteLength TAKING s AS String GIVING Int.
+    GIVE codecsUtf8ByteLengthLoop(strChars(s), 0).
+END FUNCTION.
+
+DEFINE FUNCTION codecsAllCont3 TAKING a AS Int AND b AS Int AND c AS Int GIVING Bool.
+    GIVE codecsIsCont(a) AND codecsIsCont(b) AND codecsIsCont(c).
+END FUNCTION.
+
+DEFINE FUNCTION codecsDecode2 TAKING b0 AS Int AND rest AS List<Int> AND acc AS String GIVING
+    Option<String>.
+    CONSIDER rest
+        WHEN Cons(b1, rest1)
+            IF codecsIsCont(b1) THEN
+                LET cp BE (b0 MINUS 192) TIMES 64 PLUS (b1 MINUS 128).
+                GIVE codecsUtf8DecodeLoop(rest1, acc JOINED WITH charFromCode(cp)).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        WHEN []
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION codecsDecode3 TAKING b0 AS Int AND rest AS List<Int> AND acc AS String GIVING
+    Option<String>.
+    CONSIDER rest
+        WHEN Cons(b1, rest1)
+            CONSIDER rest1
+                WHEN Cons(b2, rest2)
+                    IF codecsIsCont(b1) AND codecsIsCont(b2) THEN
+                        LET cp0 BE (b0 MINUS 224) TIMES 4096.
+                        LET cp1 BE (b1 MINUS 128) TIMES 64 PLUS (b2 MINUS 128).
+                        LET cp BE cp0 PLUS cp1.
+                        IF cp IS LESS THAN 2048 OR (cp IS AT LEAST 55296 AND cp IS AT MOST 57343)
+                            THEN
+                            GIVE None.
+                        OTHERWISE
+                            GIVE codecsUtf8DecodeLoop(rest2, acc JOINED WITH charFromCode(cp)).
+                        END IF.
+                    OTHERWISE
+                        GIVE None.
+                    END IF.
+                WHEN []
+                    GIVE None.
+            END CONSIDER.
+        WHEN []
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION codecsDecode4 TAKING b0 AS Int AND rest AS List<Int> AND acc AS String GIVING
+    Option<String>.
+    CONSIDER rest
+        WHEN Cons(b1, rest1)
+            CONSIDER rest1
+                WHEN Cons(b2, rest2)
+                    CONSIDER rest2
+                        WHEN Cons(b3, rest3)
+                            IF codecsAllCont3(b1, b2, b3) THEN
+                                LET cp0 BE (b0 MINUS 240) TIMES 262144.
+                                LET cp1 BE (b1 MINUS 128) TIMES 4096.
+                                LET cp2 BE (b2 MINUS 128) TIMES 64 PLUS (b3 MINUS 128).
+                                LET cp BE cp0 PLUS cp1 PLUS cp2.
+                                IF cp IS LESS THAN 65536 OR cp IS GREATER THAN 1114111 THEN
+                                    GIVE None.
+                                OTHERWISE
+                                    GIVE codecsUtf8DecodeLoop(rest3, acc JOINED WITH
+                                        charFromCode(cp)).
+                                END IF.
+                            OTHERWISE
+                                GIVE None.
+                            END IF.
+                        WHEN []
+                            GIVE None.
+                    END CONSIDER.
+                WHEN []
+                    GIVE None.
+            END CONSIDER.
+        WHEN []
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION codecsUtf8DecodeLoop TAKING bytes AS List<Int> AND acc AS String GIVING
+    Option<String>.
+    CONSIDER bytes
+        WHEN []
+            GIVE Some(acc).
+        WHEN Cons(b0, rest0)
+            IF b0 IS LESS THAN 128 THEN
+                GIVE codecsUtf8DecodeLoop(rest0, acc JOINED WITH charFromCode(b0)).
+            OTHERWISE
+            IF b0 IS AT LEAST 194 AND b0 IS AT MOST 223 THEN
+                GIVE codecsDecode2(b0, rest0, acc).
+            OTHERWISE
+            IF b0 IS AT LEAST 224 AND b0 IS AT MOST 239 THEN
+                GIVE codecsDecode3(b0, rest0, acc).
+            OTHERWISE
+            IF b0 IS AT LEAST 240 AND b0 IS AT MOST 244 THEN
+                GIVE codecsDecode4(b0, rest0, acc).
+            OTHERWISE
+                GIVE None.
+            END IF.
+            END IF.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION codecsTryUtf8Decode TAKING bytes AS List<Int> GIVING Option<String>.
+    IF NOT all(WITH b AS Int GIVE b IS AT LEAST 0 AND b IS AT MOST 255, bytes) THEN
+        GIVE None.
+    OTHERWISE
+        GIVE codecsUtf8DecodeLoop(bytes, "").
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION codecsUtf8Decode TAKING bytes AS List<Int> GIVING String.
+    CONSIDER codecsTryUtf8Decode(bytes)
+        WHEN Some(s)
+            GIVE s.
+        WHEN None
+            GIVE error("codecs: invalid UTF-8 byte sequence").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION codecsRot13Char TAKING c AS String GIVING String.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE charFromCode(((n MINUS 65 PLUS 13) MODULO 26) PLUS 65).
+    OTHERWISE
+    IF n IS AT LEAST 97 AND n IS AT MOST 122 THEN
+        GIVE charFromCode(((n MINUS 97 PLUS 13) MODULO 26) PLUS 97).
+    OTHERWISE
+        GIVE c.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION codecsRot13Loop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            GIVE codecsRot13Loop(rest, acc JOINED WITH codecsRot13Char(c)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION codecsRot13 TAKING s AS String GIVING String.
+    GIVE codecsRot13Loop(strChars(s), "").
+END FUNCTION.

@@ -1,0 +1,5 @@
+name: codecs
+license: AGPL-3.0-or-later
+entry: codecs.fr
+sources: codecs.fr
+description: UTF-8 encoding/decoding, UTF-8 byte lengths, and ROT13 text transforms

@@ -99,6 +99,7 @@ Container tooling:
 - `binascii` - hex encoding/decoding, CRC-32, and Adler-32 checksums for ASCII strings
 - `hashlib` - SHA-256 digest bytes, binary digests, and hex digests for ASCII strings and byte lists
 - `hmac` - HMAC-SHA256 over byte lists and strings, hex digests, and constant-time comparison
+- `codecs` - UTF-8 encoding/decoding, UTF-8 byte lengths, and ROT13 text transforms
 
 ## Install
 
