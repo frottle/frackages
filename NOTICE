@@ -105,3 +105,4 @@ copied from them:
 - answers: port of matura.lol/search_matugen answer key extraction and lookup rules (AGPL-3.0-or-later)
 - jev: port of matura.lol/search_matugen Jev tag flattening, vectors, and grouping rules (AGPL-3.0-or-later)
 - sections: port of matura.lol/search_matugen task marker detection and section slicing (AGPL-3.0-or-later)
+- matching: port of matura.lol/search_matugen Meilisearch-style typo tiers and frequency ordering (AGPL-3.0-or-later)

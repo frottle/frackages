@@ -1,0 +1,5 @@
+name: matching
+license: AGPL-3.0-or-later
+entry: matching.fr
+sources: matching.fr
+description: Meilisearch-style typo tolerance tiers and frequency-based relaxed attempt ordering

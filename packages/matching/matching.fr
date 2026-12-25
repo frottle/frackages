@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// matching - Meilisearch-style typo tiers and frequency-based attempt ordering.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. matching.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD MatchAttempt WITH
+    conditions AS List<String>,
+    coverage AS List<String>,
+    values AS List<String>,
+    rank_tsq AS String
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION matchingStrategies GIVING List<String>.
+    GIVE ["last", "all", "frequency"].
+END FUNCTION.
+
+DEFINE FUNCTION matchingTypoBudget TAKING token AS String AND oneMin AS Int AND twoMin AS Int
+    GIVING Int.
+    LET n BE strLength(token).
+    IF n IS LESS THAN oneMin THEN
+        GIVE 0.
+    OTHERWISE
+    IF n IS LESS THAN twoMin THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE 2.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matchingListContains TAKING xs AS List<String> AND s AS String GIVING Bool.
+    GIVE elem(s, xs).
+END FUNCTION.
+
+DEFINE FUNCTION matchingFreqGet TAKING freqs AS List<(String, Int)> AND key AS String GIVING Int.
+    CONSIDER freqs
+        WHEN []
+            GIVE 0.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE v.
+            OTHERWISE
+                GIVE matchingFreqGet(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matchingDroppedLoop TAKING wanted AS List<String> AND coverage AS List<String>
+    AND freqs AS List<(String, Int)> AND sum AS Int AND anyDropped AS Bool GIVING (Int, Bool).
+    CONSIDER wanted
+        WHEN []
+            GIVE (sum, anyDropped).
+        WHEN Cons(t, rest)
+            IF matchingListContains(coverage, t) THEN
+                GIVE matchingDroppedLoop(rest, coverage, freqs, sum, anyDropped).
+            OTHERWISE
+                GIVE matchingDroppedLoop(rest, coverage, freqs, sum PLUS matchingFreqGet(freqs, t),
+                    TRUE).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matchingAttemptKey TAKING attempt AS MatchAttempt AND wanted AS List<String> AND
+    freqs AS List<(String, Int)> AND index AS Int GIVING (Int, Int, Int).
+    CONSIDER matchingDroppedLoop(wanted, coverage OF attempt, freqs, 0, FALSE)
+        WHEN (sum, anyDropped)
+            IF anyDropped THEN
+                GIVE (1, NEGATIVE sum, index).
+            OTHERWISE
+                GIVE (0, 0, index).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matchingKeyBefore TAKING a AS (Int, Int, Int) AND b AS (Int, Int, Int) GIVING
+    Bool.
+    CONSIDER a
+        WHEN (g1, k1, i1)
+            CONSIDER b
+                WHEN (g2, k2, i2)
+                    IF g1 IS NOT EQUAL TO g2 THEN
+                        GIVE g1 IS LESS THAN g2.
+                    OTHERWISE
+                    IF k1 IS NOT EQUAL TO k2 THEN
+                        GIVE k1 IS LESS THAN k2.
+                    OTHERWISE
+                        GIVE i1 IS LESS THAN i2.
+                    END IF.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matchingInsertKey TAKING key AS (Int, Int, Int) AND attempt AS MatchAttempt AND
+    sorted AS List<((Int, Int, Int), MatchAttempt)> GIVING List<((Int, Int, Int), MatchAttempt)>.
+    CONSIDER sorted
+        WHEN []
+            GIVE [(key, attempt)].
+        WHEN Cons((k, a), rest)
+            IF matchingKeyBefore(key, k) THEN
+                GIVE Cons((key, attempt), sorted).
+            OTHERWISE
+                GIVE Cons((k, a), matchingInsertKey(key, attempt, rest)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matchingOrderedLoop TAKING attempts AS List<MatchAttempt> AND wanted AS List<String>
+    AND freqs AS List<(String, Int)> AND index AS Int AND sorted AS
+    List<((Int, Int, Int), MatchAttempt)> GIVING List<((Int, Int, Int), MatchAttempt)>.
+    CONSIDER attempts
+        WHEN []
+            GIVE sorted.
+        WHEN Cons(a, rest)
+            LET key BE matchingAttemptKey(a, wanted, freqs, index).
+            GIVE matchingOrderedLoop(rest, wanted, freqs, index PLUS 1, matchingInsertKey(key, a,
+                sorted)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matchingUnwrap TAKING sorted AS List<((Int, Int, Int), MatchAttempt)> GIVING
+    List<MatchAttempt>.
+    CONSIDER sorted
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, a), rest)
+            GIVE Cons(a, matchingUnwrap(rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matchingOrderByFrequency TAKING attempts AS List<MatchAttempt> AND textTokens AS
+    List<String> AND freqs AS List<(String, Int)> GIVING List<MatchAttempt>.
+    IF length(textTokens) IS EQUAL TO 0 OR length(attempts) IS LESS THAN 2 THEN
+        GIVE attempts.
+    OTHERWISE
+        GIVE matchingUnwrap(matchingOrderedLoop(attempts, textTokens, freqs, 0, Nil)).
+    END IF.
+END FUNCTION.

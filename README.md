@@ -104,6 +104,7 @@ Container tooling:
 - `answers` - answer-key letter extraction (single, numbered, compact T/F, choice lists, combos, `lub` alternatives) and parent/Z-number lookup fallback
 - `jev` - Jev typed answer flattening, capability vectors, stable grouping, and topic criteria
 - `sections` - task marker detection (Zadanie/Temat/Task/przykładowe/bare/Arkusz), points parsing, and page/line section slicing with ruled-space cropping
+- `matching` - Meilisearch-style typo tolerance tiers and frequency-based relaxed attempt ordering
 
 ## Install
 
