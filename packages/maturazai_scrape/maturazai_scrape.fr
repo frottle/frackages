@@ -1,0 +1,867 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// maturazai_scrape - question normalization, Polish flattening, and embedded arkusze parsing.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. maturazai_scrape.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "normalize".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION msBase GIVING String.
+    GIVE "https://maturazai.pl".
+END FUNCTION.
+
+DEFINE FUNCTION msUserAgent GIVING String.
+    GIVE "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0".
+END FUNCTION.
+
+DEFINE FUNCTION msClosedHints GIVING List<String>.
+    GIVE ["zamkni", "abcd", "wybor", "prawda", "falsz", "true", "false", "tf", "pf", "vf", "dd",
+        "matching", "dopasowan", "przypisywan"].
+END FUNCTION.
+
+DEFINE FUNCTION msFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE msFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msTrim TAKING s AS String GIVING String.
+    GIVE normalizeTrim(s).
+END FUNCTION.
+
+DEFINE FUNCTION msLowerAscii TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF charCode(c) IS AT LEAST 65 AND
+        charCode(c) IS AT MOST 90 THEN acc JOINED WITH charFromCode(charCode(c) PLUS 32) OTHERWISE
+        acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION msScalarText TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN JInt(n)
+            GIVE intToStr(n).
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN JBool(b)
+            GIVE IF b THEN "True" OTHERWISE "False" END IF.
+        WHEN JNull
+            GIVE "".
+        WHEN ANY
+            GIVE renderJson(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msFieldValue TAKING q AS JValue AND key AS String GIVING JValue.
+    CONSIDER getField(q, key)
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msFieldText TAKING q AS JValue AND key AS String GIVING String.
+    GIVE msScalarText(msFieldValue(q, key)).
+END FUNCTION.
+
+DEFINE FUNCTION msCleanStr TAKING s AS String GIVING Option<String>.
+    LET out BE normalizeCleanDisplay(s).
+    IF strLength(out) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(out).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msCleanValue TAKING v AS JValue GIVING Option<String>.
+    CONSIDER v
+        WHEN JNull
+            GIVE None.
+        WHEN ANY
+            GIVE msCleanStr(msScalarText(v)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msFieldClean TAKING q AS JValue AND key AS String GIVING Option<String>.
+    GIVE msCleanValue(msFieldValue(q, key)).
+END FUNCTION.
+
+DEFINE FUNCTION msOrField TAKING q AS JValue AND first AS String AND second AS String GIVING JValue.
+    CONSIDER getField(q, first)
+        WHEN Some(JStr(s))
+            IF strLength(s) IS GREATER THAN 0 THEN
+                GIVE JStr(s).
+            OTHERWISE
+                GIVE msFieldValue(q, second).
+            END IF.
+        WHEN Some(JNull)
+            GIVE msFieldValue(q, second).
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE msFieldValue(q, second).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msOrFieldClean TAKING q AS JValue AND first AS String AND second AS String GIVING
+    Option<String>.
+    GIVE msCleanValue(msOrField(q, first, second)).
+END FUNCTION.
+
+DEFINE FUNCTION msJoinOpts TAKING parts AS List<Option<String>> GIVING Option<String>.
+    LET chunks BE filter(WITH p AS Option<String> GIVE p IS NOT EQUAL TO None, parts).
+    LET texts BE map(WITH p AS Option<String> GIVE CONSIDER p WHEN Some(s) GIVE s WHEN None GIVE ""
+        END CONSIDER, chunks).
+    IF length(texts) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(msJoinDoubleNewline(texts)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msJoinDoubleNewline TAKING texts AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND t AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN t
+        OTHERWISE acc JOINED WITH "\n\n" JOINED WITH t END IF, "", arrayNew(texts)).
+END FUNCTION.
+
+DEFINE FUNCTION msJoinFields TAKING q AS JValue AND keys AS List<String> GIVING Option<String>.
+    GIVE msJoinOpts(map(WITH k AS String GIVE msFieldClean(q, k), keys)).
+END FUNCTION.
+
+DEFINE FUNCTION msNumber TAKING q AS JValue GIVING String.
+    LET raw BE CONSIDER getField(q, "numer")
+        WHEN Some(JNull)
+            GIVE msFieldValue(q, "_nr")
+        WHEN Some(v)
+            GIVE v
+        WHEN None
+            GIVE msFieldValue(q, "_nr")
+    END CONSIDER.
+    GIVE msRstripDots(msTrim(msScalarText(raw))).
+END FUNCTION.
+
+DEFINE FUNCTION msRstripDots TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS GREATER THAN 0 AND strSlice(s, n MINUS 1, n) IS EQUAL TO "." THEN
+        GIVE msRstripDots(strSlice(s, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msParseIntStr TAKING s AS String GIVING Option<Int>.
+    LET t BE msTrim(s).
+    IF strLength(t) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET neg BE strStartsWith(t, "-").
+        LET digits BE IF neg THEN strSlice(t, 1, strLength(t)) OTHERWISE t END IF.
+        IF strLength(digits) IS EQUAL TO 0 OR NOT all(WITH c AS String GIVE charCode(c) IS AT LEAST
+            48 AND charCode(c) IS AT MOST 57, strChars(digits)) THEN
+            GIVE None.
+        OTHERWISE
+            LET n BE strToInt(digits).
+            GIVE Some(IF neg THEN 0 MINUS n OTHERWISE n END IF).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msIntOpt TAKING v AS JValue GIVING Option<Int>.
+    CONSIDER v
+        WHEN JInt(n)
+            GIVE Some(n).
+        WHEN JNum(f)
+            GIVE Some(floatToInt(f)).
+        WHEN JStr(s)
+            GIVE msParseIntStr(s).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msPointsLoop TAKING q AS JValue AND keys AS List<String> GIVING Option<Int>.
+    CONSIDER keys
+        WHEN []
+            GIVE None.
+        WHEN Cons(key, rest)
+            CONSIDER getField(q, key)
+                WHEN Some(JNull)
+                    GIVE msPointsLoop(q, rest).
+                WHEN Some(v)
+                    CONSIDER msIntOpt(v)
+                        WHEN Some(n)
+                            GIVE Some(n).
+                        WHEN None
+                            GIVE msPointsLoop(q, rest).
+                    END CONSIDER.
+                WHEN None
+                    GIVE msPointsLoop(q, rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msPoints TAKING q AS JValue GIVING Option<Int>.
+    GIVE msPointsLoop(q, ["punkty", "punkty_ai", "punktow"]).
+END FUNCTION.
+
+DEFINE FUNCTION msPtypeOfValue TAKING v AS JValue GIVING String.
+    LET blob BE msLowerAscii(msScalarText(v)).
+    IF any(WITH h AS String GIVE strContains(blob, h), msClosedHints()) THEN
+        GIVE "closed".
+    OTHERWISE
+        GIVE "open".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msPtypeOf TAKING q AS JValue GIVING String.
+    GIVE msPtypeOfValue(msFieldValue(q, "typ")).
+END FUNCTION.
+
+DEFINE FUNCTION msMathText TAKING q AS JValue GIVING Option<String>.
+    LET textOpt BE msJoinOpts([msOrFieldClean(q, "pytanie", "pytanie_ai"), msOrFieldClean(q,
+        "pytanie_rysunek_TXT", "pytanie_rysunek"), msOrFieldClean(q, "pytanie_dalsza_czesc_TXT",
+        "pytanie_dalsza_czesc")]).
+    LET options BE msMathOptions(q).
+    CONSIDER options
+        WHEN None
+            GIVE textOpt.
+        WHEN Some(optText)
+            GIVE msJoinOpts([textOpt, Some(optText)]).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msMathOptions TAKING q AS JValue GIVING Option<String>.
+    LET items BE msOptionLines(q, ["A", "B", "C", "D"], Nil).
+    IF length(items) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(msJoinNewline(items)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msOptionLines TAKING q AS JValue AND letters AS List<String> AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER letters
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(letter, rest)
+            CONSIDER msOrFieldClean(q, letter JOINED WITH "_TXT", letter)
+                WHEN Some(value)
+                    GIVE msOptionLines(q, rest, Cons(letter JOINED WITH ". " JOINED WITH value,
+                        acc)).
+                WHEN None
+                    GIVE msOptionLines(q, rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msNewOptions TAKING q AS JValue GIVING Option<String>.
+    LET items BE msOptionLines(q, ["A", "B", "C", "D", "E", "F"], Nil).
+    IF length(items) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(msJoinNewline(items)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msJoinNewline TAKING xs AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND x AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN x
+        OTHERWISE acc JOINED WITH "\n" JOINED WITH x END IF, "", arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION msMathSolution TAKING q AS JValue GIVING Option<String>.
+    GIVE msJoinOpts([msOrFieldClean(q, "claude_rozwiazanie_sonnet_txt",
+        "claude_rozwiazanie_sonnet"), msOrFieldClean(q, "claude_rozwiazanie_opus_TXT",
+        "claude_rozwiazanie_opus"), msFieldClean(q, "ai_rozwiazanie")]).
+END FUNCTION.
+
+DEFINE FUNCTION msHasMathChoice TAKING q AS JValue AND letters AS List<String> GIVING Bool.
+    CONSIDER letters
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(letter, rest)
+            CONSIDER getField(q, letter)
+                WHEN Some(JStr(s))
+                    IF strLength(s) IS GREATER THAN 0 THEN
+                        GIVE TRUE.
+                    OTHERWISE
+                        GIVE msHasMathChoice(q, rest).
+                    END IF.
+                WHEN Some(JNull)
+                    GIVE msHasMathChoice(q, rest).
+                WHEN Some(ANY)
+                    GIVE TRUE.
+                WHEN None
+                    GIVE msHasMathChoice(q, rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msMathAnswer TAKING q AS JValue GIVING Option<String>.
+    IF NOT msHasMathChoice(q, ["A", "B", "C", "D"]) THEN
+        GIVE None.
+    OTHERWISE
+        LET value BE msOrField(q, "poprawna_TXT", "poprawna").
+        GIVE msLeadingLetter(value, ["A", "B", "C", "D"]).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msLeadingLetter TAKING v AS JValue AND letters AS List<String> GIVING
+    Option<String>.
+    LET text BE msTrimLeftSpaces(msScalarText(v)).
+    IF strLength(text) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET c BE strSlice(text, 0, 1).
+        IF elem(c, letters) AND (strLength(text) IS EQUAL TO 1 OR NOT msIsWordChar(
+            strSlice(text, 1, 2))) THEN
+            GIVE Some(c).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msTrimLeftSpaces TAKING s AS String GIVING String.
+    IF strLength(s) IS GREATER THAN 0 AND (strSlice(s, 0, 1) IS EQUAL TO " " OR strSlice(s, 0, 1)
+        IS EQUAL TO "\t" OR strSlice(s, 0, 1) IS EQUAL TO "\n") THEN
+        GIVE msTrimLeftSpaces(strSlice(s, 1, strLength(s))).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msIsWordChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 65 AND n IS AT MOST 90) OR
+        (n IS AT LEAST 97 AND n IS AT MOST 122) OR n IS EQUAL TO 95.
+END FUNCTION.
+
+DEFINE FUNCTION msNewText TAKING q AS JValue GIVING Option<String>.
+    LET statements BE msStatements(q).
+    LET table BE msTable(q).
+    LET options BE msNewOptions(q).
+    GIVE msJoinOpts([msFieldClean(q, "parent_informacja"), msFieldClean(q, "parent_zrodlo_tekst"),
+        msFieldClean(q, "naglowek_kontekst"), msFieldClean(q, "tresc"), msFieldClean(q,
+        "szablon_zdania"), statements, table, options]).
+END FUNCTION.
+
+DEFINE FUNCTION msStatements TAKING q AS JValue GIVING Option<String>.
+    LET chosen BE msFirstNonEmpty(q, ["stwierdzenia", "stwierdzenia_tf", "zdania_z_wyborem"]).
+    CONSIDER chosen
+        WHEN JArr(items)
+            LET lines BE map(WITH item AS JValue GIVE msScalarText(item), items).
+            IF length(lines) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some(msJoinNewline(lines)).
+            END IF.
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msFirstNonEmpty TAKING q AS JValue AND keys AS List<String> GIVING JValue.
+    CONSIDER keys
+        WHEN []
+            GIVE JNull.
+        WHEN Cons(key, rest)
+            CONSIDER getField(q, key)
+                WHEN Some(JArr(items))
+                    IF length(items) IS GREATER THAN 0 THEN
+                        GIVE JArr(items).
+                    OTHERWISE
+                        GIVE msFirstNonEmpty(q, rest).
+                    END IF.
+                WHEN ANY
+                    GIVE msFirstNonEmpty(q, rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msRawStr TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN JInt(n)
+            GIVE intToStr(n).
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN JNull
+            GIVE "None".
+        WHEN ANY
+            GIVE renderJson(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msJoinRawSep TAKING items AS List<JValue> AND sep AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND item AS JValue GIVE IF strLength(acc) IS EQUAL TO 0 THEN
+        msRawStr(item) OTHERWISE acc JOINED WITH sep JOINED WITH msRawStr(item) END IF, "",
+        arrayNew(items)).
+END FUNCTION.
+
+DEFINE FUNCTION msTable TAKING q AS JValue GIVING Option<String>.
+    CONSIDER getField(q, "tabela_wiersze")
+        WHEN Some(JArr(rows))
+            CONSIDER getField(q, "tabela_naglowki")
+                WHEN Some(JArr(headers))
+                    IF length(rows) IS EQUAL TO 0 OR length(headers) IS EQUAL TO 0 THEN
+                        GIVE None.
+                    OTHERWISE
+                        LET header BE msJoinRawSep(headers, " | ").
+                        LET bodyLines BE map(WITH row AS JValue GIVE msJoinRawSep(msRowItems(row),
+                            " | "), rows).
+                        GIVE Some(header JOINED WITH "\n" JOINED WITH msJoinNewline(bodyLines)).
+                    END IF.
+                WHEN ANY
+                    GIVE None.
+            END CONSIDER.
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msRowItems TAKING row AS JValue GIVING List<JValue>.
+    CONSIDER row
+        WHEN JArr(items)
+            GIVE items.
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msNewSolution TAKING q AS JValue GIVING Option<String>.
+    GIVE msJoinOpts([msFieldClean(q, "claude_rozwiazanie_sonnet_txt"), msFieldClean(q,
+        "claude_rozwiazanie_opus_TXT")]).
+END FUNCTION.
+
+DEFINE FUNCTION msKeyLetter TAKING text AS String GIVING Option<String>.
+    LET eq BE msFindSub(text, "=", 0).
+    IF eq IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET i BE msSkipSpaces(text, eq PLUS 1).
+        IF i IS LESS THAN strLength(text) THEN
+            LET c BE strSlice(text, i, i PLUS 1).
+            LET after BE strSlice(text, i PLUS 1, i PLUS 2).
+            IF elem(c, ["A", "B", "C", "D", "E", "F"]) AND (i PLUS 1 IS AT LEAST strLength(text)
+                OR after IS EQUAL TO "." OR after IS EQUAL TO " " OR after IS EQUAL TO "\t") THEN
+                GIVE Some(c).
+            OTHERWISE
+                GIVE msKeyLetter(strSlice(text, eq PLUS 1, strLength(text))).
+            END IF.
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msSkipSpaces TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO " " OR strSlice(s, i, i PLUS 1) IS EQUAL TO "\t" THEN
+        GIVE msSkipSpaces(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msMdAnswer TAKING solution AS String GIVING Option<String>.
+    LET pos BE msMdAnswerStart(solution).
+    IF pos IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET lineEnd BE msLineEnd(solution, pos).
+        LET segment BE strSlice(solution, pos, lineEnd).
+        LET colon BE msFindSub(segment, ":", 0).
+        IF colon IS LESS THAN 0 THEN
+            GIVE None.
+        OTHERWISE
+            LET j BE msSkipMarkers(segment, colon PLUS 1).
+            IF j IS LESS THAN strLength(segment) THEN
+                LET c BE strSlice(segment, j, j PLUS 1).
+                IF elem(c, ["A", "B", "C", "D", "E", "F"]) AND (j PLUS 1 IS AT LEAST strLength(
+                    segment) OR NOT msIsWordChar(strSlice(segment, j PLUS 1, j PLUS 2))) THEN
+                    GIVE Some(c).
+                OTHERWISE
+                    GIVE None.
+                END IF.
+            OTHERWISE
+                GIVE None.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msMdAnswerStart TAKING s AS String GIVING Int.
+    LET p1 BE msFindSub(s, "Poprawna odpowied", 0).
+    IF p1 IS GREATER THAN OR EQUAL TO 0 THEN
+        GIVE p1.
+    OTHERWISE
+        GIVE msFindSub(s, "Odpowied", 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msLineEnd TAKING s AS String AND i AS Int GIVING Int.
+    LET nl BE msFindSub(s, "\n", i).
+    IF nl IS LESS THAN 0 THEN
+        GIVE strLength(s).
+    OTHERWISE
+        GIVE nl.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msSkipMarkers TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "*" THEN
+            GIVE msSkipMarkers(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msNewAnswer TAKING q AS JValue GIVING Option<String>.
+    LET rubrics BE msFieldText(q, "_klucz_cke").
+    CONSIDER msKeyLetter(rubrics)
+        WHEN Some(letter)
+            GIVE Some(letter).
+        WHEN None
+            GIVE msMdAnswer(msFieldText(q, "claude_rozwiazanie_sonnet_txt")).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msOptJStr TAKING value AS Option<String> GIVING JValue.
+    CONSIDER value
+        WHEN Some(s)
+            GIVE JStr(s).
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msOptJInt TAKING value AS Option<Int> GIVING JValue.
+    CONSIDER value
+        WHEN Some(n)
+            GIVE JInt(n).
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msNormalizeQuestion TAKING q AS JValue AND subject AS String GIVING
+    Option<JValue>.
+    LET number BE msNumber(q).
+    IF strLength(number) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET ptype BE msPtypeOf(q).
+        LET text BE IF subject IS EQUAL TO "matematyka" THEN msMathText(q) OTHERWISE msNewText(q)
+            END IF.
+        LET solution BE IF subject IS EQUAL TO "matematyka" THEN msMathSolution(q) OTHERWISE
+            msNewSolution(q) END IF.
+        LET answer BE IF subject IS EQUAL TO "matematyka" THEN msMathAnswer(q) OTHERWISE IF ptype
+            IS EQUAL TO "closed" THEN msNewAnswer(q) OTHERWISE None END IF END IF.
+        GIVE Some(JObj([("number", JStr(number)), ("text", msOptJStr(text)), ("answer",
+            msOptJStr(answer)), ("solution", msOptJStr(solution)), ("points",
+            msOptJInt(msPoints(q))), ("ptype", JStr(ptype))])).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msIsObj TAKING v AS JValue GIVING Bool.
+    CONSIDER v
+        WHEN JObj(ANY)
+            GIVE TRUE.
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msObjItems TAKING v AS JValue GIVING List<JValue>.
+    CONSIDER v
+        WHEN JArr(items)
+            GIVE filter(WITH item AS JValue GIVE msIsObj(item), items).
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msIterQuestions TAKING data AS JValue GIVING List<JValue>.
+    CONSIDER getField(data, "pytania")
+        WHEN Some(JArr(items))
+            GIVE filter(WITH q AS JValue GIVE msIsObj(q), items).
+        WHEN ANY
+            GIVE msIterOther(data).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msIterOther TAKING data AS JValue GIVING List<JValue>.
+    CONSIDER data
+        WHEN JObj(fields)
+            LET direct BE append(msObjItems(msFieldValue(data, "zadania")), msObjItems(
+                msFieldValue(data, "pytania"))).
+            LET parts BE msObjItems(msFieldValue(data, "czesci")).
+            GIVE append(direct, msIterParts(parts, Nil)).
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msIterParts TAKING parts AS List<JValue> AND acc AS List<JValue> GIVING
+    List<JValue>.
+    CONSIDER parts
+        WHEN []
+            GIVE acc.
+        WHEN Cons(part, rest)
+            LET more BE append(msObjItems(msFieldValue(part, "zadania")), msObjItems(
+                msFieldValue(part, "pytania"))).
+            GIVE msIterParts(rest, append(acc, more)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msNumberSite TAKING v AS JValue GIVING String.
+    GIVE msRstripDots(msTrim(msScalarText(v))).
+END FUNCTION.
+
+DEFINE FUNCTION msPolskiRecord TAKING zad AS JValue GIVING Option<JValue>.
+    LET number BE msNumberSite(msFieldValue(zad, "numer")).
+    IF strLength(number) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET answerText BE msPolskiAnswerText(msFieldValue(zad, "poprawna_odpowiedz")).
+        LET ai BE msFieldValue(zad, "odpowiedz_ai").
+        LET solution BE msJoinOpts([msAiSolution(ai), answerText]).
+        LET sourceText BE msSourceText(msFieldValue(zad, "tekst_zrodlowy")).
+        LET text BE msJoinOpts([msFieldClean(zad, "polecenie"), msFieldClean(zad, "temat"),
+            sourceText]).
+        GIVE Some(JObj([("number", JStr(number)), ("text", msOptJStr(text)), ("answer", JNull),
+            ("solution", msOptJStr(solution)), ("points", msOptJInt(msPoints(zad))), ("ptype",
+            JStr(msPtypeOf(zad)))])).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msAiSolution TAKING ai AS JValue GIVING Option<String>.
+    CONSIDER ai
+        WHEN JObj(fields)
+            GIVE msFieldClean(ai, "odpowiedz").
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msSourceText TAKING source AS JValue GIVING Option<String>.
+    CONSIDER source
+        WHEN JObj(fields)
+            GIVE msFieldClean(source, "tresc").
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msJoinListLines TAKING v AS JValue AND sep AS String GIVING Option<String>.
+    CONSIDER v
+        WHEN JArr(items)
+            LET lines BE map(WITH item AS JValue GIVE msRawStr(item), items).
+            IF length(lines) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some(msJoinRawList(lines, sep)).
+            END IF.
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msJoinRawList TAKING xs AS List<String> AND sep AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND x AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN x
+        OTHERWISE acc JOINED WITH sep JOINED WITH x END IF, "", arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION msPolskiAnswerText TAKING rubric AS JValue GIVING Option<String>.
+    CONSIDER rubric
+        WHEN JObj(fields)
+            LET hints BE msJoinListLines(msFieldValue(rubric, "wskazowki"), "\n").
+            LET examples BE msJoinListLines(msFieldValue(rubric, "przyklady"), "; ").
+            GIVE msJoinOpts([msFieldClean(rubric, "kryteria"), hints, examples]).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msMetaObj TAKING data AS JValue GIVING JValue.
+    CONSIDER getField(data, "_meta")
+        WHEN Some(JObj(fields))
+            GIVE JObj(fields).
+        WHEN ANY
+            GIVE JObj(Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msNormalizeArkusz TAKING subject AS String AND kod AS String AND data AS JValue
+    GIVING JValue.
+    LET raw BE msIterQuestions(data).
+    LET questions BE IF subject IS EQUAL TO "polski" THEN filterMapPolish(raw, Nil) OTHERWISE
+        filterMapQuestions(raw, subject, Nil) END IF.
+    LET meta BE msMetaObj(data).
+    GIVE JObj([("subject", JStr(subject)), ("kod", JStr(kod)), ("meta", meta), ("questions",
+        JArr(questions))]).
+END FUNCTION.
+
+DEFINE FUNCTION filterMapPolish TAKING raw AS List<JValue> AND acc AS List<JValue> GIVING
+    List<JValue>.
+    CONSIDER raw
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(q, rest)
+            CONSIDER msPolskiRecord(q)
+                WHEN Some(record)
+                    GIVE filterMapPolish(rest, Cons(record, acc)).
+                WHEN None
+                    GIVE filterMapPolish(rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION filterMapQuestions TAKING raw AS List<JValue> AND subject AS String AND acc AS
+    List<JValue> GIVING List<JValue>.
+    CONSIDER raw
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(q, rest)
+            CONSIDER msNormalizeQuestion(q, subject)
+                WHEN Some(record)
+                    GIVE filterMapQuestions(rest, subject, Cons(record, acc)).
+                WHEN None
+                    GIVE filterMapQuestions(rest, subject, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msParseKodValue TAKING obj AS String AND pos AS Int GIVING Option<String>.
+    LET colon BE msFindSub(obj, ":", pos).
+    IF colon IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET i BE msSkipSpaces(obj, colon PLUS 1).
+        IF i IS AT LEAST strLength(obj) THEN
+            GIVE None.
+        OTHERWISE
+            LET c BE strSlice(obj, i, i PLUS 1).
+            IF c IS EQUAL TO charFromCode(39) OR c IS EQUAL TO charFromCode(34) THEN
+                LET end BE msFindSub(obj, c, i PLUS 1).
+                IF end IS LESS THAN 0 THEN
+                    GIVE None.
+                OTHERWISE
+                    GIVE Some(strSlice(obj, i PLUS 1, end)).
+                END IF.
+            OTHERWISE
+                LET end BE msSkipBareValue(obj, i).
+                IF end IS EQUAL TO i THEN
+                    GIVE None.
+                OTHERWISE
+                    GIVE Some(strSlice(obj, i, end)).
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msSkipBareValue TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF msIsWordChar(c) OR c IS EQUAL TO "." OR c IS EQUAL TO "-" THEN
+            GIVE msSkipBareValue(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msEmbeddedKods TAKING html AS String GIVING List<String>.
+    LET start BE msFindSub(html, "ARKUSZE", 0).
+    IF start IS LESS THAN 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        LET eq BE msFindSub(html, "=", start).
+        IF eq IS LESS THAN 0 THEN
+            GIVE Nil.
+        OTHERWISE
+            LET lb BE msFindSub(html, "[", eq).
+            IF lb IS LESS THAN 0 THEN
+                GIVE Nil.
+            OTHERWISE
+                LET end BE msFindSub(html, "\n];", lb).
+                IF end IS LESS THAN 0 THEN
+                    GIVE Nil.
+                OTHERWISE
+                    GIVE msExtractKods(strSlice(html, lb PLUS 1, end), Nil).
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msAddKod TAKING kod AS String AND acc AS List<String> GIVING List<String>.
+    IF strLength(kod) IS GREATER THAN 0 THEN
+        GIVE Cons(kod, acc).
+    OTHERWISE
+        GIVE acc.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msKodField TAKING obj AS String AND kodPos AS Int AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER msParseKodField(obj, kodPos)
+        WHEN Some(kod)
+            GIVE msAddKod(kod, acc).
+        WHEN None
+            GIVE acc.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION msExtractKods TAKING text AS String AND acc AS List<String> GIVING List<String>.
+    LET open BE msFindSub(text, "{", 0).
+    IF open IS LESS THAN 0 THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET close BE msFindSub(text, "}", open).
+        IF close IS LESS THAN 0 THEN
+            GIVE reverse(acc).
+        OTHERWISE
+            LET obj BE strSlice(text, open PLUS 1, close).
+            LET kodPos BE msFindSub(obj, "kod", 0).
+            LET acc2 BE msKodField(obj, kodPos, acc).
+            GIVE msExtractKods(strSlice(text, close PLUS 1, strLength(text)), acc2).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION msParseKodField TAKING obj AS String AND pos AS Int GIVING Option<String>.
+    IF pos IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE msParseKodValue(obj, pos PLUS 3).
+    END IF.
+END FUNCTION.
+

@@ -1,0 +1,6 @@
+name: maturazai_scrape
+license: AGPL-3.0-or-later
+entry: maturazai_scrape.fr
+sources: maturazai_scrape.fr
+deps: json, normalize
+description: question normalization, Polish payload flattening, and embedded arkusze parsing for maturazai

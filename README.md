@@ -138,6 +138,7 @@ Container tooling:
 - `matematykaorg_import` - arkusz slug-to-paper mapping, answer letter routing, paper metadata/categories, and task URLs
 - `pytania_import` - pytania-maturalne subject/level/year/month resolution, topic extraction, ambiguity handling, and enrichment mapping
 - `pytania_scrape` - facet query payload enumeration, result decoding, canonical hit IDs, and topic-merging task aggregation
+- `maturazai_scrape` - math/open question normalization, CKE answer extraction, Polish question flattening, and embedded arkusze code parsing
 
 ## Install
 
