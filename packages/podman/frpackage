@@ -2,5 +2,5 @@ name: podman
 license: AGPL-3.0-or-later
 entry: podman.fr
 sources: podman.fr
-deps: json, hashlib
-description: native Frottle Podman-style OCI engine: reference parsing, image store, container lifecycle, OCI layout load/save, JSON state
+deps: json, hashlib, codecs, url
+description: native Frottle Podman-style OCI engine: reference parsing, registry pull, image store, container lifecycle, OCI layout load/save, JSON state

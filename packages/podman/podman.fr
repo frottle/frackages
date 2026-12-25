@@ -10,6 +10,8 @@ WORKING-STORAGE SECTION.
 
 IMPORT "json".
 IMPORT "hashlib".
+IMPORT "codecs".
+IMPORT "url".
 
 DEFINE RECORD PodmanRef WITH
     registry AS String,
@@ -717,7 +719,7 @@ END FUNCTION.
 DEFINE UNCONFINED FUNCTION podmanUsage GIVING Unit.
     PERFORM println("podman (Frottle native OCI engine)").
     PERFORM println("usage: frottle run podman.fr <command> [args...]").
-    PERFORM println("  images | ps [-a] | inspect ID | version | info").
+    PERFORM println("  images | ps [-a] | inspect ID | version | info | pull IMAGE").
     PERFORM println("  create [--name NAME] IMAGE [CMD...] | run [--name NAME] IMAGE [CMD...]").
     PERFORM println("  start ID | stop ID | rm ID | tag IMAGE NEWREF | rmi IMAGE").
     PERFORM println("  load OCI_LAYOUT_DIR | save IMAGE OCI_LAYOUT_DIR").
@@ -741,6 +743,15 @@ DEFINE UNCONFINED FUNCTION podmanDispatchA TAKING cmd AS String AND rest AS List
         PERFORM podmanCmdPs(podmanLoadState(), rest IS NOT EQUAL TO Nil).
         GIVE TRUE.
     OTHERWISE
+    IF cmd IS EQUAL TO "pull" THEN
+        CONSIDER rest
+            WHEN Cons(img, tail)
+                PERFORM podmanCmdPull(img).
+                GIVE TRUE.
+            WHEN []
+                GIVE error("podman: pull requires an image").
+        END CONSIDER.
+    OTHERWISE
     IF cmd IS EQUAL TO "create" THEN
         PERFORM podmanCmdCreate(podmanRoot(), rest).
         GIVE TRUE.
@@ -757,6 +768,7 @@ DEFINE UNCONFINED FUNCTION podmanDispatchA TAKING cmd AS String AND rest AS List
         END CONSIDER.
     OTHERWISE
         GIVE FALSE.
+    END IF.
     END IF.
     END IF.
     END IF.
@@ -894,4 +906,398 @@ DEFINE UNCONFINED FUNCTION collectArgs TAKING i AS Int AND n AS Int GIVING List<
     OTHERWISE
         GIVE Cons(argAt(i), collectArgs(i PLUS 1, n)).
     END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanByteAtLoop TAKING bytes AS List<Int> AND i AS Int GIVING Int.
+    CONSIDER bytes
+        WHEN []
+            GIVE NEGATIVE 1.
+        WHEN Cons(b, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE b.
+            OTHERWISE
+                GIVE podmanByteAtLoop(rest, i MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanByteAt TAKING bytes AS List<Int> AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+        GIVE podmanByteAtLoop(bytes, i).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanSliceInts TAKING bytes AS List<Int> AND start AS Int AND end AS Int GIVING
+    List<Int>.
+    GIVE arrayToList(arraySlice(arrayNew(bytes), start, end)).
+END FUNCTION.
+
+DEFINE FUNCTION podmanFindHeaderEndLoop TAKING bytes AS List<Int> AND i AS Int GIVING Int.
+    IF i PLUS 3 IS AT LEAST length(bytes) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF podmanByteAt(bytes, i) IS EQUAL TO 13 AND podmanByteAt(bytes, i PLUS 1) IS EQUAL TO 10 AND
+        podmanByteAt(bytes, i PLUS 2) IS EQUAL TO 13 AND podmanByteAt(bytes, i PLUS 3) IS EQUAL TO
+        10 THEN
+        GIVE i.
+    OTHERWISE
+        GIVE podmanFindHeaderEndLoop(bytes, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanDecodeBytes TAKING bytes AS List<Int> GIVING String.
+    CONSIDER codecsTryUtf8Decode(bytes)
+        WHEN Some(s)
+            GIVE s.
+        WHEN None
+            GIVE arrayFold(WITH acc AS String AND b AS Int GIVE acc JOINED WITH charFromCode(b), "",
+                arrayNew(bytes)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanSplitCrlfLoop TAKING s AS String AND start AS Int AND acc AS List<String>
+    GIVING List<String>.
+    LET idx BE podmanFindCharFrom(s, "\r", start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE reverse(Cons(strSlice(s, start, strLength(s)), acc)).
+    OTHERWISE
+    IF idx PLUS 1 IS AT LEAST strLength(s) THEN
+        GIVE reverse(Cons(strSlice(s, start, idx), acc)).
+    OTHERWISE
+        LET next BE idx PLUS 2.
+        GIVE podmanSplitCrlfLoop(s, next, Cons(strSlice(s, start, idx), acc)).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanParseHeaderLine TAKING line AS String GIVING Option<(String, String)>.
+    LET colon BE podmanFindCharFrom(line, ":", 0).
+    IF colon IS AT MOST 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET k BE podmanFoldRepo(strSlice(line, 0, colon)).
+        LET v0 BE strSlice(line, colon PLUS 1, strLength(line)).
+        LET v BE arrayFold(WITH acc AS String AND c AS String GIVE IF acc IS EQUAL TO "" AND (c IS
+            EQUAL TO " " OR c IS EQUAL TO "\t") THEN acc OTHERWISE acc JOINED WITH c END IF, "",
+            arrayNew(strChars(v0))).
+        GIVE Some((k, v)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanParseHeaderLinesLoop TAKING lines AS List<String> AND acc AS
+    List<(String, String)> GIVING List<(String, String)>.
+    CONSIDER lines
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(l, rest)
+            CONSIDER podmanParseHeaderLine(l)
+                WHEN Some(h)
+                    GIVE podmanParseHeaderLinesLoop(rest, Cons(h, acc)).
+                WHEN None
+                    GIVE podmanParseHeaderLinesLoop(rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanStatusFromLine TAKING line AS String GIVING Int.
+    LET parts BE podmanSplitBySpace(line).
+    CONSIDER parts
+        WHEN Cons(proto, Cons(code, rest))
+            GIVE strToInt(code).
+        WHEN ANY
+            GIVE 0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanSplitBySpaceLoop TAKING cs AS List<String> AND cur AS String AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            GIVE reverse(ifEmptyAcc(cur, acc)).
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" THEN
+                IF strLength(cur) IS EQUAL TO 0 THEN
+                    GIVE podmanSplitBySpaceLoop(rest, "", acc).
+                OTHERWISE
+                    GIVE podmanSplitBySpaceLoop(rest, "", Cons(cur, acc)).
+                END IF.
+            OTHERWISE
+                GIVE podmanSplitBySpaceLoop(rest, cur JOINED WITH c, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION ifEmptyAcc TAKING cur AS String AND acc AS List<String> GIVING List<String>.
+    IF strLength(cur) IS EQUAL TO 0 THEN
+        GIVE acc.
+    OTHERWISE
+        GIVE Cons(cur, acc).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanSplitBySpace TAKING s AS String GIVING List<String>.
+    GIVE podmanSplitBySpaceLoop(strChars(s), "", Nil).
+END FUNCTION.
+
+DEFINE FUNCTION podmanHeaderGetLoop TAKING headers AS List<(String, String)> AND name AS String
+    GIVING String.
+    CONSIDER headers
+        WHEN []
+            GIVE "".
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO name THEN
+                GIVE v.
+            OTHERWISE
+                GIVE podmanHeaderGetLoop(rest, name).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanHeaderGet TAKING headers AS List<(String, String)> AND name AS String GIVING
+    String.
+    GIVE podmanHeaderGetLoop(headers, podmanFoldRepo(name)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanHttp TAKING method AS String AND url AS String AND headers AS
+    String AND body AS String GIVING (Int, List<(String, String)>, List<Int>).
+    LET raw BE arrayToList(httpRequestRaw(method, url, headers, body)).
+    LET hend BE podmanFindHeaderEndLoop(raw, 0).
+    IF hend IS LESS THAN 0 THEN
+        GIVE error("podman: malformed HTTP response from " JOINED WITH url).
+    OTHERWISE
+        LET headBytes BE podmanSliceInts(raw, 0, hend).
+        LET bodyBytes BE podmanSliceInts(raw, hend PLUS 4, length(raw)).
+        LET headStr BE podmanDecodeBytes(headBytes).
+        LET lines BE podmanSplitCrlfLoop(headStr, 0, Nil).
+        LET status BE CONSIDER lines WHEN Cons(l, rest) GIVE podmanStatusFromLine(l) WHEN [] GIVE 0
+            END CONSIDER.
+        LET hs BE CONSIDER lines WHEN Cons(l, rest) GIVE podmanParseHeaderLinesLoop(rest, Nil)
+            WHEN [] GIVE Nil END CONSIDER.
+        GIVE (status, hs, bodyBytes).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanAuthParam TAKING challenge AS String AND key AS String GIVING String.
+    LET needle BE key JOINED WITH "=\"".
+    LET idx BE findSub(challenge, needle, 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET start BE idx PLUS strLength(needle).
+        LET end BE podmanFindCharFrom(challenge, "\"", start).
+        IF end IS LESS THAN 0 THEN
+            GIVE "".
+        OTHERWISE
+            GIVE strSlice(challenge, start, end).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanTokenFromJson TAKING v AS JValue GIVING String.
+    CONSIDER getField(v, "token")
+        WHEN Some(JStr(t))
+            GIVE t.
+        WHEN ANY
+            CONSIDER getField(v, "access_token")
+                WHEN Some(JStr(t))
+                    GIVE t.
+                WHEN ANY
+                    GIVE "".
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanFetchToken TAKING challenge AS String GIVING String.
+    LET realm BE podmanAuthParam(challenge, "realm").
+    IF strLength(realm) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET service BE podmanAuthParam(challenge, "service").
+        LET scope BE podmanAuthParam(challenge, "scope").
+        LET url BE realm JOINED WITH "?service=" JOINED WITH percentEncode(service) JOINED WITH
+            "&scope=" JOINED WITH percentEncode(scope).
+        CONSIDER podmanHttp("GET", url, "Accept: application/json", "")
+            WHEN (status, hs, body)
+                IF status IS NOT EQUAL TO 200 THEN
+                    GIVE "".
+                OTHERWISE
+                    LET text BE podmanDecodeBytes(body).
+                    CONSIDER tryParseJson(text)
+                        WHEN Some(v)
+                            GIVE podmanTokenFromJson(v).
+                        WHEN None
+                            GIVE "".
+                    END CONSIDER.
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanRegistryHost TAKING registry AS String GIVING String.
+    IF registry IS EQUAL TO "docker.io" OR registry IS EQUAL TO "index.docker.io" THEN
+        GIVE "registry-1.docker.io".
+    OTHERWISE
+        GIVE registry.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanRegistryScheme TAKING host AS String GIVING String.
+    IF strStartsWith(host, "127.0.0.1") OR strStartsWith(host, "localhost") OR strStartsWith(host,
+        "[::1]") THEN
+        GIVE "http".
+    OTHERWISE
+        GIVE "https".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanRegistryBase TAKING registry AS String GIVING String.
+    LET host BE podmanRegistryHost(registry).
+    GIVE podmanRegistryScheme(host) JOINED WITH "://" JOINED WITH host.
+END FUNCTION.
+
+DEFINE FUNCTION podmanDigestHex TAKING digest AS String GIVING String.
+    IF strStartsWith(digest, "sha256:") THEN
+        GIVE strSlice(digest, 7, strLength(digest)).
+    OTHERWISE
+        GIVE digest.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanDigestOfBytes TAKING bytes AS List<Int> GIVING String.
+    GIVE "sha256:" JOINED WITH hashlibSha256HexFromBytes(bytes).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanStoreBlob TAKING root AS String AND bytes AS List<Int> GIVING
+    String.
+    LET digest BE podmanDigestOfBytes(bytes).
+    LET dir BE root JOINED WITH "/blobs/sha256".
+    PERFORM mkdir(dir).
+    PERFORM writeBytes(dir JOINED WITH "/" JOINED WITH podmanDigestHex(digest), arrayNew(bytes)).
+    GIVE digest.
+END FUNCTION.
+
+DEFINE FUNCTION podmanJsonDescDigest TAKING v AS JValue GIVING String.
+    GIVE podmanFieldStr(v, "digest", "").
+END FUNCTION.
+
+DEFINE FUNCTION podmanJsonDescSize TAKING v AS JValue GIVING Int.
+    GIVE podmanFieldInt(v, "size", 0).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanFetchBlob TAKING root AS String AND base AS String AND repo AS
+    String AND digest AS String AND authHeader AS String GIVING List<Int>.
+    LET url BE base JOINED WITH "/v2/" JOINED WITH repo JOINED WITH "/blobs/" JOINED WITH digest.
+    CONSIDER podmanHttp("GET", url, authHeader, "")
+        WHEN (status, hs, body)
+            IF status IS NOT EQUAL TO 200 THEN
+                GIVE error("podman: blob fetch failed (" JOINED WITH intToStr(status) JOINED WITH
+                    ") for " JOINED WITH digest).
+            OTHERWISE
+                LET actual BE podmanDigestOfBytes(body).
+                IF actual IS NOT EQUAL TO digest THEN
+                    GIVE error("podman: blob digest mismatch for " JOINED WITH digest JOINED WITH
+                        ", got " JOINED WITH actual).
+                OTHERWISE
+                    PERFORM podmanStoreBlob(root, body).
+                    GIVE body.
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanPullManifest TAKING base AS String AND repo AS String AND refPart
+    AS String GIVING (String, List<Int>, String).
+    LET accept BE "Accept: application/vnd.oci.image.manifest.v1+json, "
+        JOINED WITH "application/vnd.docker.distribution.manifest.v2+json".
+    LET url BE base JOINED WITH "/v2/" JOINED WITH repo JOINED WITH "/manifests/" JOINED WITH
+        refPart.
+    CONSIDER podmanHttp("GET", url, accept, "")
+        WHEN (status, hs, body)
+            IF status IS EQUAL TO 401 THEN
+                LET challenge BE podmanHeaderGet(hs, "www-authenticate").
+                LET token BE podmanFetchToken(challenge).
+                IF strLength(token) IS EQUAL TO 0 THEN
+                    GIVE error("podman: registry authentication failed").
+                OTHERWISE
+                    LET hdr BE accept JOINED WITH "\r\nAuthorization: Bearer " JOINED WITH token.
+                    CONSIDER podmanHttp("GET", url, hdr, "")
+                        WHEN (s2, h2, b2)
+                            IF s2 IS NOT EQUAL TO 200 THEN
+                                LET emsg BE "podman: manifest fetch failed (" JOINED WITH
+                                    intToStr(s2) JOINED WITH ")".
+                                GIVE error(emsg).
+                            OTHERWISE
+                                GIVE (hdr, b2, podmanDecodeBytes(b2)).
+                            END IF.
+                    END CONSIDER.
+                END IF.
+            OTHERWISE
+                IF status IS NOT EQUAL TO 200 THEN
+                    GIVE error("podman: manifest fetch failed (" JOINED WITH intToStr(status)
+                        JOINED WITH ")").
+                OTHERWISE
+                    GIVE ("", body, podmanDecodeBytes(body)).
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdPull TAKING rawRef AS String GIVING Unit.
+    CONSIDER podmanParseRef(rawRef)
+        WHEN None
+            GIVE error("podman: invalid image reference `" JOINED WITH rawRef JOINED WITH "`").
+        WHEN Some(ref)
+            LET base BE podmanRegistryBase(registry OF ref).
+            LET repo BE repository OF ref.
+            LET refPart BE IF strLength(digest OF ref) IS GREATER THAN 0 THEN digest OF ref
+                OTHERWISE tag OF ref END IF.
+            CONSIDER podmanPullManifest(base, repo, refPart)
+                WHEN (authHeader, manifestBytes, manifestText)
+                    CONSIDER tryParseJson(manifestText)
+                        WHEN None
+                            GIVE error("podman: invalid manifest JSON from registry").
+                        WHEN Some(manifest)
+                            PERFORM podmanImportPulled(manifest, manifestBytes, ref, base, repo,
+                                authHeader).
+                            GIVE().
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanImportPulled TAKING manifest AS JValue AND manifestBytes AS
+    List<Int> AND ref AS PodmanRef AND base AS String AND repo AS String AND authHeader AS String
+    GIVING Unit.
+    LET manifestDigest BE podmanStoreBlob(podmanRoot(), manifestBytes).
+    CONSIDER getField(manifest, "config")
+        WHEN None
+            GIVE error("podman: manifest missing config").
+        WHEN Some(cfg)
+            LET cfgDigest BE podmanJsonDescDigest(cfg).
+            LET cfgBytes BE podmanFetchBlob(podmanRoot(), base, repo, cfgDigest, authHeader).
+            LET layers0 BE CONSIDER getField(manifest, "layers")
+                WHEN Some(x) GIVE podmanJsonArray(x)
+                WHEN None GIVE Nil END CONSIDER.
+            LET layerBytes BE map(WITH l AS JValue GIVE podmanFetchBlob(podmanRoot(), base, repo,
+                podmanJsonDescDigest(l), authHeader), layers0).
+            LET totalSize BE length(manifestBytes) PLUS length(cfgBytes) PLUS arrayFold(WITH acc AS
+                Int AND bs AS List<Int> GIVE acc PLUS length(bs), 0, arrayNew(layerBytes)).
+            LET mediaType BE podmanFieldStr(manifest, "mediaType",
+                "application/vnd.oci.image.manifest.v1+json").
+            LET canon BE podmanRefString(ref).
+            LET im BE PodmanImage WITH id AS podmanDigestHex(manifestDigest), ref AS canon,
+                digest AS manifestDigest, size AS totalSize, media_type AS mediaType,
+                created AS intToStr(nowNanos()) END WITH.
+            LET st BE podmanLoadState().
+            LET imgs2 BE filter(WITH x AS PodmanImage GIVE ref OF x IS NOT EQUAL TO canon, images OF
+                st).
+            LET st2 BE PodmanState WITH images AS Cons(im, imgs2), containers AS containers OF st,
+                next_id AS next_id OF st END WITH.
+            PERFORM podmanSaveState(st2).
+            PERFORM println(podmanImageLine(im)).
+            GIVE().
+    END CONSIDER.
 END FUNCTION.
