@@ -1,0 +1,6 @@
+name: queue
+license: AGPL-3.0-or-later
+entry: queue.fr
+sources: queue.fr
+deps: deque
+description: persistent FIFO queues with rotation and LIFO stacks built on deque

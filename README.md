@@ -94,6 +94,7 @@ Container tooling:
 - `colorsys` - RGB/HLS/HSV/YIQ color-space conversions and hex color helpers
 - `http` - HTTP status text/class helpers and case-insensitive header parsing/rendering
 - `enum` - named integer enumerations with label/value lookup, case-insensitive parsing, and introspection
+- `queue` - persistent FIFO queues with rotation and LIFO stacks built on `deque`
 
 ## Install
 

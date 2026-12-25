@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// queue - persistent FIFO queues and LIFO stacks built on deque in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. queue.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "deque".
+
+DEFINE RECORD Queue<T> WITH
+    items AS Deque<T>
+END RECORD.
+
+DEFINE RECORD Stack<T> WITH
+    items AS Deque<T>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION queueNew<T> GIVING Queue<T>.
+    GIVE Queue WITH items AS dequeNew() END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION queuePut<T> TAKING q AS Queue<T> AND x AS T GIVING Queue<T>.
+    GIVE Queue WITH items AS dequePushBack(items OF q, x) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION queueGet<T> TAKING q AS Queue<T> GIVING Option<(T, Queue<T>)>.
+    CONSIDER dequePopFront(items OF q)
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (x, rest)
+                    GIVE Some((x, Queue WITH items AS rest END WITH)).
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION queuePeek<T> TAKING q AS Queue<T> GIVING Option<T>.
+    GIVE dequePeekFront(items OF q).
+END FUNCTION.
+
+DEFINE FUNCTION queueSize<T> TAKING q AS Queue<T> GIVING Int.
+    GIVE dequeLength(items OF q).
+END FUNCTION.
+
+DEFINE FUNCTION queueIsEmpty<T> TAKING q AS Queue<T> GIVING Bool.
+    GIVE dequeIsEmpty(items OF q).
+END FUNCTION.
+
+DEFINE FUNCTION queueToList<T> TAKING q AS Queue<T> GIVING List<T>.
+    GIVE dequeToList(items OF q).
+END FUNCTION.
+
+DEFINE FUNCTION queueFromList<T> TAKING xs AS List<T> GIVING Queue<T>.
+    GIVE Queue WITH items AS dequeFromList(xs) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION queueRotateLoop<T> TAKING q AS Queue<T> AND n AS Int GIVING Queue<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE q.
+    OTHERWISE
+        CONSIDER queueGet(q)
+            WHEN Some(p)
+                CONSIDER p
+                    WHEN (x, rest)
+                        GIVE queueRotateLoop(queuePut(rest, x), n MINUS 1).
+                END CONSIDER.
+            WHEN None
+                GIVE q.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION queueRotate<T> TAKING q AS Queue<T> AND n AS Int GIVING Queue<T>.
+    LET size BE queueSize(q).
+    IF size IS AT MOST 0 THEN
+        GIVE q.
+    OTHERWISE
+        GIVE queueRotateLoop(q, n MODULO size).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION stackNew<T> GIVING Stack<T>.
+    GIVE Stack WITH items AS dequeNew() END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION stackPush<T> TAKING s AS Stack<T> AND x AS T GIVING Stack<T>.
+    GIVE Stack WITH items AS dequePushFront(items OF s, x) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION stackPop<T> TAKING s AS Stack<T> GIVING Option<(T, Stack<T>)>.
+    CONSIDER dequePopFront(items OF s)
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (x, rest)
+                    GIVE Some((x, Stack WITH items AS rest END WITH)).
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION stackPeek<T> TAKING s AS Stack<T> GIVING Option<T>.
+    GIVE dequePeekFront(items OF s).
+END FUNCTION.
+
+DEFINE FUNCTION stackSize<T> TAKING s AS Stack<T> GIVING Int.
+    GIVE dequeLength(items OF s).
+END FUNCTION.
+
+DEFINE FUNCTION stackIsEmpty<T> TAKING s AS Stack<T> GIVING Bool.
+    GIVE dequeIsEmpty(items OF s).
+END FUNCTION.
+
+DEFINE FUNCTION stackToList<T> TAKING s AS Stack<T> GIVING List<T>.
+    GIVE dequeToList(items OF s).
+END FUNCTION.
+
+DEFINE FUNCTION stackFromList<T> TAKING xs AS List<T> GIVING Stack<T>.
+    GIVE Stack WITH items AS dequeFromList(xs) END WITH.
+END FUNCTION.
