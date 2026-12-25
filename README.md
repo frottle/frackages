@@ -112,6 +112,7 @@ Container tooling:
 - `gen` - seeded arkusz assembly with difficulty ramp, topic diversity, per-paper cap, subpoint attachment, finalization, and answer lines
 - `source_policy` - public/full source visibility, link labels, and hidden mirrored-image path policy
 - `highlight` - Elasticsearch-style highlighted fragments around prefix matches with HTML escaping and middle cropping
+- `ocr` - OCR text-layer checks for control-character garbage, shifted-font decoding, and noise-only pages
 
 ## Install
 

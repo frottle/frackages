@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// ocr - text-layer sanity checks: control-garbage gate, shifted-font detection, noise lines.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. ocr.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "normalize".
+
+DEFINE RECORD OcrLine WITH
+    text AS String
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION ocrConcatLoop TAKING lines AS List<OcrLine> AND acc AS String GIVING String.
+    CONSIDER lines
+        WHEN []
+            GIVE acc.
+        WHEN Cons(l, rest)
+            GIVE ocrConcatLoop(rest, acc JOINED WITH text OF l).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION ocrConcat TAKING lines AS List<OcrLine> GIVING String.
+    GIVE ocrConcatLoop(lines, "").
+END FUNCTION.
+
+DEFINE FUNCTION ocrIsControlChar TAKING c AS String GIVING Bool.
+    LET code BE charCode(c).
+    IF code IS LESS THAN 32 AND c IS NOT EQUAL TO "\t" AND c IS NOT EQUAL TO "\n" AND c IS NOT
+        EQUAL TO "\r" THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE code IS AT LEAST 127 AND code IS AT MOST 159.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ocrCountControlsLoop TAKING cs AS List<String> AND count AS Int GIVING Int.
+    CONSIDER cs
+        WHEN []
+            GIVE count.
+        WHEN Cons(c, rest)
+            GIVE ocrCountControlsLoop(rest, IF ocrIsControlChar(c) THEN count PLUS 1 OTHERWISE count
+                END IF).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION ocrLooksGarbled TAKING lines AS List<OcrLine> GIVING Bool.
+    LET text BE ocrConcat(lines).
+    LET len BE strLength(text).
+    IF len IS LESS THAN 60 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET controls BE ocrCountControlsLoop(strChars(text), 0).
+        GIVE controls IS AT LEAST 20 AND intToFloat(controls) DIVIDED BY intToFloat(len) IS GREATER
+            THAN 0.05.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ocrShiftDecodeLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            LET code BE charCode(c).
+            IF code IS LESS THAN 127 THEN
+                LET shifted BE code PLUS 29.
+                IF shifted IS LESS THAN 127 THEN
+                    GIVE ocrShiftDecodeLoop(rest, acc JOINED WITH charFromCode(shifted)).
+                OTHERWISE
+                    GIVE ocrShiftDecodeLoop(rest, acc JOINED WITH c).
+                END IF.
+            OTHERWISE
+                GIVE ocrShiftDecodeLoop(rest, acc JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION ocrShiftDecode TAKING text AS String GIVING String.
+    GIVE ocrShiftDecodeLoop(strChars(text), "").
+END FUNCTION.
+
+DEFINE FUNCTION ocrLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION ocrCountWordLoop TAKING s AS String AND word AS String AND i AS Int AND count AS
+    Int GIVING Int.
+    IF i PLUS strLength(word) IS GREATER THAN strLength(s) THEN
+        GIVE count.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(word)) IS EQUAL TO word THEN
+        GIVE ocrCountWordLoop(s, word, i PLUS 1, count PLUS 1).
+    OTHERWISE
+        GIVE ocrCountWordLoop(s, word, i PLUS 1, count).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ocrLooksShifted TAKING lines AS List<OcrLine> GIVING Bool.
+    LET text BE ocrConcat(lines).
+    IF strLength(text) IS LESS THAN 40 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET decoded BE ocrShiftDecode(text).
+        GIVE ocrCountWordLoop(ocrLower(decoded), "zadanie", 0, 0) IS GREATER THAN
+            ocrCountWordLoop(ocrLower(text), "zadanie", 0, 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION ocrOnlyNoiseLoop TAKING lines AS List<OcrLine> GIVING Bool.
+    CONSIDER lines
+        WHEN []
+            GIVE TRUE.
+        WHEN Cons(l, rest)
+            IF normalizeLineIsNoise(text OF l) THEN
+                GIVE ocrOnlyNoiseLoop(rest).
+            OTHERWISE
+                GIVE FALSE.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION ocrOnlyNoise TAKING lines AS List<OcrLine> GIVING Bool.
+    GIVE ocrOnlyNoiseLoop(lines).
+END FUNCTION.

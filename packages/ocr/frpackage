@@ -1,0 +1,6 @@
+name: ocr
+license: AGPL-3.0-or-later
+entry: ocr.fr
+sources: ocr.fr
+deps: normalize
+description: OCR text-layer checks for control garbage, shifted fonts, and noise-only pages
