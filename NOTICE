@@ -106,3 +106,4 @@ copied from them:
 - jev: port of matura.lol/search_matugen Jev tag flattening, vectors, and grouping rules (AGPL-3.0-or-later)
 - sections: port of matura.lol/search_matugen task marker detection and section slicing (AGPL-3.0-or-later)
 - matching: port of matura.lol/search_matugen Meilisearch-style typo tiers and frequency ordering (AGPL-3.0-or-later)
+- query_syntax: port of matura.lol/search_matugen SearXNG-style query parsing and bang suggestions (AGPL-3.0-or-later)

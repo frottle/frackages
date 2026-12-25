@@ -105,6 +105,7 @@ Container tooling:
 - `jev` - Jev typed answer flattening, capability vectors, stable grouping, and topic criteria
 - `sections` - task marker detection (Zadanie/Temat/Task/przykładowe/bare/Arkusz), points parsing, and page/line section slicing with ruled-space cropping
 - `matching` - Meilisearch-style typo tolerance tiers and frequency-based relaxed attempt ordering
+- `query_syntax` - SearXNG-style bang, quoted phrase, exclusion, lucky, and bang suggestion parsing
 
 ## Install
 

@@ -1,0 +1,5 @@
+name: query_syntax
+license: AGPL-3.0-or-later
+entry: query_syntax.fr
+sources: query_syntax.fr
+description: SearXNG-style bang, quoted phrase, exclusion, lucky, and suggestion parsing

@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// query_syntax - SearXNG-style bang, phrase, exclusion, and lucky query parsing.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. query_syntax.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD ParsedQuery WITH
+    text AS String,
+    subject AS Option<String>,
+    category AS Option<String>,
+    source AS Option<String>,
+    level AS Option<String>,
+    ptype AS Option<String>,
+    has AS Option<String>,
+    sort AS Option<String>,
+    papers AS Bool,
+    lucky AS Bool,
+    exclude AS List<String>,
+    phrases AS List<String>,
+    bangs AS List<String>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION queryLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION queryReplaceUnderscore TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO "_" THEN acc JOINED
+        WITH "-" OTHERWISE acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION queryTrim TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c0 BE strSlice(s, 0, 1).
+        LET cl BE strSlice(s, n MINUS 1, n).
+        IF c0 IS EQUAL TO " " OR c0 IS EQUAL TO "\t" OR c0 IS EQUAL TO "\r" OR c0 IS EQUAL TO
+            "\n" THEN
+            GIVE queryTrim(strSlice(s, 1, n)).
+        OTHERWISE
+        IF cl IS EQUAL TO " " OR cl IS EQUAL TO "\t" OR cl IS EQUAL TO "\r" OR cl IS EQUAL TO
+            "\n" THEN
+            GIVE queryTrim(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION queryFindCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE queryFindCharFrom(s, ch, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION queryTokenizeLoop TAKING s AS String AND i AS Int AND acc AS List<String> GIVING
+    List<String>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE queryTokenizeLoop(s, i PLUS 1, acc).
+        OTHERWISE
+            LET start BE i.
+            LET quoteStart BE IF c IS EQUAL TO "\"" THEN i OTHERWISE IF c IS EQUAL TO "-" AND i
+                PLUS 1 IS LESS THAN strLength(s) AND strSlice(s, i PLUS 1, i PLUS 2) IS EQUAL TO
+                "\"" THEN i PLUS 1 OTHERWISE NEGATIVE 1 END IF END IF.
+            IF quoteStart IS AT LEAST 0 THEN
+                LET close BE queryFindCharFrom(s, "\"", quoteStart PLUS 1).
+                IF close IS AT LEAST 0 THEN
+                    GIVE queryTokenizeLoop(s, close PLUS 1, Cons(strSlice(s, start, close PLUS 1),
+                        acc)).
+                OTHERWISE
+                    GIVE queryTokenizeLoop(s, start, acc).
+                END IF.
+            OTHERWISE
+                LET sp BE queryNextSpace(s, i).
+                GIVE queryTokenizeLoop(s, sp, Cons(strSlice(s, start, sp), acc)).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION queryNextSpace TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE i.
+        OTHERWISE
+            GIVE queryNextSpace(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION queryTokenize TAKING s AS String GIVING List<String>.
+    GIVE queryTokenizeLoop(s, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION queryBangLookup GIVING List<(String, String, String)>.
+    GIVE [("mat", "subject", "matematyka"), ("matma", "subject", "matematyka"), ("matematyka",
+        "subject", "matematyka"), ("math", "subject", "matematyka"), ("bio", "subject", "biologia"),
+        ("biologia", "subject", "biologia"), ("biol", "subject", "biologia"), ("chem", "subject",
+        "chemia"), ("chemia", "subject", "chemia"), ("fiz", "subject", "fizyka"), ("fizyka",
+        "subject", "fizyka"), ("phys", "subject", "fizyka"), ("geo", "subject", "geografia"),
+        ("geografia", "subject", "geografia"), ("geogr", "subject", "geografia"),
+        ("hist", "subject", "historia"), ("historia", "subject", "historia"), ("wos", "subject",
+        "wos"), ("pol",
+        "subject", "jezyk-polski"), ("polski", "subject", "jezyk-polski"), ("jezyk-polski",
+        "subject", "jezyk-polski"), ("polish", "subject", "jezyk-polski"), ("ang", "subject",
+        "jezyk-angielski"), ("angielski", "subject", "jezyk-angielski"), ("jezyk-angielski",
+        "subject", "jezyk-angielski"), ("english", "subject", "jezyk-angielski"), ("niem",
+        "subject", "jezyk-niemiecki"), ("niemiecki", "subject", "jezyk-niemiecki"), ("hiszp",
+        "subject", "jezyk-hiszpanski"), ("hiszpanski", "subject", "jezyk-hiszpanski"), ("wlo",
+        "subject", "jezyk-wloski"), ("wloski", "subject", "jezyk-wloski"), ("ros", "subject",
+        "jezyk-rosyjski"), ("rosyjski", "subject", "jezyk-rosyjski"), ("franc", "subject",
+        "jezyk-francuski"), ("francuski", "subject", "jezyk-francuski"), ("inf", "subject",
+        "informatyka"), ("informatyka", "subject", "informatyka"), ("fil", "subject", "filozofia"),
+        ("filozofia", "subject", "filozofia"), ("sztuka", "subject", "historia-sztuki"),
+        ("historia-sztuki", "subject", "historia-sztuki"), ("muzyka", "subject", "historia-muzyki"),
+        ("historia-muzyki", "subject", "historia-muzyki"), ("zawodowy", "subject",
+        "egzamin-zawodowy"), ("zawodowe", "subject", "egzamin-zawodowy"), ("zaw", "subject",
+        "egzamin-zawodowy"), ("matura", "category", "matura"), ("probna", "category", "probna"),
+        ("probne", "category", "probna"), ("osmo", "category", "egzamin-osmoklasisty"), (
+        "osmoklasisty", "category", "egzamin-osmoklasisty"), ("osmioklasisty", "category",
+        "egzamin-osmoklasisty"), ("gim", "category", "egzamin-gimnazjalny"), ("gimnazjalny",
+        "category", "egzamin-gimnazjalny"), ("gimnazjum", "category", "egzamin-gimnazjalny"), (
+        "informator", "category", "informator-maturalny"), ("informator-zawodowy", "category",
+        "informator-zawodowy"), ("przykladowy", "category", "przykladowy"), ("przyklad", "category",
+        "przykladowy"), ("zbiory", "category", "zbiory"), ("zbior", "category", "zbiory"), ("skul",
+        "source", "skul"), ("skulpl", "source", "skul"), ("podrecznik", "source", "skul"), (
+        "podreczniki", "source", "skul"), ("ksiazka", "source", "skul"), ("ksiazki", "source",
+        "skul"), ("pp", "level", "podstawowa"), ("podstawowa", "level", "podstawowa"), ("podstawa",
+        "level", "podstawowa"), ("pr", "level", "rozszerzona"), ("rozszerzona", "level",
+        "rozszerzona"), ("rozszerzenie", "level", "rozszerzona"), ("zamkniete", "ptype", "closed"),
+        ("zamknieta", "ptype", "closed"), ("closed", "ptype", "closed"), ("mc", "ptype", "closed"),
+        ("otwarte", "ptype", "open"), ("otwarta", "ptype", "open"), ("open", "ptype", "open"), (
+        "tf", "ptype", "true_false"), ("prawda-falsz", "ptype", "true_false"), ("prawda_falsz",
+        "ptype", "true_false"), ("truefalse", "ptype", "true_false"), ("odpowiedz", "has",
+        "answer"),
+        ("odpowiedzi", "has", "answer"), ("answer", "has", "answer"), ("klucz", "has", "answer"), (
+        "rozwiazanie", "has", "solution"), ("rozwiazania", "has", "solution"), ("solution", "has",
+        "solution"), ("rozwiaz", "has", "solution"), ("najnowsze", "sort", "year"), ("nowe", "sort",
+        "year"), ("year", "sort", "year"), ("newest", "sort", "year"), ("trafnosc", "sort",
+        "relevance"), ("relevance", "sort", "relevance"), ("pdf", "papers", ""),
+        ("arkusz", "papers", ""), ("arkusze", "papers", ""), ("pobierz", "papers", ""),
+        ("calosc", "papers", "")].
+END FUNCTION.
+
+DEFINE FUNCTION queryBangFind TAKING name AS String GIVING Option<(String, String)>.
+    CONSIDER queryBangLookup()
+        WHEN []
+            GIVE None.
+        WHEN Cons((alias, kind, value), rest)
+            IF alias IS EQUAL TO name THEN
+                GIVE Some((kind, value)).
+            OTHERWISE
+                GIVE queryBangFindFrom(rest, name).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION queryBangFindFrom TAKING pairs AS List<(String, String, String)> AND name AS String
+    GIVING Option<(String, String)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((alias, kind, value), rest)
+            IF alias IS EQUAL TO name THEN
+                GIVE Some((kind, value)).
+            OTHERWISE
+                GIVE queryBangFindFrom(rest, name).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION queryWithBang TAKING q AS ParsedQuery AND kind AS String AND value AS String AND
+    name AS String GIVING ParsedQuery.
+    IF kind IS EQUAL TO "subject" THEN
+        GIVE ParsedQuery WITH text AS text OF q, subject AS Some(value), category AS category OF q,
+            source AS source OF q, level AS level OF q, ptype AS ptype OF q, has AS has OF q, sort
+            AS sort OF q, papers AS papers OF q, lucky AS lucky OF q, exclude AS exclude OF q,
+            phrases AS phrases OF q, bangs AS append(bangs OF q, [name]) END WITH.
+    OTHERWISE
+    IF kind IS EQUAL TO "category" THEN
+        GIVE ParsedQuery WITH text AS text OF q, subject AS subject OF q, category AS Some(value),
+            source AS source OF q, level AS level OF q, ptype AS ptype OF q, has AS has OF q, sort
+            AS sort OF q, papers AS papers OF q, lucky AS lucky OF q, exclude AS exclude OF q,
+            phrases AS phrases OF q, bangs AS append(bangs OF q, [name]) END WITH.
+    OTHERWISE
+    IF kind IS EQUAL TO "source" THEN
+        GIVE ParsedQuery WITH text AS text OF q, subject AS subject OF q, category AS category OF q,
+            source AS Some(value), level AS level OF q, ptype AS ptype OF q, has AS has OF q, sort
+            AS sort OF q, papers AS papers OF q, lucky AS lucky OF q, exclude AS exclude OF q,
+            phrases AS phrases OF q, bangs AS append(bangs OF q, [name]) END WITH.
+    OTHERWISE
+    IF kind IS EQUAL TO "level" THEN
+        GIVE ParsedQuery WITH text AS text OF q, subject AS subject OF q, category AS category OF q,
+            source AS source OF q, level AS Some(value), ptype AS ptype OF q, has AS has OF q, sort
+            AS sort OF q, papers AS papers OF q, lucky AS lucky OF q, exclude AS exclude OF q,
+            phrases AS phrases OF q, bangs AS append(bangs OF q, [name]) END WITH.
+    OTHERWISE
+    IF kind IS EQUAL TO "ptype" THEN
+        GIVE ParsedQuery WITH text AS text OF q, subject AS subject OF q, category AS category OF q,
+            source AS source OF q, level AS level OF q, ptype AS Some(value), has AS has OF q, sort
+            AS sort OF q, papers AS papers OF q, lucky AS lucky OF q, exclude AS exclude OF q,
+            phrases AS phrases OF q, bangs AS append(bangs OF q, [name]) END WITH.
+    OTHERWISE
+    IF kind IS EQUAL TO "has" THEN
+        GIVE ParsedQuery WITH text AS text OF q, subject AS subject OF q, category AS category OF q,
+            source AS source OF q, level AS level OF q, ptype AS ptype OF q, has AS Some(value),
+            sort AS sort OF q, papers AS papers OF q, lucky AS lucky OF q, exclude AS exclude OF q,
+            phrases AS phrases OF q, bangs AS append(bangs OF q, [name]) END WITH.
+    OTHERWISE
+    IF kind IS EQUAL TO "sort" THEN
+        GIVE ParsedQuery WITH text AS text OF q, subject AS subject OF q, category AS category OF q,
+            source AS source OF q, level AS level OF q, ptype AS ptype OF q, has AS has OF q, sort
+            AS Some(value), papers AS papers OF q, lucky AS lucky OF q, exclude AS exclude OF q,
+            phrases AS phrases OF q, bangs AS append(bangs OF q, [name]) END WITH.
+    OTHERWISE
+        GIVE ParsedQuery WITH text AS text OF q, subject AS subject OF q, category AS category OF q,
+            source AS source OF q, level AS level OF q, ptype AS ptype OF q, has AS has OF q, sort
+            AS sort OF q, papers AS TRUE, lucky AS lucky OF q, exclude AS exclude OF q, phrases AS
+            phrases OF q, bangs AS append(bangs OF q, [name]) END WITH.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION queryWithLucky TAKING q AS ParsedQuery GIVING ParsedQuery.
+    GIVE ParsedQuery WITH text AS text OF q, subject AS subject OF q, category AS category OF q,
+        source AS source OF q, level AS level OF q, ptype AS ptype OF q, has AS has OF q, sort AS
+        sort OF q, papers AS papers OF q, lucky AS TRUE, exclude AS exclude OF q, phrases AS
+        phrases OF q, bangs AS bangs OF q END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION queryWithExclude TAKING q AS ParsedQuery AND v AS String GIVING ParsedQuery.
+    GIVE ParsedQuery WITH text AS text OF q, subject AS subject OF q, category AS category OF q,
+        source AS source OF q, level AS level OF q, ptype AS ptype OF q, has AS has OF q, sort AS
+        sort OF q, papers AS papers OF q, lucky AS lucky OF q, exclude AS append(exclude OF q, [v]),
+        phrases AS phrases OF q, bangs AS bangs OF q END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION queryWithPhrase TAKING q AS ParsedQuery AND v AS String GIVING ParsedQuery.
+    GIVE ParsedQuery WITH text AS text OF q, subject AS subject OF q, category AS category OF q,
+        source AS source OF q, level AS level OF q, ptype AS ptype OF q, has AS has OF q, sort AS
+        sort OF q, papers AS papers OF q, lucky AS lucky OF q, exclude AS exclude OF q, phrases AS
+        append(phrases OF q, [v]), bangs AS bangs OF q END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION queryIsQuoted TAKING s AS String GIVING Option<String>.
+    IF strLength(s) IS AT LEAST 2 AND strSlice(s, 0, 1) IS EQUAL TO "\"" AND strSlice(s,
+        strLength(s) MINUS 1, strLength(s)) IS EQUAL TO "\"" THEN
+        GIVE Some(strSlice(s, 1, strLength(s) MINUS 1)).
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION queryFinishParse TAKING q AS ParsedQuery AND free AS List<String> GIVING
+    ParsedQuery.
+    LET words BE reverse(free).
+    LET txt BE arrayFold(WITH acc AS String AND w AS String GIVE IF strLength(acc) IS EQUAL TO 0
+        THEN w OTHERWISE acc JOINED WITH " " JOINED WITH w END IF, "", arrayNew(words)).
+    GIVE ParsedQuery WITH text AS txt, subject AS subject OF q, category AS category OF q, source
+        AS source OF q, level AS level OF q, ptype AS ptype OF q, has AS has OF q, sort AS sort OF
+        q, papers AS papers OF q, lucky AS lucky OF q, exclude AS exclude OF q, phrases AS phrases
+        OF q, bangs AS bangs OF q END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION queryParseToken TAKING raw AS String AND rest AS List<String> AND q AS ParsedQuery
+    AND free AS List<String> GIVING ParsedQuery.
+    IF raw IS EQUAL TO "!!" THEN
+        GIVE queryParseLoop(rest, queryWithLucky(q), free).
+    OTHERWISE
+    IF strStartsWith(raw, "!") AND strLength(raw) IS GREATER THAN 1 THEN
+        LET name BE queryReplaceUnderscore(queryLower(strSlice(raw, 1, strLength(raw)))).
+        CONSIDER queryBangFind(name)
+            WHEN Some(p)
+                CONSIDER p
+                    WHEN (kind, value)
+                        GIVE queryParseLoop(rest, queryWithBang(q, kind, value, name), free).
+                END CONSIDER.
+            WHEN None
+                GIVE queryParseLoop(rest, q, Cons(raw, free)).
+        END CONSIDER.
+    OTHERWISE
+    IF strStartsWith(raw, "-\"") AND strSlice(raw, strLength(raw) MINUS 1, strLength(raw)) IS
+        EQUAL TO "\"" AND strLength(raw) IS GREATER THAN 3 THEN
+        LET v BE queryTrim(strSlice(raw, 2, strLength(raw) MINUS 1)).
+        GIVE queryParseLoop(rest, queryWithExclude(q, v), free).
+    OTHERWISE
+        CONSIDER queryIsQuoted(raw)
+            WHEN Some(inner)
+                IF strLength(queryTrim(inner)) IS GREATER THAN 0 THEN
+                    GIVE queryParseLoop(rest, queryWithPhrase(q, queryTrim(inner)), free).
+                OTHERWISE
+                    GIVE queryParseLoop(rest, q, Cons(raw, free)).
+                END IF.
+            WHEN None
+                IF strStartsWith(raw, "-") AND strLength(raw) IS GREATER THAN 1 THEN
+                    LET v BE queryTrim(strSlice(raw, 1, strLength(raw))).
+                    GIVE queryParseLoop(rest, queryWithExclude(q, v), free).
+                OTHERWISE
+                    GIVE queryParseLoop(rest, q, Cons(raw, free)).
+                END IF.
+        END CONSIDER.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION queryParseLoop TAKING tokens AS List<String> AND q AS ParsedQuery AND free AS
+    List<String> GIVING ParsedQuery.
+    CONSIDER tokens
+        WHEN []
+            GIVE queryFinishParse(q, free).
+        WHEN Cons(raw, rest)
+            GIVE queryParseToken(raw, rest, q, free).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION queryParse TAKING query AS String GIVING ParsedQuery.
+    LET empty BE ParsedQuery WITH text AS "", subject AS None, category AS None, source AS None,
+        level AS None, ptype AS None, has AS None, sort AS None, papers AS FALSE, lucky AS FALSE,
+        exclude AS Nil, phrases AS Nil, bangs AS Nil END WITH.
+    GIVE queryParseLoop(queryTokenize(query), empty, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION queryPopularBangs GIVING List<String>.
+    GIVE ["matematyka", "biologia", "chemia", "fizyka", "polski", "angielski", "matura", "probna",
+        "osmo", "pr", "podrecznik", "pdf"].
+END FUNCTION.
+
+DEFINE FUNCTION querySortedAliasesLoop TAKING pairs AS List<(String, String, String)> AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER pairs
+        WHEN []
+            GIVE acc.
+        WHEN Cons((alias, kind, value), rest)
+            GIVE querySortedAliasesLoop(rest, queryInsertSorted(alias, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION queryInsertSorted TAKING s AS String AND xs AS List<String> GIVING List<String>.
+    CONSIDER xs
+        WHEN []
+            GIVE [s].
+        WHEN Cons(x, rest)
+            IF s IS EQUAL TO x THEN
+                GIVE xs.
+            OTHERWISE
+            IF queryStrLess(s, x) THEN
+                GIVE Cons(s, xs).
+            OTHERWISE
+                GIVE Cons(x, queryInsertSorted(s, rest)).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION queryStrLessFrom TAKING a AS String AND b AS String AND i AS Int GIVING Bool.
+    IF i IS AT LEAST strLength(a) THEN
+        GIVE i IS LESS THAN strLength(b).
+    OTHERWISE
+    IF i IS AT LEAST strLength(b) THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET ca BE charCode(strSlice(a, i, i PLUS 1)).
+        LET cb BE charCode(strSlice(b, i, i PLUS 1)).
+        IF ca IS NOT EQUAL TO cb THEN
+            GIVE ca IS LESS THAN cb.
+        OTHERWISE
+            GIVE queryStrLessFrom(a, b, i PLUS 1).
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION queryStrLess TAKING a AS String AND b AS String GIVING Bool.
+    GIVE queryStrLessFrom(a, b, 0).
+END FUNCTION.
+
+DEFINE FUNCTION queryPrefixLoop TAKING aliases AS List<String> AND prefix AS String AND limit AS Int
+    AND acc AS List<String> GIVING List<String>.
+    IF limit IS AT MOST 0 THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        CONSIDER aliases
+            WHEN []
+                GIVE reverse(acc).
+            WHEN Cons(a, rest)
+                IF strStartsWith(a, prefix) THEN
+                    GIVE queryPrefixLoop(rest, prefix, limit MINUS 1, Cons("!" JOINED WITH a, acc)).
+                OTHERWISE
+                    GIVE queryPrefixLoop(rest, prefix, limit, acc).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION querySuggestions TAKING prefix AS String AND limit AS Int GIVING List<String>.
+    LET value BE queryLower(strSlice(prefix, queryPrefixOffset(prefix), strLength(prefix))).
+    IF strLength(value) IS EQUAL TO 0 THEN
+        GIVE map(WITH n AS String GIVE "!" JOINED WITH n, takeList(limit, queryPopularBangs())).
+    OTHERWISE
+        LET aliases BE querySortedAliasesLoop(queryBangLookup(), Nil).
+        GIVE queryPrefixLoop(aliases, value, limit, Nil).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION queryPrefixOffset TAKING s AS String GIVING Int.
+    IF strLength(s) IS GREATER THAN 0 AND strSlice(s, 0, 1) IS EQUAL TO "!" THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE 0.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION takeList<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, takeList(n MINUS 1, rest)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
