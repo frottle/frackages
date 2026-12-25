@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// itertools - iterator-style list combinators written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. itertools.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION iterEnumerateFrom<T> TAKING i AS Int AND xs AS List<T> GIVING List<(Int, T)>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            GIVE Cons((i, x), iterEnumerateFrom(i PLUS 1, rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterEnumerate<T> TAKING xs AS List<T> GIVING List<(Int, T)>.
+    GIVE iterEnumerateFrom(0, xs).
+END FUNCTION.
+
+DEFINE FUNCTION iterZip<A, B> TAKING xs AS List<A> AND ys AS List<B> GIVING List<(A, B)>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, xr)
+            CONSIDER ys
+                WHEN []
+                    GIVE Nil.
+                WHEN Cons(y, yr)
+                    GIVE Cons((x, y), iterZip(xr, yr)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterZip3<A, B, C> TAKING xs AS List<A> AND ys AS List<B> AND zs AS List<C>
+    GIVING List<(A, B, C)>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, xr)
+            CONSIDER ys
+                WHEN []
+                    GIVE Nil.
+                WHEN Cons(y, yr)
+                    CONSIDER zs
+                        WHEN []
+                            GIVE Nil.
+                        WHEN Cons(z, zr)
+                            GIVE Cons((x, y, z), iterZip3(xr, yr, zr)).
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterChain<T> TAKING xs AS List<T> AND ys AS List<T> GIVING List<T>.
+    GIVE append(xs, ys).
+END FUNCTION.
+
+DEFINE FUNCTION iterFlatten<T> TAKING xss AS List<List<T>> GIVING List<T>.
+    CONSIDER xss
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(xs, rest)
+            GIVE append(xs, iterFlatten(rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterCycle<T> TAKING xs AS List<T> AND n AS Int GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN ANY
+                GIVE append(xs, iterCycle(xs, n MINUS 1)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION iterRepeat<T> TAKING x AS T AND n AS Int GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(x, iterRepeat(x, n MINUS 1)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION iterTakeWhile<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T>
+    GIVING List<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF p(x) THEN
+                GIVE Cons(x, iterTakeWhile(p, rest)).
+            OTHERWISE
+                GIVE Nil.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterDropWhile<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T>
+    GIVING List<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF p(x) THEN
+                GIVE iterDropWhile(p, rest).
+            OTHERWISE
+                GIVE xs.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterTake<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, iterTake(n MINUS 1, rest)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION iterDrop<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE xs.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(ANY, rest)
+                GIVE iterDrop(n MINUS 1, rest).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION iterSlice<T> TAKING start AS Int AND stop AS Int AND xs AS List<T> GIVING
+    List<T>.
+    IF stop IS AT MOST start THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE iterTake(stop MINUS start, iterDrop(start, xs)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION iterProductWith<T> TAKING x AS T AND tails AS List<List<T>> GIVING
+    List<List<T>>.
+    GIVE map(WITH t AS List<T> GIVE Cons(x, t), tails).
+END FUNCTION.
+
+DEFINE FUNCTION iterProduct<T> TAKING xss AS List<List<T>> GIVING List<List<T>>.
+    CONSIDER xss
+        WHEN []
+            GIVE [[]].
+        WHEN Cons(head, rest)
+            LET tails BE iterProduct(rest).
+            GIVE concatMap(WITH x AS T GIVE iterProductWith(x, tails), head).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterCombinations<T> TAKING xs AS List<T> AND k AS Int GIVING List<List<T>>.
+    IF k IS AT MOST 0 THEN
+        GIVE [[]].
+    OTHERWISE
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            LET n BE length(xs).
+            IF k IS GREATER THAN n THEN
+                GIVE Nil.
+            OTHERWISE
+            IF k IS EQUAL TO n THEN
+                GIVE [xs].
+            OTHERWISE
+                LET withX BE map(WITH tail AS List<T> GIVE Cons(x, tail), iterCombinations(rest,
+                    k MINUS 1)).
+                GIVE append(withX, iterCombinations(rest, k)).
+            END IF.
+            END IF.
+    END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION iterRemoveAt<T> TAKING xs AS List<T> AND idx AS Int GIVING List<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF idx IS AT MOST 0 THEN
+                GIVE rest.
+            OTHERWISE
+                GIVE Cons(x, iterRemoveAt(rest, idx MINUS 1)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterAt<T> TAKING xs AS List<T> AND idx AS Int GIVING T.
+    CONSIDER xs
+        WHEN []
+            GIVE error("iterAt index out of range").
+        WHEN Cons(x, rest)
+            IF idx IS AT MOST 0 THEN
+                GIVE x.
+            OTHERWISE
+                GIVE iterAt(rest, idx MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterPermutePick<T> TAKING prefix AS List<T> AND xs AS List<T> AND k AS Int AND
+    idx AS Int AND n AS Int GIVING List<List<T>>.
+    IF idx IS AT LEAST n THEN
+        GIVE Nil.
+    OTHERWISE
+        LET picked BE iterAt(xs, idx).
+        LET remaining BE iterRemoveAt(xs, idx).
+        LET more BE iterPermuteRest(Cons(picked, prefix), remaining, k MINUS 1).
+        GIVE append(more, iterPermutePick(prefix, xs, k, idx PLUS 1, n)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION iterPermuteRest<T> TAKING prefix AS List<T> AND xs AS List<T> AND k AS Int
+    GIVING List<List<T>>.
+    IF k IS AT MOST 0 THEN
+        GIVE [reverse(prefix)].
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN ANY
+                GIVE iterPermutePick(prefix, xs, k, 0, length(xs)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION iterPermutations<T> TAKING xs AS List<T> AND k AS Int GIVING List<List<T>>.
+    IF k IS LESS THAN 0 OR k IS GREATER THAN length(xs) THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE iterPermuteRest(Nil, xs, k).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION iterGroupAdd<T> TAKING groups AS List<(String, List<T>)> AND k AS String AND x AS T
+    GIVING List<(String, List<T>)>.
+    CONSIDER groups
+        WHEN []
+            GIVE [(k, [x])].
+        WHEN Cons((gk, items), rest)
+            IF gk IS EQUAL TO k THEN
+                GIVE Cons((gk, append(items, [x])), rest).
+            OTHERWISE
+                GIVE Cons((gk, items), iterGroupAdd(rest, k, x)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterGroupBy<T> TAKING key AS FUNCTION TAKING T GIVING String AND xs AS List<T>
+    GIVING List<(String, List<T>)>.
+    GIVE arrayFold(WITH acc AS List<(String, List<T>)> AND x AS T GIVE iterGroupAdd(acc, key(x),
+        x), Nil, arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION iterPairwise<T> TAKING xs AS List<T> GIVING List<(T, T)>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(a, rest)
+            CONSIDER rest
+                WHEN []
+                    GIVE Nil.
+                WHEN Cons(b, tail)
+                    GIVE Cons((a, b), iterPairwise(Cons(b, tail))).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterAccumulateLoop TAKING acc AS Int AND xs AS List<Int> GIVING List<Int>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            LET next BE acc PLUS x.
+            GIVE Cons(next, iterAccumulateLoop(next, rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION iterAccumulate TAKING xs AS List<Int> GIVING List<Int>.
+    GIVE iterAccumulateLoop(0, xs).
+END FUNCTION.
+
+DEFINE FUNCTION iterRange TAKING start AS Int AND stop AS Int AND step AS Int GIVING List<Int>.
+    IF step IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+    IF step IS GREATER THAN 0 AND start IS AT LEAST stop THEN
+        GIVE Nil.
+    OTHERWISE
+    IF step IS LESS THAN 0 AND start IS AT MOST stop THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(start, iterRange(start PLUS step, stop, step)).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.

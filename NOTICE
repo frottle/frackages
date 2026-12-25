@@ -68,3 +68,5 @@ copied from them:
   BinaryHeap (MIT/Apache-2.0)
 - deque: inspired by Python collections.deque (PSF-2.0) and Haskell containers
   Data.Sequence (BSD-3-Clause)
+- itertools: inspired by Python itertools (PSF-2.0) and Rust itertools
+  (MIT/Apache-2.0)

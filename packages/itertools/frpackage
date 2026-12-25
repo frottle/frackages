@@ -1,0 +1,5 @@
+name: itertools
+license: AGPL-3.0-or-later
+entry: itertools.fr
+sources: itertools.fr
+description: iterator-style list combinators (enumerate, zip, chain, product, combinations, permutations, groupBy, pairwise)
