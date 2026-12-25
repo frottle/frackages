@@ -88,6 +88,7 @@ Container tooling:
 - `operator` - first-class operator functions for arithmetic, comparisons, booleans, strings, and lists
 - `fractions` - exact rational arithmetic with parsing, normalization, comparisons, and conversion
 - `xml` - lightweight XML escaping/unescaping, attribute parsing, tag lookup, and element rendering
+- `argparse` - declarative CLI option/flag/positional parsing with defaults and validation errors
 
 ## Install
 

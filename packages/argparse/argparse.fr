@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// argparse - declarative command-line argument parsing written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. argparse.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD OptionSpec WITH
+    name AS String,
+    short AS String,
+    takesValue AS Bool,
+    default AS String,
+    required AS Bool
+END RECORD.
+
+DEFINE RECORD ArgSpec WITH
+    options AS List<OptionSpec>,
+    minPos AS Int,
+    maxPos AS Int
+END RECORD.
+
+DEFINE RECORD ParsedArgs WITH
+    options AS List<(String, String)>,
+    flags AS List<String>,
+    positionals AS List<String>,
+    errors AS List<String>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION argSpecNew GIVING ArgSpec.
+    GIVE ArgSpec WITH options AS Nil, minPos AS 0, maxPos AS NEGATIVE 1 END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION argOption TAKING spec AS ArgSpec AND name AS String AND short AS String AND
+    takesValue AS Bool AND default AS String AND required AS Bool GIVING ArgSpec.
+    LET opt BE OptionSpec WITH name AS name, short AS short, takesValue AS takesValue, default AS
+        default, required AS required END WITH.
+    GIVE ArgSpec WITH options AS append(options OF spec, [opt]), minPos AS minPos OF spec, maxPos
+        AS maxPos OF spec END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION argWithPositionals TAKING spec AS ArgSpec AND minPos AS Int AND maxPos AS Int
+    GIVING ArgSpec.
+    GIVE ArgSpec WITH options AS options OF spec, minPos AS minPos, maxPos AS maxPos END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION argFindLong TAKING opts AS List<OptionSpec> AND name AS String GIVING
+    Option<OptionSpec>.
+    CONSIDER opts
+        WHEN []
+            GIVE None.
+        WHEN Cons(o, rest)
+            IF name OF o IS EQUAL TO name THEN
+                GIVE Some(o).
+            OTHERWISE
+                GIVE argFindLong(rest, name).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION argFindShort TAKING opts AS List<OptionSpec> AND short AS String GIVING
+    Option<OptionSpec>.
+    CONSIDER opts
+        WHEN []
+            GIVE None.
+        WHEN Cons(o, rest)
+            IF short OF o IS EQUAL TO short AND strLength(short OF o) IS GREATER THAN 0 THEN
+                GIVE Some(o).
+            OTHERWISE
+                GIVE argFindShort(rest, short).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION argFindEqFrom TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "=" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE argFindEqFrom(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION argSplitEq TAKING s AS String GIVING Option<(String, String)>.
+    LET found BE argFindEqFrom(s, 0).
+    IF found IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some((strSlice(s, 0, found), strSlice(s, found PLUS 1, strLength(s)))).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION argParseLoop TAKING spec AS ArgSpec AND args AS List<String> AND afterDash AS Bool
+    AND opts AS List<(String, String)> AND flags AS List<String> AND pos AS List<String> AND errs
+    AS List<String> GIVING (List<(String, String)>, List<String>, List<String>, List<String>).
+    CONSIDER args
+        WHEN []
+            GIVE (opts, flags, pos, errs).
+        WHEN Cons(a, rest)
+            IF afterDash THEN
+                GIVE argParseLoop(spec, rest, TRUE, opts, flags, Cons(a, pos), errs).
+            OTHERWISE
+            IF a IS EQUAL TO "--" THEN
+                GIVE argParseLoop(spec, rest, TRUE, opts, flags, pos, errs).
+            OTHERWISE
+            IF strStartsWith(a, "--") THEN
+                CONSIDER argParseLong(spec, a, rest)
+                    WHEN (o, f, p, e, remaining)
+                        GIVE argParseLoop(spec, remaining, FALSE, append(opts, o), append(flags, f),
+                            append(pos, p), append(errs, e)).
+                END CONSIDER.
+            OTHERWISE
+            IF strStartsWith(a, "-") AND strLength(a) IS GREATER THAN 1 THEN
+                CONSIDER argParseShort(spec, a, rest)
+                    WHEN (o, f, p, e, remaining)
+                        GIVE argParseLoop(spec, remaining, FALSE, append(opts, o), append(flags, f),
+                            append(pos, p), append(errs, e)).
+                END CONSIDER.
+            OTHERWISE
+                GIVE argParseLoop(spec, rest, FALSE, opts, flags, Cons(a, pos), errs).
+            END IF.
+            END IF.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION argParseLong TAKING spec AS ArgSpec AND arg AS String AND rest AS List<String>
+    GIVING (List<(String, String)>, List<String>, List<String>, List<String>, List<String>).
+    LET body BE strSlice(arg, 2, strLength(arg)).
+    CONSIDER argSplitEq(body)
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (name, val)
+                    CONSIDER argFindLong(options OF spec, name)
+                        WHEN Some(opt)
+                            IF takesValue OF opt THEN
+                                GIVE ([(name, val)], Nil, Nil, Nil, rest).
+                            OTHERWISE
+                            IF strLength(val) IS EQUAL TO 0 THEN
+                                GIVE (Nil, [name], Nil, Nil, rest).
+                            OTHERWISE
+                                GIVE (Nil, Nil, Nil, ["option --" JOINED WITH name JOINED WITH
+                                    " does not take a value"], rest).
+                            END IF.
+                            END IF.
+                        WHEN None
+                            GIVE (Nil, Nil, Nil, ["unknown option --" JOINED WITH name], rest).
+                    END CONSIDER.
+            END CONSIDER.
+        WHEN None
+            CONSIDER argFindLong(options OF spec, body)
+                WHEN Some(opt)
+                    IF takesValue OF opt THEN
+                        CONSIDER rest
+                            WHEN Cons(v, tail)
+                                GIVE ([(body, v)], Nil, Nil, Nil, tail).
+                            WHEN []
+                                GIVE (Nil, Nil, Nil, ["option --" JOINED WITH body JOINED WITH
+                                    " requires a value"], Nil).
+                        END CONSIDER.
+                    OTHERWISE
+                        GIVE (Nil, [body], Nil, Nil, rest).
+                    END IF.
+                WHEN None
+                    GIVE (Nil, Nil, Nil, ["unknown option --" JOINED WITH body], rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION argParseShort TAKING spec AS ArgSpec AND arg AS String AND rest AS List<String>
+    GIVING (List<(String, String)>, List<String>, List<String>, List<String>, List<String>).
+    LET name BE strSlice(arg, 1, 2).
+    LET tailText BE strSlice(arg, 2, strLength(arg)).
+    CONSIDER argFindShort(options OF spec, name)
+        WHEN Some(opt)
+            IF takesValue OF opt THEN
+                IF strLength(tailText) IS GREATER THAN 0 THEN
+                    IF strSlice(tailText, 0, 1) IS EQUAL TO "=" THEN
+                        GIVE ([(name OF opt, strSlice(tailText, 1, strLength(tailText)))], Nil,
+                            Nil, Nil, rest).
+                    OTHERWISE
+                        GIVE ([(name OF opt, tailText)], Nil, Nil, Nil, rest).
+                    END IF.
+                OTHERWISE
+                    CONSIDER rest
+                        WHEN Cons(v, tail)
+                            GIVE ([(name OF opt, v)], Nil, Nil, Nil, tail).
+                        WHEN []
+                            GIVE (Nil, Nil, Nil, ["option -" JOINED WITH name JOINED WITH
+                                " requires a value"], Nil).
+                    END CONSIDER.
+                END IF.
+            OTHERWISE
+                IF strLength(tailText) IS GREATER THAN 0 THEN
+                    GIVE (Nil, Nil, Nil, ["option -" JOINED WITH name JOINED WITH
+                        " does not take a value"], rest).
+                OTHERWISE
+                    GIVE (Nil, [name], Nil, Nil, rest).
+                END IF.
+            END IF.
+        WHEN None
+            GIVE (Nil, Nil, Nil, ["unknown option -" JOINED WITH name], rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION argOptLookup TAKING opts AS List<(String, String)> AND name AS String GIVING
+    Option<String>.
+    GIVE lookup(name, opts).
+END FUNCTION.
+
+DEFINE FUNCTION argApplyDefaultsLoop TAKING os AS List<OptionSpec> AND opts AS List<(String,
+    String)> AND errs AS List<String> GIVING (List<(String, String)>, List<String>).
+    CONSIDER os
+        WHEN []
+            GIVE (opts, errs).
+        WHEN Cons(o, rest)
+            IF NOT takesValue OF o THEN
+                GIVE argApplyDefaultsLoop(rest, opts, errs).
+            OTHERWISE
+                CONSIDER argOptLookup(opts, name OF o)
+                    WHEN Some(ANY)
+                        GIVE argApplyDefaultsLoop(rest, opts, errs).
+                    WHEN None
+                        IF required OF o THEN
+                            GIVE argApplyDefaultsLoop(rest, opts, Cons("missing required option --"
+                                JOINED WITH name OF o, errs)).
+                        OTHERWISE
+                        IF strLength(default OF o) IS GREATER THAN 0 THEN
+                            GIVE argApplyDefaultsLoop(rest, Cons((name OF o, default OF o), opts),
+                                errs).
+                        OTHERWISE
+                            GIVE argApplyDefaultsLoop(rest, opts, errs).
+                        END IF.
+                        END IF.
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION argParse TAKING spec AS ArgSpec AND args AS List<String> GIVING ParsedArgs.
+    CONSIDER argParseLoop(spec, args, FALSE, Nil, Nil, Nil, Nil)
+        WHEN (opts0, flags0, pos0, errs0)
+            CONSIDER argApplyDefaultsLoop(options OF spec, opts0, errs0)
+                WHEN (opts1, errs1)
+                    LET nPos BE length(pos0).
+                    LET e2 BE IF nPos IS LESS THAN minPos OF spec THEN Cons("expected at least "
+                        JOINED WITH intToStr(minPos OF spec) JOINED WITH " positional arguments",
+                        errs1) OTHERWISE errs1 END IF.
+                    LET e3 BE IF maxPos OF spec IS AT LEAST 0 AND nPos IS GREATER THAN maxPos OF
+                        spec THEN Cons("expected at most " JOINED WITH intToStr(maxPos OF spec)
+                        JOINED WITH " positional arguments", e2) OTHERWISE e2 END IF.
+                    GIVE ParsedArgs WITH options AS reverse(opts1), flags AS reverse(flags0),
+                        positionals AS reverse(pos0), errors AS reverse(e3) END WITH.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION argGet TAKING parsed AS ParsedArgs AND name AS String GIVING Option<String>.
+    GIVE lookup(name, options OF parsed).
+END FUNCTION.
+
+DEFINE FUNCTION argGetOr TAKING parsed AS ParsedArgs AND name AS String AND fallback AS String
+    GIVING String.
+    CONSIDER argGet(parsed, name)
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION argHasFlag TAKING parsed AS ParsedArgs AND name AS String GIVING Bool.
+    GIVE elem(name, flags OF parsed).
+END FUNCTION.
+
+DEFINE FUNCTION argPositionals TAKING parsed AS ParsedArgs GIVING List<String>.
+    GIVE positionals OF parsed.
+END FUNCTION.
+
+DEFINE FUNCTION argErrors TAKING parsed AS ParsedArgs GIVING List<String>.
+    GIVE errors OF parsed.
+END FUNCTION.
+
+DEFINE FUNCTION argOk TAKING parsed AS ParsedArgs GIVING Bool.
+    GIVE length(errors OF parsed) IS EQUAL TO 0.
+END FUNCTION.

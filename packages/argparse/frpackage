@@ -1,0 +1,5 @@
+name: argparse
+license: AGPL-3.0-or-later
+entry: argparse.fr
+sources: argparse.fr
+description: declarative CLI option/flag/positional parsing with defaults and validation errors

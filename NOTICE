@@ -86,3 +86,4 @@ copied from them:
 - operator: inspired by Python operator (PSF-2.0) and functional operator wrappers
 - fractions: inspired by Python fractions (PSF-2.0) and exact rational arithmetic
 - xml: inspired by Python xml.etree (PSF-2.0) and lightweight XML handling
+- argparse: inspired by Python argparse (PSF-2.0) and declarative CLI parsing
