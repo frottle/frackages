@@ -47,3 +47,4 @@ glob
 configparser
 decimal
 uuid
+functools

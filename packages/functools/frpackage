@@ -1,0 +1,5 @@
+name: functools
+license: AGPL-3.0-or-later
+entry: functools.fr
+sources: functools.fr
+description: function combinators (pipe/compose/on/negate/applyN/fixedPoint) and diff-memory memoization

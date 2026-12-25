@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// functools - function combinators and memoization helpers written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. functools.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION pipeList<T> TAKING x AS T AND fns AS List<FUNCTION TAKING T GIVING T> GIVING T.
+    GIVE foldl(WITH acc AS T AND f AS FUNCTION TAKING T GIVING T GIVE f(acc), x, fns).
+END FUNCTION.
+
+DEFINE FUNCTION composeList<T> TAKING fns AS List<FUNCTION TAKING T GIVING T> AND x AS T GIVING T.
+    CONSIDER fns
+        WHEN []
+            GIVE x.
+        WHEN Cons(f, rest)
+            GIVE f(composeList(rest, x)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION on<A, B, C> TAKING op AS FUNCTION TAKING B AND B GIVING C AND key AS FUNCTION
+    TAKING A GIVING B AND x AS A AND y AS A GIVING C.
+    GIVE op(key(x), key(y)).
+END FUNCTION.
+
+DEFINE FUNCTION negatePredicate<T> TAKING p AS FUNCTION TAKING T GIVING Bool GIVING FUNCTION TAKING
+    T GIVING Bool.
+    GIVE WITH x AS T GIVE NOT p(x).
+END FUNCTION.
+
+DEFINE FUNCTION applyN<T> TAKING n AS Int AND f AS FUNCTION TAKING T GIVING T AND x AS T GIVING T.
+    IF n IS AT MOST 0 THEN
+        GIVE x.
+    OTHERWISE
+        GIVE applyN(n MINUS 1, f, f(x)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION fixedPointInt TAKING f AS FUNCTION TAKING Int GIVING Int AND x AS Int AND maxIter
+    AS Int GIVING Int.
+    IF maxIter IS AT MOST 0 THEN
+        GIVE x.
+    OTHERWISE
+        LET y BE f(x).
+        IF y IS EQUAL TO x THEN
+            GIVE y.
+        OTHERWISE
+            GIVE fixedPointInt(f, y, maxIter MINUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION memoNew GIVING Space<List<(String, String)>>.
+    GIVE spaceNew(Nil).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION memoGet TAKING cache AS Space<List<(String, String)>> AND key AS String
+    GIVING Option<String>.
+    GIVE lookup(key, spaceRead(cache)).
+END FUNCTION.
+
+DEFINE FUNCTION memoUpsert TAKING entries AS List<(String, String)> AND key AS String AND value AS
+    String GIVING List<(String, String)>.
+    CONSIDER entries
+        WHEN []
+            GIVE [(key, value)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, value), rest).
+            OTHERWISE
+                GIVE Cons((k, v), memoUpsert(rest, key, value)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION memoPut TAKING cache AS Space<List<(String, String)>> AND key AS String
+    AND value AS String GIVING Unit.
+    LET entries BE spaceRead(cache).
+    GIVE spaceUpdate(cache, memoUpsert(entries, key, value)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION memoCall TAKING cache AS Space<List<(String, String)>> AND key AS String
+    AND compute AS FUNCTION TAKING Unit GIVING String GIVING String.
+    CONSIDER memoGet(cache, key)
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            LET v BE compute().
+            PERFORM memoPut(cache, key, v).
+            GIVE v.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION memoClear TAKING cache AS Space<List<(String, String)>> GIVING Unit.
+    GIVE spaceUpdate(cache, Nil).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION memoSize TAKING cache AS Space<List<(String, String)>> GIVING Int.
+    GIVE length(spaceRead(cache)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION memoKeys TAKING cache AS Space<List<(String, String)>> GIVING
+    List<String>.
+    GIVE map(WITH p AS (String, String) GIVE ITEM 0 OF p, spaceRead(cache)).
+END FUNCTION.

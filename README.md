@@ -76,6 +76,7 @@ Container tooling:
 - `configparser` - INI-style configuration parser/renderer with sections, typed getters, set/remove, and round-trip rendering
 - `decimal` - fixed-point decimal arithmetic with parsing/rendering, add/sub/mul/div, rounding, normalization, and comparisons
 - `uuid` - UUID validation/parsing/formatting and deterministic or time-seeded v4 generation
+- `functools` - function combinators (pipe/compose/on/negate/applyN/fixedPoint) and diff-memory memoization cache
 
 ## Install
 
