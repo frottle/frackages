@@ -31,7 +31,7 @@ END FUNCTION.
 DEFINE FUNCTION bitAnd TAKING a AS Int AND b AS Int GIVING Int.
     PERFORM checkNonNeg(a).
     PERFORM checkNonNeg(b).
-    GIVE bitAndLoop(a, b, 1, 0).
+    GIVE intBitAnd(a, b).
 END FUNCTION.
 
 DEFINE FUNCTION bitOrLoop TAKING a AS Int AND b AS Int AND mult AS Int AND acc AS Int GIVING Int.
@@ -47,7 +47,7 @@ END FUNCTION.
 DEFINE FUNCTION bitOr TAKING a AS Int AND b AS Int GIVING Int.
     PERFORM checkNonNeg(a).
     PERFORM checkNonNeg(b).
-    GIVE bitOrLoop(a, b, 1, 0).
+    GIVE intBitOr(a, b).
 END FUNCTION.
 
 DEFINE FUNCTION bitXorLoop TAKING a AS Int AND b AS Int AND mult AS Int AND acc AS Int GIVING Int.
@@ -63,7 +63,7 @@ END FUNCTION.
 DEFINE FUNCTION bitXor TAKING a AS Int AND b AS Int GIVING Int.
     PERFORM checkNonNeg(a).
     PERFORM checkNonNeg(b).
-    GIVE bitXorLoop(a, b, 1, 0).
+    GIVE intBitXor(a, b).
 END FUNCTION.
 
 DEFINE FUNCTION pow2 TAKING n AS Int GIVING Int.
@@ -92,7 +92,7 @@ DEFINE FUNCTION shiftLeft TAKING a AS Int AND n AS Int GIVING Int.
     OTHERWISE
         GIVE().
     END IF.
-    GIVE a TIMES pow2(n).
+    GIVE intShiftLeft(a, n).
 END FUNCTION.
 
 DEFINE FUNCTION shiftRight TAKING a AS Int AND n AS Int GIVING Int.
@@ -102,7 +102,7 @@ DEFINE FUNCTION shiftRight TAKING a AS Int AND n AS Int GIVING Int.
     OTHERWISE
         GIVE().
     END IF.
-    GIVE a DIVIDED BY pow2(n).
+    GIVE intShiftRight(a, n).
 END FUNCTION.
 
 DEFINE FUNCTION bitCountLoop TAKING a AS Int AND acc AS Int GIVING Int.
