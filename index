@@ -51,3 +51,4 @@ functools
 bisect
 struct
 html
+shutil

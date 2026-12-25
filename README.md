@@ -80,6 +80,7 @@ Container tooling:
 - `bisect` - binary search (`left`/`right`), membership, range counts, sorted insertion/removal
 - `struct` - binary integer packing/unpacking for u8/u16/u32/i16/i32 in big and little endian
 - `html` - HTML escaping, named/decimal/hex entity decoding, tag stripping, and text extraction
+- `shutil` - filesystem helpers: exists/mkdir/copy/move/remove/list/read/write and file size
 
 ## Install
 

@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// shutil - filesystem convenience helpers written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. shutil.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE UNCONFINED FUNCTION shutilExists TAKING path AS String GIVING Bool.
+    GIVE pathExists(path).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilMkdirp TAKING path AS String GIVING Unit.
+    PERFORM mkdir(path).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilCopyFile TAKING src AS String AND dst AS String GIVING Unit.
+    PERFORM copyFile(src, dst).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilMoveFile TAKING src AS String AND dst AS String GIVING Unit.
+    PERFORM copyFile(src, dst).
+    PERFORM removePath(src).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilRemove TAKING path AS String GIVING Unit.
+    IF pathExists(path) THEN
+        PERFORM removePath(path).
+    END IF.
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilRemoveTree TAKING path AS String GIVING Unit.
+    PERFORM shutilRemove(path).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilListDir TAKING path AS String GIVING List<String>.
+    GIVE listDir(path).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilReadText TAKING path AS String GIVING String.
+    GIVE readFile(path).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilWriteText TAKING path AS String AND text AS String GIVING Unit.
+    PERFORM writeFile(path, text).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilReadBytes TAKING path AS String GIVING Array<Int>.
+    GIVE readBytes(path).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilWriteBytes TAKING path AS String AND bytes AS Array<Int> GIVING
+    Unit.
+    PERFORM writeBytes(path, bytes).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION shutilFileSize TAKING path AS String GIVING Int.
+    GIVE arrayLength(readBytes(path)).
+END FUNCTION.

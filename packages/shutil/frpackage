@@ -1,0 +1,5 @@
+name: shutil
+license: AGPL-3.0-or-later
+entry: shutil.fr
+sources: shutil.fr
+description: filesystem helpers for exists/mkdir/copy/move/remove/list/read/write and file size
