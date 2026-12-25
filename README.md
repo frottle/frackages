@@ -128,6 +128,7 @@ Container tooling:
 - `solutions` - per-paper JSON storage for AI-generated solutions, atomic save, solved/unsolvable entries, and paper ID listing
 - `assets` - CSS/JS asset minification, media types, file listing, and strong ETags
 - `clef` - Clef 2 CoralBricks API key/env resolution, Jev payload building, HTTP posting, and tag parsing
+- `config` - shared corpus paths, public site constants, typo/OCR tuning defaults, and env overrides
 
 ## Install
 

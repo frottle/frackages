@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// config - shared corpus paths, public site constants, and tuning defaults.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. config.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION configDefaultDsn GIVING String.
+    GIVE "postgresql://matugen:matugen_dev_pw@127.0.0.1:5433/search_matugen".
+END FUNCTION.
+
+DEFINE FUNCTION configDefaultSiteUrl GIVING String.
+    GIVE "https://matura.lol".
+END FUNCTION.
+
+DEFINE FUNCTION configContentSignal GIVING String.
+    GIVE "ai-train=yes, search=yes, ai-input=yes".
+END FUNCTION.
+
+DEFINE FUNCTION configTypoOneMin GIVING Int.
+    GIVE 4.
+END FUNCTION.
+
+DEFINE FUNCTION configTypoTwoMin GIVING Int.
+    GIVE 9.
+END FUNCTION.
+
+DEFINE FUNCTION configOcrDpi GIVING Int.
+    GIVE 200.
+END FUNCTION.
+
+DEFINE FUNCTION configOcrLangs GIVING String.
+    GIVE "pol+eng".
+END FUNCTION.
+
+DEFINE FUNCTION configFormulaConf GIVING Float.
+    GIVE 0.6.
+END FUNCTION.
+
+DEFINE FUNCTION configMinEmbeddedWords GIVING Int.
+    GIVE 40.
+END FUNCTION.
+
+DEFINE FUNCTION configTextDocAvgWords GIVING Int.
+    GIVE 5.
+END FUNCTION.
+
+DEFINE FUNCTION configMaxImagePageFraction GIVING Float.
+    GIVE 0.5.
+END FUNCTION.
+
+DEFINE FUNCTION configDataRoot TAKING projectRoot AS String GIVING String.
+    GIVE projectRoot JOINED WITH "/data".
+END FUNCTION.
+
+DEFINE FUNCTION configWebRoot TAKING projectRoot AS String GIVING String.
+    GIVE projectRoot JOINED WITH "/web".
+END FUNCTION.
+
+DEFINE FUNCTION configSolutionsRoot TAKING projectRoot AS String GIVING String.
+    GIVE projectRoot JOINED WITH "/solutions".
+END FUNCTION.
+
+DEFINE FUNCTION configCacheRoot TAKING projectRoot AS String GIVING String.
+    GIVE configDataRoot(projectRoot) JOINED WITH "/cache".
+END FUNCTION.
+
+DEFINE FUNCTION configOcrRoot TAKING projectRoot AS String GIVING String.
+    GIVE configCacheRoot(projectRoot) JOINED WITH "/ocr".
+END FUNCTION.
+
+DEFINE FUNCTION configImagesRoot TAKING projectRoot AS String GIVING String.
+    GIVE configDataRoot(projectRoot) JOINED WITH "/images".
+END FUNCTION.
+
+DEFINE FUNCTION configPagesRoot TAKING projectRoot AS String GIVING String.
+    GIVE configDataRoot(projectRoot) JOINED WITH "/pages".
+END FUNCTION.
+
+DEFINE FUNCTION configSitemapRoot TAKING projectRoot AS String GIVING String.
+    GIVE configDataRoot(projectRoot) JOINED WITH "/sitemap".
+END FUNCTION.
+
+DEFINE FUNCTION configDsnFrom TAKING envDsn AS Option<String> GIVING String.
+    CONSIDER envDsn
+        WHEN Some(value)
+            GIVE value.
+        WHEN None
+            GIVE configDefaultDsn().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION configDsn GIVING String.
+    LET raw BE envVar("SEARCH_MATUGEN_DSN").
+    IF strLength(raw) IS EQUAL TO 0 THEN
+        GIVE configDefaultDsn().
+    OTHERWISE
+        GIVE raw.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configStripTrailingSlashes TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS GREATER THAN 0 AND strSlice(s, n MINUS 1, n) IS EQUAL TO "/" THEN
+        GIVE configStripTrailingSlashes(strSlice(s, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configSiteUrlFrom TAKING envSite AS Option<String> GIVING String.
+    CONSIDER envSite
+        WHEN Some(value)
+            GIVE configStripTrailingSlashes(value).
+        WHEN None
+            GIVE configDefaultSiteUrl().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION configSiteUrl GIVING String.
+    LET raw BE envVar("MATURA_LOL_SITE_URL").
+    IF strLength(raw) IS EQUAL TO 0 THEN
+        GIVE configDefaultSiteUrl().
+    OTHERWISE
+        GIVE configStripTrailingSlashes(raw).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION configArkuszRootFrom TAKING projectRoot AS String AND envValue AS Option<String>
+    GIVING String.
+    CONSIDER envValue
+        WHEN Some(value)
+            GIVE value.
+        WHEN None
+            GIVE projectRoot JOINED WITH "/../arkusze".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION configMatugenRootFrom TAKING projectRoot AS String AND envValue AS Option<String>
+    GIVING String.
+    CONSIDER envValue
+        WHEN Some(value)
+            GIVE value.
+        WHEN None
+            GIVE projectRoot JOINED WITH "/../matugen".
+    END CONSIDER.
+END FUNCTION.

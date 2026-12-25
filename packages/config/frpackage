@@ -1,0 +1,5 @@
+name: config
+license: AGPL-3.0-or-later
+entry: config.fr
+sources: config.fr
+description: shared corpus paths, public site constants, and tuning defaults
