@@ -1,0 +1,6 @@
+name: solutions
+license: AGPL-3.0-or-later
+entry: solutions.fr
+sources: solutions.fr
+deps: json, datetime
+description: JSON file storage for AI-generated worked solutions

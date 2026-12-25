@@ -125,6 +125,7 @@ Container tooling:
 - `sitemap` - static sitemap XML serialization with image entries, static pages, and sitemap indexes
 - `dedup` - duplicate paper detection from shared normalized question-text hashes with containment, variant, and vocational-bank guards
 - `front` - front-proxy rate-limit rules, no-cache prefixes, endpoints, and response constants
+- `solutions` - per-paper JSON storage for AI-generated solutions, atomic save, solved/unsolvable entries, and paper ID listing
 
 ## Install
 

@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// solutions - JSON file storage for AI-generated worked solutions.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. solutions.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "datetime".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION solutionsPaperPath TAKING root AS String AND paperId AS String GIVING String.
+    LET safe BE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO "/" THEN acc
+        JOINED WITH "_" OTHERWISE acc JOINED WITH c END IF, "", arrayNew(strChars(paperId))).
+    GIVE root JOINED WITH "/" JOINED WITH safe JOINED WITH ".json".
+END FUNCTION.
+
+DEFINE FUNCTION solutionsStrLessLoop TAKING a AS List<String> AND b AS List<String> GIVING Bool.
+    CONSIDER a
+        WHEN []
+            GIVE NOT (length(b) IS EQUAL TO 0).
+        WHEN Cons(x, xs)
+            GIVE solutionsStrLessRest(x, xs, b).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsStrLessRest TAKING x AS String AND xs AS List<String> AND b AS
+    List<String> GIVING Bool.
+    CONSIDER b
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(y, ys)
+            IF charCode(x) IS LESS THAN charCode(y) THEN
+                GIVE TRUE.
+            OTHERWISE
+            IF charCode(x) IS GREATER THAN charCode(y) THEN
+                GIVE FALSE.
+            OTHERWISE
+                GIVE solutionsStrLessLoop(xs, ys).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsStrLess TAKING a AS String AND b AS String GIVING Bool.
+    GIVE solutionsStrLessLoop(strChars(a), strChars(b)).
+END FUNCTION.
+
+DEFINE FUNCTION solutionsFieldLess TAKING a AS (String, JValue) AND b AS (String, JValue) GIVING
+    Bool.
+    GIVE solutionsStrLess(ITEM 0 OF a, ITEM 0 OF b).
+END FUNCTION.
+
+DEFINE FUNCTION solutionsInsertField TAKING acc AS List<(String, JValue)> AND item AS
+    (String, JValue) GIVING List<(String, JValue)>.
+    CONSIDER acc
+        WHEN []
+            GIVE [item].
+        WHEN Cons(x, rest)
+            IF solutionsFieldLess(item, x) THEN
+                GIVE Cons(item, acc).
+            OTHERWISE
+                GIVE Cons(x, solutionsInsertField(rest, item)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsSortFieldsLoop TAKING fields AS List<(String, JValue)> AND acc AS
+    List<(String, JValue)> GIVING List<(String, JValue)>.
+    CONSIDER fields
+        WHEN []
+            GIVE acc.
+        WHEN Cons(f, rest)
+            GIVE solutionsSortFieldsLoop(rest, solutionsInsertField(acc, f)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsIndent TAKING n AS Int GIVING String.
+    IF n IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        GIVE " " JOINED WITH solutionsIndent(n MINUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsPrettyFields TAKING fields AS List<(String, JValue)> AND indent AS Int
+    GIVING String.
+    LET sorted BE solutionsSortFieldsLoop(fields, Nil).
+    GIVE solutionsPrettyFieldsLoop(sorted, indent, TRUE).
+END FUNCTION.
+
+DEFINE FUNCTION solutionsPrettyFieldsLoop TAKING fields AS List<(String, JValue)> AND indent AS Int
+    AND first AS Bool GIVING String.
+    CONSIDER fields
+        WHEN []
+            GIVE "".
+        WHEN Cons((key, value), rest)
+            LET prefix BE IF first THEN "" OTHERWISE ",\n" END IF.
+            LET line BE prefix JOINED WITH solutionsIndent(indent PLUS 2) JOINED WITH renderJson(
+                JStr(key)) JOINED WITH ": " JOINED WITH solutionsPretty(value, indent PLUS 2).
+            GIVE line JOINED WITH solutionsPrettyFieldsLoop(rest, indent, FALSE).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsPrettyItems TAKING items AS List<JValue> AND indent AS Int GIVING String.
+    GIVE solutionsPrettyItemsLoop(items, indent, TRUE).
+END FUNCTION.
+
+DEFINE FUNCTION solutionsPrettyItemsLoop TAKING items AS List<JValue> AND indent AS Int AND first
+    AS Bool GIVING String.
+    CONSIDER items
+        WHEN []
+            GIVE "".
+        WHEN Cons(item, rest)
+            LET prefix BE IF first THEN "" OTHERWISE ",\n" END IF.
+            LET line BE prefix JOINED WITH solutionsIndent(indent PLUS 2) JOINED WITH
+                solutionsPretty(item, indent PLUS 2).
+            GIVE line JOINED WITH solutionsPrettyItemsLoop(rest, indent, FALSE).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsPretty TAKING v AS JValue AND indent AS Int GIVING String.
+    CONSIDER v
+        WHEN JObj(fields)
+            IF length(fields) IS EQUAL TO 0 THEN
+                GIVE "{}".
+            OTHERWISE
+                GIVE charFromCode(123) JOINED WITH "\n" JOINED WITH solutionsPrettyFields(
+                    fields, indent) JOINED WITH "\n" JOINED WITH solutionsIndent(indent) JOINED
+                    WITH charFromCode(125).
+            END IF.
+        WHEN JArr(items)
+            IF length(items) IS EQUAL TO 0 THEN
+                GIVE "[]".
+            OTHERWISE
+                GIVE "[" JOINED WITH "\n" JOINED WITH solutionsPrettyItems(items, indent) JOINED
+                    WITH "\n" JOINED WITH solutionsIndent(indent) JOINED WITH "]".
+            END IF.
+        WHEN ANY
+            GIVE renderJson(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsPrettyJson TAKING v AS JValue GIVING String.
+    GIVE solutionsPretty(v, 0).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION solutionsNowIso GIVING String.
+    LET secs BE unixSeconds().
+    LET (y, m, d, hh, mm, ss) BE unixDateTime(secs).
+    GIVE formatDateTime(y, m, d, hh, mm, ss) JOINED WITH "+00:00".
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION solutionsLoadPaper TAKING root AS String AND paperId AS String GIVING
+    JValue.
+    LET path BE solutionsPaperPath(root, paperId).
+    IF NOT pathExists(path) THEN
+        GIVE JObj([("paper_id", JStr(paperId)), ("questions", JObj(Nil))]).
+    OTHERWISE
+        GIVE parseJson(readFile(path)).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION solutionsSavePaper TAKING root AS String AND paperId AS String AND data
+    AS JValue GIVING Unit.
+    PERFORM mkdir(root).
+    LET path BE solutionsPaperPath(root, paperId).
+    LET tmp BE path JOINED WITH ".tmp".
+    PERFORM writeFile(tmp, solutionsPrettyJson(data)).
+    PERFORM copyFile(tmp, path).
+    IF pathExists(tmp) THEN
+        PERFORM removePath(tmp).
+    END IF.
+    GIVE().
+END FUNCTION.
+
+DEFINE FUNCTION solutionsQuestionsFields TAKING data AS JValue GIVING List<(String, JValue)>.
+    CONSIDER getField(data, "questions")
+        WHEN Some(JObj(fields))
+            GIVE fields.
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsSetFieldLoop TAKING fields AS List<(String, JValue)> AND key AS String AND
+    value AS JValue GIVING List<(String, JValue)>.
+    CONSIDER fields
+        WHEN []
+            GIVE [(key, value)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, value), rest).
+            OTHERWISE
+                GIVE Cons((k, v), solutionsSetFieldLoop(rest, key, value)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsSetField TAKING data AS JValue AND key AS String AND value AS JValue
+    GIVING JValue.
+    CONSIDER data
+        WHEN JObj(fields)
+            GIVE JObj(solutionsSetFieldLoop(fields, key, value)).
+        WHEN ANY
+            GIVE JObj([(key, value)]).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION solutionsSetAnswerAt TAKING root AS String AND paperId AS String AND
+    number AS String AND answerText AS String AND answer AS Option<String> AND model AS String AND
+    confidence AS String AND generatedAt AS String GIVING Unit.
+    LET data BE solutionsLoadPaper(root, paperId).
+    LET questions BE solutionsQuestionsFields(data).
+    LET answerValue BE CONSIDER answer WHEN Some(a) GIVE JStr(a) WHEN None GIVE JNull END CONSIDER.
+    LET entry BE JObj([("status", JStr("solved")), ("answer", answerValue), ("answer_text", JStr(
+        answerText)), ("model", JStr(model)), ("confidence", JStr(confidence)), ("generated_at",
+        JStr(generatedAt))]).
+    LET questions2 BE solutionsSetFieldLoop(questions, number, entry).
+    LET data2 BE solutionsSetField(data, "questions", JObj(questions2)).
+    PERFORM solutionsSavePaper(root, paperId, data2).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION solutionsSetAnswer TAKING root AS String AND paperId AS String AND
+    number AS String AND answerText AS String AND answer AS Option<String> AND model AS String AND
+    confidence AS String GIVING Unit.
+    PERFORM solutionsSetAnswerAt(root, paperId, number, answerText, answer, model, confidence,
+        solutionsNowIso()).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION solutionsSetAnswerDefault TAKING root AS String AND paperId AS String
+    AND number AS String AND answerText AS String AND answer AS Option<String> GIVING Unit.
+    PERFORM solutionsSetAnswer(root, paperId, number, answerText, answer, "claude-sonnet-5",
+        "medium").
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION solutionsMarkUnsolvableAt TAKING root AS String AND paperId AS String
+    AND number AS String AND reason AS String AND model AS String AND generatedAt AS String
+    GIVING Unit.
+    LET data BE solutionsLoadPaper(root, paperId).
+    LET questions BE solutionsQuestionsFields(data).
+    LET entry BE JObj([("status", JStr("unsolvable")), ("reason", JStr(reason)), ("model", JStr(
+        model)), ("generated_at", JStr(generatedAt))]).
+    LET questions2 BE solutionsSetFieldLoop(questions, number, entry).
+    LET data2 BE solutionsSetField(data, "questions", JObj(questions2)).
+    PERFORM solutionsSavePaper(root, paperId, data2).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION solutionsMarkUnsolvable TAKING root AS String AND paperId AS String
+    AND number AS String AND reason AS String AND model AS String GIVING Unit.
+    PERFORM solutionsMarkUnsolvableAt(root, paperId, number, reason, model, solutionsNowIso()).
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION solutionsSolvedNumbers TAKING root AS String AND paperId AS String
+    GIVING List<String>.
+    LET data BE solutionsLoadPaper(root, paperId).
+    LET fields BE solutionsQuestionsFields(data).
+    LET keys BE map(WITH p AS (String, JValue) GIVE ITEM 0 OF p, fields).
+    GIVE solutionsSortStringsLoop(keys, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION solutionsInsertString TAKING xs AS List<String> AND x AS String GIVING List<String>.
+    CONSIDER xs
+        WHEN []
+            GIVE [x].
+        WHEN Cons(y, rest)
+            IF solutionsStrLess(x, y) THEN
+                GIVE Cons(x, xs).
+            OTHERWISE
+                GIVE Cons(y, solutionsInsertString(rest, x)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsSortStringsLoop TAKING xs AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER xs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(x, rest)
+            GIVE solutionsSortStringsLoop(rest, solutionsInsertString(acc, x)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION solutionsAllPaperIds TAKING root AS String GIVING List<String>.
+    IF NOT pathExists(root) THEN
+        GIVE Nil.
+    OTHERWISE
+        LET names BE listDir(root).
+        GIVE solutionsPaperIdsLoop(names, Nil).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION solutionsPaperIdsLoop TAKING names AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER names
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(name, rest)
+            LET n BE strLength(name).
+            IF n IS GREATER THAN 5 AND strSlice(name, n MINUS 5, n) IS EQUAL TO ".json" THEN
+                GIVE solutionsPaperIdsLoop(rest, Cons(strSlice(name, 0, n MINUS 5), acc)).
+            OTHERWISE
+                GIVE solutionsPaperIdsLoop(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
