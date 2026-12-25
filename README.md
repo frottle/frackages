@@ -116,6 +116,7 @@ Container tooling:
 - `analytics` - coarse section bucketing, bot detection, and pure in-memory usage counters
 - `vocational` - vocational qualification symbols/codes, trade taxonomy matching, category lookup, and glued code expansion
 - `informator_topics` - official matura topic fallback labels, informator heading extraction, cleanup, and merge rules
+- `topics_engine` - content-based matura topic classifier with curated keyword rules, TF-IDF vocab mining, and centroid confidence gating
 
 ## Install
 

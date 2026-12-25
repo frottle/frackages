@@ -1,0 +1,2295 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// topics_engine - content-based matura topic classifier with mined centroids.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. topics_engine.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD TopicsTopic WITH
+    label AS String,
+    keywords AS List<String>
+END RECORD.
+
+DEFINE RECORD TopicsVector WITH
+    topic AS String,
+    terms AS List<(String, Float)>
+END RECORD.
+
+DEFINE RECORD TopicsSubjectVocab WITH
+    subject AS String,
+    topics AS List<TopicsVector>
+END RECORD.
+
+DEFINE RECORD TopicsScan WITH
+    tokens AS List<String>,
+    current AS String
+END RECORD.
+
+DEFINE RECORD TopicsLabelled WITH
+    subject AS String,
+    topic AS String,
+    counts AS List<(String, Int)>
+END RECORD.
+
+DEFINE RECORD TopicsBucket WITH
+    subject AS String,
+    topic AS String,
+    terms AS List<(String, Float)>
+END RECORD.
+
+DEFINE RECORD TopicsMineState WITH
+    labelled AS List<TopicsLabelled>,
+    df AS List<(String, Int)>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION topicsPairLookupInt TAKING key AS Int AND pairs AS List<(Int, Int)> GIVING
+    Option<Int>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE topicsPairLookupInt(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsLowerCode TAKING n AS Int GIVING Int.
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE n PLUS 32.
+    OTHERWISE
+        CONSIDER topicsPairLookupInt(n, [(260, 261), (262, 263), (280, 281), (321, 322),
+            (323, 324), (211, 243), (346, 347), (377, 378), (379, 380)])
+            WHEN Some(v)
+                GIVE v.
+            WHEN None
+                GIVE n.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH charFromCode(
+        topicsLowerCode(charCode(c))), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION topicsIsWordChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 97 AND n IS AT MOST 122) OR (n IS AT LEAST 48 AND n IS AT MOST 57) OR
+        elem(n, [261, 263, 281, 322, 324, 243, 347, 378, 380]).
+END FUNCTION.
+
+DEFINE FUNCTION topicsFlushToken TAKING token AS String AND acc AS List<String> GIVING
+    List<String>.
+    IF strLength(token) IS AT LEAST 3 AND NOT elem(token, topicsStopwords()) THEN
+        GIVE append(acc, [token]).
+    OTHERWISE
+        GIVE acc.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsScanStep TAKING state AS TopicsScan AND c AS String GIVING TopicsScan.
+    IF topicsIsWordChar(c) THEN
+        GIVE TopicsScan WITH tokens AS tokens OF state, current AS (current OF state) JOINED WITH
+            c END WITH.
+    OTHERWISE
+        GIVE TopicsScan WITH tokens AS topicsFlushToken(current OF state, tokens OF state),
+            current AS "" END WITH.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsTokens TAKING text AS String GIVING List<String>.
+    LET init BE TopicsScan WITH tokens AS Nil, current AS "" END WITH.
+    LET st BE arrayFold(WITH acc AS TopicsScan AND c AS String GIVE topicsScanStep(acc, c), init,
+        arrayNew(strChars(topicsLower(text)))).
+    GIVE topicsFlushToken(current OF st, tokens OF st).
+END FUNCTION.
+
+DEFINE FUNCTION topicsCountGet TAKING key AS String AND pairs AS List<(String, Int)> GIVING Int.
+    CONSIDER pairs
+        WHEN []
+            GIVE 0.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE v.
+            OTHERWISE
+                GIVE topicsCountGet(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsCountBump TAKING pairs AS List<(String, Int)> AND key AS String GIVING
+    List<(String, Int)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE [(key, 1)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, v PLUS 1), rest).
+            OTHERWISE
+                GIVE Cons((k, v), topicsCountBump(rest, key)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsTokenCountsLoop TAKING tokens AS List<String> AND acc AS
+    List<(String, Int)> GIVING List<(String, Int)>.
+    CONSIDER tokens
+        WHEN []
+            GIVE acc.
+        WHEN Cons(token, rest)
+            GIVE topicsTokenCountsLoop(rest, topicsCountBump(acc, token)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsTokenCounts TAKING tokens AS List<String> GIVING List<(String, Int)>.
+    GIVE topicsTokenCountsLoop(tokens, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION topicsStrLessLoop TAKING a AS String AND b AS String AND i AS Int GIVING Bool.
+    IF i IS AT LEAST strLength(a) OR i IS AT LEAST strLength(b) THEN
+        GIVE strLength(a) IS LESS THAN strLength(b).
+    OTHERWISE
+        LET ca BE charCode(strSlice(a, i, i PLUS 1)).
+        LET cb BE charCode(strSlice(b, i, i PLUS 1)).
+        IF ca IS LESS THAN cb THEN
+            GIVE TRUE.
+        OTHERWISE
+        IF ca IS GREATER THAN cb THEN
+            GIVE FALSE.
+        OTHERWISE
+            GIVE topicsStrLessLoop(a, b, i PLUS 1).
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsTermBefore TAKING aTerm AS String AND aCount AS Int AND bTerm AS String AND
+    bCount AS Int GIVING Bool.
+    IF aCount IS NOT EQUAL TO bCount THEN
+        GIVE aCount IS GREATER THAN bCount.
+    OTHERWISE
+    IF strLength(aTerm) IS NOT EQUAL TO strLength(bTerm) THEN
+        GIVE strLength(aTerm) IS GREATER THAN strLength(bTerm).
+    OTHERWISE
+        GIVE topicsStrLessLoop(aTerm, bTerm, 0).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsInsertCount TAKING acc AS List<(String, Int)> AND term AS String AND count
+    AS Int GIVING List<(String, Int)>.
+    CONSIDER acc
+        WHEN []
+            GIVE [(term, count)].
+        WHEN Cons((t, c), rest)
+            IF topicsTermBefore(term, count, t, c) THEN
+                GIVE Cons((term, count), acc).
+            OTHERWISE
+                GIVE Cons((t, c), topicsInsertCount(rest, term, count)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsSortCountsLoop TAKING pairs AS List<(String, Int)> AND acc AS
+    List<(String, Int)> GIVING List<(String, Int)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE acc.
+        WHEN Cons((term, count), rest)
+            GIVE topicsSortCountsLoop(rest, topicsInsertCount(acc, term, count)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsTopTerms TAKING text AS String AND limit AS Int GIVING List<String>.
+    LET counts BE topicsSortCountsLoop(topicsTokenCounts(topicsTokens(text)), Nil).
+    GIVE map(WITH p AS (String, Int) GIVE ITEM 0 OF p, take(limit, counts)).
+END FUNCTION.
+
+DEFINE FUNCTION topicsRules GIVING List<(String, List<TopicsTopic>)>.
+    GIVE [
+        ("matematyka",
+            [
+                TopicsTopic WITH label AS "planimetria",
+                    keywords AS [
+                        "tr" JOINED WITH charFromCode(243) JOINED WITH "jk" JOINED WITH
+                            charFromCode(261) JOINED WITH "t",
+                        "tr" JOINED WITH charFromCode(243) JOINED WITH "jk" JOINED WITH
+                            charFromCode(261) JOINED WITH "ta",
+                        "tr" JOINED WITH charFromCode(243) JOINED WITH "jk" JOINED WITH
+                            charFromCode(261) JOINED WITH "cie",
+                        "okr" JOINED WITH charFromCode(261) JOINED WITH "g",
+                        "okr" JOINED WITH charFromCode(281) JOINED WITH "gu",
+                        "czworok" JOINED WITH charFromCode(261) JOINED WITH "t",
+                        "kwadrat",
+                        "prostok" JOINED WITH charFromCode(261) JOINED WITH "t",
+                        "romb",
+                        "trapez",
+                        "r" JOINED WITH charFromCode(243) JOINED WITH "wnoleg" JOINED WITH
+                            charFromCode(322) JOINED WITH "obok",
+                        "deltoid",
+                        "twierdzenie pitagorasa",
+                        "twierdzenie talesa",
+                        "przek" JOINED WITH charFromCode(261) JOINED WITH "tna",
+                        "symetralna",
+                        "dwusieczna",
+                        "styczna",
+                        "ci" JOINED WITH charFromCode(281) JOINED WITH "ciwa",
+                        "wielok" JOINED WITH charFromCode(261) JOINED WITH "t",
+                        "sze" JOINED WITH charFromCode(347) JOINED WITH "ciok" JOINED WITH
+                            charFromCode(261) JOINED WITH "t",
+                        "pi" JOINED WITH charFromCode(281) JOINED WITH "ciok" JOINED WITH
+                            charFromCode(261) JOINED WITH "t",
+                        "pole tr" JOINED WITH charFromCode(243) JOINED WITH "jk" JOINED WITH
+                            charFromCode(261) JOINED WITH "ta",
+                        "pole kwadratu",
+                        "pole ko" JOINED WITH charFromCode(322) JOINED WITH "a",
+                        "obw" JOINED WITH charFromCode(243) JOINED WITH "d",
+                        "figura",
+                        "k" JOINED WITH charFromCode(261) JOINED WITH "t wpisany",
+                        "k" JOINED WITH charFromCode(261) JOINED WITH "t " JOINED WITH
+                            charFromCode(347) JOINED WITH "rodkowy",
+                        "podobie" JOINED WITH charFromCode(324) JOINED WITH
+                            "stwo tr" JOINED WITH charFromCode(243) JOINED WITH
+                            "jk" JOINED WITH charFromCode(261) JOINED WITH "t" JOINED WITH
+                            charFromCode(243) JOINED WITH "w",
+                        "przystaj" JOINED WITH charFromCode(261) JOINED WITH "ce"
+                    ] END WITH,
+                TopicsTopic WITH label AS "stereometria",
+                    keywords AS [
+                        "graniastos" JOINED WITH charFromCode(322) JOINED WITH
+                            "up",
+                        "ostros" JOINED WITH charFromCode(322) JOINED WITH "up",
+                        "sze" JOINED WITH charFromCode(347) JOINED WITH "cian",
+                        "prostopad" JOINED WITH charFromCode(322) JOINED WITH "o" JOINED WITH
+                            charFromCode(347) JOINED WITH "cian",
+                        "walec",
+                        "sto" JOINED WITH charFromCode(380) JOINED WITH "ek",
+                        "kula",
+                        "kuli",
+                        "bry" JOINED WITH charFromCode(322) JOINED WITH "a",
+                        "bry" JOINED WITH charFromCode(322) JOINED WITH "y",
+                        "powierzchnia boczna",
+                        "obj" JOINED WITH charFromCode(281) JOINED WITH "to" JOINED WITH
+                            charFromCode(347) JOINED WITH charFromCode(263),
+                        "przekr" JOINED WITH charFromCode(243) JOINED WITH "j",
+                        "czworo" JOINED WITH charFromCode(347) JOINED WITH "cian",
+                        charFromCode(347) JOINED WITH "ciana",
+                        "kraw" JOINED WITH charFromCode(281) JOINED WITH "d" JOINED WITH
+                            charFromCode(378)
+                    ] END WITH,
+                TopicsTopic WITH label AS "trygonometria",
+                    keywords AS [
+                        "sinus",
+                        "cosinus",
+                        "tangens",
+                        "cotangens",
+                        "twierdzenie sinus" JOINED WITH charFromCode(243) JOINED WITH
+                            "w",
+                        "twierdzenie cosinus" JOINED WITH charFromCode(243) JOINED WITH
+                            "w",
+                        "to" JOINED WITH charFromCode(380) JOINED WITH "samo" JOINED WITH
+                            charFromCode(347) JOINED WITH charFromCode(263) JOINED WITH
+                            " trygonometryczna",
+                        "funkcje trygonometryczne",
+                        "miara " JOINED WITH charFromCode(322) JOINED WITH "ukowa",
+                        "radian",
+                        "sin",
+                        "cos",
+                        "tg",
+                        "ctg"
+                    ] END WITH,
+                TopicsTopic WITH label AS "ciagi",
+                    keywords AS [
+                        "ci" JOINED WITH charFromCode(261) JOINED WITH
+                            "g arytmetyczny",
+                        "ci" JOINED WITH charFromCode(261) JOINED WITH
+                            "g geometryczny",
+                        "ci" JOINED WITH charFromCode(261) JOINED WITH
+                            "gu arytmetycznego",
+                        "ci" JOINED WITH charFromCode(261) JOINED WITH
+                            "gu geometrycznego",
+                        "r" JOINED WITH charFromCode(243) JOINED WITH
+                            charFromCode(380) JOINED WITH "nica ci" JOINED WITH
+                            charFromCode(261) JOINED WITH "gu",
+                        "iloraz ci" JOINED WITH charFromCode(261) JOINED WITH "gu",
+                        "wyraz ci" JOINED WITH charFromCode(261) JOINED WITH "gu",
+                        "wyrazy ci" JOINED WITH charFromCode(261) JOINED WITH "gu",
+                        "suma ci" JOINED WITH charFromCode(261) JOINED WITH "gu",
+                        "ci" JOINED WITH charFromCode(261) JOINED WITH "g",
+                        "ci" JOINED WITH charFromCode(261) JOINED WITH "gu",
+                        "rekurencyjny"
+                    ] END WITH,
+                TopicsTopic WITH label AS "logarytmy",
+                    keywords AS [
+                        "logarytm",
+                        "logarytmu",
+                        "logarytmiczna",
+                        "podstawa logarytmu",
+                        "log"
+                    ] END WITH,
+                TopicsTopic WITH label AS "funkcja wykladnicza",
+                    keywords AS [
+                        "wyk" JOINED WITH charFromCode(322) JOINED WITH "adnicza",
+                        "wyk" JOINED WITH charFromCode(322) JOINED WITH "adniczej",
+                        "pot" JOINED WITH charFromCode(281) JOINED WITH "ga o wyk" JOINED WITH
+                            charFromCode(322) JOINED WITH "adniku",
+                        "wzrost wyk" JOINED WITH charFromCode(322) JOINED WITH
+                            "adniczy"
+                    ] END WITH,
+                TopicsTopic WITH label AS "funkcja kwadratowa",
+                    keywords AS [
+                        "funkcja kwadratowa",
+                        "funkcji kwadratowej",
+                        "parabola",
+                        "wyr" JOINED WITH charFromCode(243) JOINED WITH
+                            charFromCode(380) JOINED WITH "nik",
+                        "posta" JOINED WITH charFromCode(263) JOINED WITH
+                            " kanoniczna",
+                        "posta" JOINED WITH charFromCode(263) JOINED WITH
+                            " iloczynowa",
+                        "wierzcho" JOINED WITH charFromCode(322) JOINED WITH
+                            "ek paraboli",
+                        "delta"
+                    ] END WITH,
+                TopicsTopic WITH label AS "funkcja liniowa",
+                    keywords AS [
+                        "funkcja liniowa",
+                        "funkcji liniowej",
+                        "wsp" JOINED WITH charFromCode(243) JOINED WITH
+                            charFromCode(322) JOINED WITH "czynnik kierunkowy",
+                        "prosta o r" JOINED WITH charFromCode(243) JOINED WITH
+                            "wnaniu",
+                        "nachylenie"
+                    ] END WITH,
+                TopicsTopic WITH label AS "wielomiany",
+                    keywords AS [
+                        "wielomian",
+                        "wielomianu",
+                        "pierwiastek wielomianu",
+                        "schemat hornera",
+                        "stopie" JOINED WITH charFromCode(324) JOINED WITH
+                            " wielomianu",
+                        "funkcja sze" JOINED WITH charFromCode(347) JOINED WITH
+                            "cienna",
+                        "wielomiany"
+                    ] END WITH,
+                TopicsTopic WITH label AS "geometria analityczna",
+                    keywords AS [
+                        "uk" JOINED WITH charFromCode(322) JOINED WITH "ad wsp" JOINED WITH
+                            charFromCode(243) JOINED WITH charFromCode(322) JOINED WITH
+                            "rz" JOINED WITH charFromCode(281) JOINED WITH "dnych",
+                        "wsp" JOINED WITH charFromCode(243) JOINED WITH
+                            charFromCode(322) JOINED WITH "rz" JOINED WITH
+                            charFromCode(281) JOINED WITH "dne",
+                        charFromCode(347) JOINED WITH "rodek odcinka",
+                        "odleg" JOINED WITH charFromCode(322) JOINED WITH "o" JOINED WITH
+                            charFromCode(347) JOINED WITH charFromCode(263) JOINED WITH
+                            " punkt" JOINED WITH charFromCode(243) JOINED WITH "w",
+                        "r" JOINED WITH charFromCode(243) JOINED WITH
+                            "wnanie prostej",
+                        "r" JOINED WITH charFromCode(243) JOINED WITH "wnoleg" JOINED WITH
+                            charFromCode(322) JOINED WITH "e do prostej",
+                        "prostopad" JOINED WITH charFromCode(322) JOINED WITH
+                            "e do prostej",
+                        "okr" JOINED WITH charFromCode(261) JOINED WITH "g o r" JOINED WITH
+                            charFromCode(243) JOINED WITH "wnaniu",
+                        "wektor",
+                        "wektory",
+                        "przekszta" JOINED WITH charFromCode(322) JOINED WITH
+                            "cenie",
+                        "symetria osiowa",
+                        "symetria " JOINED WITH charFromCode(347) JOINED WITH
+                            "rodkowa",
+                        "jednok" JOINED WITH charFromCode(322) JOINED WITH "adno" JOINED WITH
+                            charFromCode(347) JOINED WITH charFromCode(263)
+                    ] END WITH,
+                                TopicsTopic WITH label AS "warto" JOINED WITH
+                    charFromCode(347) JOINED WITH charFromCode(263) JOINED WITH
+                    " bezwzgl" JOINED WITH charFromCode(281) JOINED WITH "dna",
+                    keywords AS [
+                        "warto" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263) JOINED WITH " bezwzgl" JOINED WITH
+                            charFromCode(281) JOINED WITH "dna",
+                        "warto" JOINED WITH charFromCode(347) JOINED WITH
+                            "ci bezwzgl" JOINED WITH charFromCode(281) JOINED WITH
+                            "dnej",
+                        "modu" JOINED WITH charFromCode(322)
+                    ] END WITH,
+                                TopicsTopic WITH label AS "prawdopodobie" JOINED WITH
+                    charFromCode(324) JOINED WITH "stwo",
+                    keywords AS [
+                        "prawdopodobie" JOINED WITH charFromCode(324) JOINED WITH
+                            "stwo",
+                        "prawdopodobie" JOINED WITH charFromCode(324) JOINED WITH
+                            "stwa",
+                        "zdarzenie",
+                        "zdarze" JOINED WITH charFromCode(324),
+                        "losujemy",
+                        "losowo",
+                        "rzucamy",
+                        "kostk" JOINED WITH charFromCode(261),
+                        "monet" JOINED WITH charFromCode(261),
+                        "schemat bernoulliego",
+                        "drzewko",
+                        "ze zwracaniem",
+                        "bez zwracania",
+                        "kule",
+                        "kart"
+                    ] END WITH,
+                TopicsTopic WITH label AS "kombinatoryka",
+                    keywords AS [
+                        "kombinacja",
+                        "kombinacje",
+                        "permutacja",
+                        "permutacje",
+                        "wariacja",
+                        "wariacje",
+                        "silnia",
+                        "ile sposob" JOINED WITH charFromCode(243) JOINED WITH "w",
+                        "na ile sposob" JOINED WITH charFromCode(243) JOINED WITH
+                            "w",
+                        "regu" JOINED WITH charFromCode(322) JOINED WITH "a mno" JOINED WITH
+                            charFromCode(380) JOINED WITH "enia",
+                        "kombinatoryka"
+                    ] END WITH,
+                TopicsTopic WITH label AS "statystyka",
+                    keywords AS [
+                        charFromCode(347) JOINED WITH "rednia arytmetyczna",
+                        charFromCode(347) JOINED WITH "rednia wa" JOINED WITH
+                            charFromCode(380) JOINED WITH "ona",
+                        charFromCode(347) JOINED WITH "redni",
+                        "median",
+                        "dominant",
+                        "odchylenie standardowe",
+                        "odchylen",
+                        "wariancj",
+                        "cz" JOINED WITH charFromCode(281) JOINED WITH "sto" JOINED WITH
+                            charFromCode(347),
+                        "statystyk",
+                        "moda"
+                    ] END WITH,
+                TopicsTopic WITH label AS "procenty",
+                    keywords AS [
+                        "procent",
+                        "oprocentowanie",
+                        "lokata",
+                        "podatek",
+                        "rabat",
+                        "obni" JOINED WITH charFromCode(380) JOINED WITH "ka",
+                        "podwy" JOINED WITH charFromCode(380) JOINED WITH "ka",
+                        "procentowy",
+                        "vatu"
+                    ] END WITH,
+                TopicsTopic WITH label AS "optymalizacja",
+                    keywords AS [
+                        "najwi" JOINED WITH charFromCode(281) JOINED WITH
+                            "ksze pole",
+                        "najmniejszy obw" JOINED WITH charFromCode(243) JOINED WITH
+                            "d",
+                        "optymalizacja",
+                        "maksymalna obj" JOINED WITH charFromCode(281) JOINED WITH
+                            "to" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "minimalny koszt",
+                        "najwi" JOINED WITH charFromCode(281) JOINED WITH
+                            "ksza warto" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "najmniejsza warto" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "najwi" JOINED WITH charFromCode(281) JOINED WITH
+                            "ksza obj" JOINED WITH charFromCode(281) JOINED WITH
+                            "to" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263)
+                    ] END WITH,
+                TopicsTopic WITH label AS "pochodne",
+                    keywords AS [
+                        "pochodna",
+                        "pochodnej",
+                        "styczna do wykresu",
+                        "ekstremum funkcji",
+                        "monotoniczno" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263) JOINED WITH " funkcji"
+                    ] END WITH,
+                TopicsTopic WITH label AS "granice",
+                    keywords AS [
+                        "granica ci" JOINED WITH charFromCode(261) JOINED WITH
+                            "gu",
+                        "granica funkcji",
+                        "granic" JOINED WITH charFromCode(281),
+                        "lim"
+                    ] END WITH,
+                TopicsTopic WITH label AS "parametr",
+                    keywords AS [
+                        "parametr",
+                        "parametru",
+                        "z parametrem",
+                        "dla jakich warto" JOINED WITH charFromCode(347) JOINED WITH
+                            "ci parametru"
+                    ] END WITH,
+                TopicsTopic WITH label AS "funkcje",
+                    keywords AS [
+                        "funkcja",
+                        "funkcji",
+                        "wykres funkcji",
+                        "dziedzina",
+                        "zbi" JOINED WITH charFromCode(243) JOINED WITH "r warto" JOINED WITH
+                            charFromCode(347) JOINED WITH "ci",
+                        "miejsca zerowe",
+                        "miejsc zerowych",
+                        "monotoniczno" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "f(x)",
+                        "asymptota",
+                        "funkcj" JOINED WITH charFromCode(281),
+                        "warto" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263) JOINED WITH " funkcji"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "r" JOINED WITH
+                    charFromCode(243) JOINED WITH "wnania i nier" JOINED WITH
+                    charFromCode(243) JOINED WITH "wno" JOINED WITH
+                    charFromCode(347) JOINED WITH "ci",
+                    keywords AS [
+                        "rozwi" JOINED WITH charFromCode(261) JOINED WITH
+                            charFromCode(380) JOINED WITH " r" JOINED WITH
+                            charFromCode(243) JOINED WITH "wnanie",
+                        "r" JOINED WITH charFromCode(243) JOINED WITH "wnanie",
+                        "r" JOINED WITH charFromCode(243) JOINED WITH "wnania",
+                        "nier" JOINED WITH charFromCode(243) JOINED WITH "wno" JOINED WITH
+                            charFromCode(347) JOINED WITH charFromCode(263),
+                        "nier" JOINED WITH charFromCode(243) JOINED WITH "wno" JOINED WITH
+                            charFromCode(347) JOINED WITH "ci",
+                        "uk" JOINED WITH charFromCode(322) JOINED WITH "ad r" JOINED WITH
+                            charFromCode(243) JOINED WITH "wna" JOINED WITH
+                            charFromCode(324),
+                        "zbi" JOINED WITH charFromCode(243) JOINED WITH "r rozwi" JOINED WITH
+                            charFromCode(261) JOINED WITH "za" JOINED WITH
+                            charFromCode(324),
+                        "rozwi" JOINED WITH charFromCode(261) JOINED WITH
+                            "zaniem r" JOINED WITH charFromCode(243) JOINED WITH
+                            "wnania",
+                        "przedzia" JOINED WITH charFromCode(322)
+                    ] END WITH,
+                TopicsTopic WITH label AS "liczby",
+                    keywords AS [
+                        "liczba pierwsza",
+                        "liczby pierwsze",
+                        "podzielno" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "dzielnik",
+                        "reszta z dzielenia",
+                        "nwd",
+                        "nww",
+                        "liczba ca" JOINED WITH charFromCode(322) JOINED WITH
+                            "kowita",
+                        "liczby naturalne",
+                        "u" JOINED WITH charFromCode(322) JOINED WITH "amek",
+                        "pierwiastek",
+                        "notacja wyk" JOINED WITH charFromCode(322) JOINED WITH
+                            "adnicza",
+                        "pot" JOINED WITH charFromCode(281) JOINED WITH "ga",
+                        "pot" JOINED WITH charFromCode(281) JOINED WITH "gi"
+                    ] END WITH,
+                TopicsTopic WITH label AS "dowody",
+                    keywords AS [
+                        "udowodnij",
+                        "wyka" JOINED WITH charFromCode(380),
+                        "dow" JOINED WITH charFromCode(243) JOINED WITH "d"
+                    ] END WITH
+            ]),
+        ("fizyka",
+            [
+                TopicsTopic WITH label AS "kinematyka",
+                    keywords AS [
+                        "pr" JOINED WITH charFromCode(281) JOINED WITH "dko" JOINED WITH
+                            charFromCode(347) JOINED WITH charFromCode(263),
+                        "przyspieszenie",
+                        "ruch jednostajny",
+                        "droga",
+                        "rzut",
+                        "kinematyka"
+                    ] END WITH,
+                TopicsTopic WITH label AS "dynamika",
+                    keywords AS [
+                        "si" JOINED WITH charFromCode(322) JOINED WITH "a",
+                        "si" JOINED WITH charFromCode(322) JOINED WITH "y",
+                        "masa",
+                        "tarcie",
+                        "p" JOINED WITH charFromCode(281) JOINED WITH "d",
+                        "dynamika",
+                        "newtona"
+                    ] END WITH,
+                TopicsTopic WITH label AS "energia i praca",
+                    keywords AS [
+                        "praca",
+                        "energia",
+                        "moc",
+                        "zachowanie energii"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "elektryczno" JOINED WITH
+                    charFromCode(347) JOINED WITH charFromCode(263),
+                    keywords AS [
+                        "pr" JOINED WITH charFromCode(261) JOINED WITH "d",
+                        "napi" JOINED WITH charFromCode(281) JOINED WITH "cie",
+                        "op" JOINED WITH charFromCode(243) JOINED WITH "r",
+                        "obw" JOINED WITH charFromCode(243) JOINED WITH "d",
+                        charFromCode(322) JOINED WITH "adunek",
+                        "kondensator",
+                        "pole elektryczne"
+                    ] END WITH,
+                TopicsTopic WITH label AS "magnetyzm",
+                    keywords AS [
+                        "magnetyczne",
+                        "indukcja",
+                        "magnes",
+                        "cewka"
+                    ] END WITH,
+                TopicsTopic WITH label AS "optyka",
+                    keywords AS [
+                        charFromCode(347) JOINED WITH "wiat" JOINED WITH
+                            charFromCode(322) JOINED WITH "o",
+                        "soczewka",
+                        "zwierciad" JOINED WITH charFromCode(322) JOINED WITH "o",
+                        "za" JOINED WITH charFromCode(322) JOINED WITH "amanie",
+                        "ogniskowa",
+                        "optyka"
+                    ] END WITH,
+                TopicsTopic WITH label AS "termodynamika",
+                    keywords AS [
+                        "temperatura",
+                        "ciep" JOINED WITH charFromCode(322) JOINED WITH "o",
+                        "gaz",
+                        "ci" JOINED WITH charFromCode(347) JOINED WITH "nienie",
+                        "termodynamika"
+                    ] END WITH,
+                TopicsTopic WITH label AS "fale",
+                    keywords AS [
+                        "fala",
+                        "fale",
+                        "d" JOINED WITH charFromCode(378) JOINED WITH "wi" JOINED WITH
+                            charFromCode(281) JOINED WITH "k",
+                        "cz" JOINED WITH charFromCode(281) JOINED WITH "stotliwo" JOINED WITH
+                            charFromCode(347) JOINED WITH charFromCode(263),
+                        "drgania"
+                    ] END WITH,
+                TopicsTopic WITH label AS "grawitacja",
+                    keywords AS [
+                        "grawitacja",
+                        "ci" JOINED WITH charFromCode(261) JOINED WITH
+                            charFromCode(380) JOINED WITH "enie",
+                        "orbita",
+                        "satelita"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "fizyka j" JOINED WITH
+                    charFromCode(261) JOINED WITH "drowa",
+                    keywords AS [
+                        "j" JOINED WITH charFromCode(261) JOINED WITH "dro",
+                        "promieniotw" JOINED WITH charFromCode(243) JOINED WITH
+                            "rczo" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "rozpad",
+                        "izotop"
+                    ] END WITH
+            ]),
+        ("chemia",
+            [
+                TopicsTopic WITH label AS "budowa atomu",
+                    keywords AS [
+                        "atom",
+                        "elektron",
+                        "proton",
+                        "neutron",
+                        "orbital",
+                        "konfiguracja elektronowa",
+                        "pow" JOINED WITH charFromCode(322) JOINED WITH "oka",
+                        "podpow" JOINED WITH charFromCode(322) JOINED WITH "oka",
+                        "izotop",
+                        "liczba atomowa"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "wi" JOINED WITH
+                    charFromCode(261) JOINED WITH "zania chemiczne",
+                    keywords AS [
+                        "wi" JOINED WITH charFromCode(261) JOINED WITH "zanie",
+                        "wi" JOINED WITH charFromCode(261) JOINED WITH "zania",
+                        "jonowe",
+                        "kowalencyjne",
+                        "elektroujemno" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "metalicz",
+                        "hybrydyzacja",
+                        "orbital molekularny"
+                    ] END WITH,
+                TopicsTopic WITH label AS "stechiometria",
+                    keywords AS [
+                        "mol",
+                        "mola",
+                        "stechiometria",
+                        "masa molowa",
+                        "st" JOINED WITH charFromCode(281) JOINED WITH
+                            charFromCode(380) JOINED WITH "enie molowe"
+                    ] END WITH,
+                TopicsTopic WITH label AS "roztwory",
+                    keywords AS [
+                        "roztw" JOINED WITH charFromCode(243) JOINED WITH "r",
+                        "roztworu",
+                        "rozpuszczalno" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "st" JOINED WITH charFromCode(281) JOINED WITH
+                            charFromCode(380) JOINED WITH "enie procentowe",
+                        "rozcie" JOINED WITH charFromCode(324) JOINED WITH "cz",
+                        "nasycon",
+                        "koloid"
+                    ] END WITH,
+                TopicsTopic WITH label AS "kwasy i zasady",
+                    keywords AS [
+                        "kwas",
+                        "zasada",
+                        "ph",
+                        "zoboj" JOINED WITH charFromCode(281) JOINED WITH
+                            "tnianie",
+                        "dysocjacja",
+                        "hydroliza",
+                        "wska" JOINED WITH charFromCode(378) JOINED WITH "nik",
+                        "bufor"
+                    ] END WITH,
+                TopicsTopic WITH label AS "sole",
+                    keywords AS [
+                        "s" JOINED WITH charFromCode(243) JOINED WITH "l",
+                        "sole",
+                        "siarczan",
+                        "azotan",
+                        "chlorek",
+                        "w" JOINED WITH charFromCode(281) JOINED WITH "glan",
+                        "fosforan"
+                    ] END WITH,
+                TopicsTopic WITH label AS "reakcje",
+                    keywords AS [
+                        "reakcja",
+                        "reakcji",
+                        "utlenianie",
+                        "redukcja",
+                        "redoks",
+                        "str" JOINED WITH charFromCode(261) JOINED WITH "canie"
+                    ] END WITH,
+                TopicsTopic WITH label AS "w" JOINED WITH charFromCode(281) JOINED WITH "glowodory",
+                    keywords AS [
+                        "alkan",
+                        "alken",
+                        "alkin",
+                        "aren",
+                        "benzen",
+                        "w" JOINED WITH charFromCode(281) JOINED WITH "glowod" JOINED WITH
+                            charFromCode(243) JOINED WITH "r",
+                        "metan",
+                        "eten",
+                        "etyn",
+                        "cykloalkan",
+                        "toluen"
+                    ] END WITH,
+                TopicsTopic WITH label AS "alkohole i fenole",
+                    keywords AS [
+                        "alkohol",
+                        "fenol",
+                        "hydroksylow",
+                        "etanol",
+                        "glicerol",
+                        "glikol"
+                    ] END WITH,
+                TopicsTopic WITH label AS "kwasy karboksylowe i estry",
+                    keywords AS [
+                        "karboksylow",
+                        "ester",
+                        "estry",
+                        "estryfikacja",
+                        "myd" JOINED WITH charFromCode(322) JOINED WITH "o",
+                        "t" JOINED WITH charFromCode(322) JOINED WITH "uszcz",
+                        "t" JOINED WITH charFromCode(322) JOINED WITH "uszcze"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "zwi" JOINED WITH
+                    charFromCode(261) JOINED WITH "zki karbonylowe",
+                    keywords AS [
+                        "aldehyd",
+                        "keton",
+                        "karbonylow",
+                        "aceton",
+                        "formaldehyd"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "zwi" JOINED WITH
+                    charFromCode(261) JOINED WITH "zki azotu i bia" JOINED WITH
+                    charFromCode(322) JOINED WITH "ka",
+                    keywords AS [
+                        "amina",
+                        "amid",
+                        "aminokwas",
+                        "peptyd",
+                        "bia" JOINED WITH charFromCode(322) JOINED WITH "ko",
+                        "bia" JOINED WITH charFromCode(322) JOINED WITH "ka",
+                        "nitro"
+                    ] END WITH,
+                TopicsTopic WITH label AS "cukry",
+                    keywords AS [
+                        "glukoza",
+                        "sacharoza",
+                        "skrobia",
+                        "celuloza",
+                        "cukier",
+                        "cukry",
+                        "maltoza",
+                        "fruktoza",
+                        "polisacharyd"
+                    ] END WITH,
+                TopicsTopic WITH label AS "polimery",
+                    keywords AS [
+                        "polimer",
+                        "polietylen",
+                        "polistyren",
+                        "tworzywo",
+                        "mer",
+                        "polimeryzacja"
+                    ] END WITH,
+                TopicsTopic WITH label AS "chemia organiczna",
+                    keywords AS [
+                        "organiczny",
+                        "zwi" JOINED WITH charFromCode(261) JOINED WITH
+                            "zek organiczny",
+                        "grupa funkcyjna",
+                        "szereg homologiczny"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "szybko" JOINED WITH
+                    charFromCode(347) JOINED WITH charFromCode(263) JOINED WITH
+                    " reakcji i r" JOINED WITH charFromCode(243) JOINED WITH
+                    "wnowaga",
+                    keywords AS [
+                        "szybko" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263) JOINED WITH " reakcji",
+                        "szybko" JOINED WITH charFromCode(347) JOINED WITH
+                            "ci reakcji",
+                        "katalizator",
+                        "r" JOINED WITH charFromCode(243) JOINED WITH "wnowaga",
+                        "sta" JOINED WITH charFromCode(322) JOINED WITH "a r" JOINED WITH
+                            charFromCode(243) JOINED WITH "wnowagi",
+                        "regu" JOINED WITH charFromCode(322) JOINED WITH
+                            "a przekory"
+                    ] END WITH,
+                TopicsTopic WITH label AS "izomeria",
+                    keywords AS [
+                        "izomer",
+                        "izomeria",
+                        "stereoizomeria",
+                        "chiraln",
+                        "enancjomer",
+                        "cis-trans"
+                    ] END WITH,
+                TopicsTopic WITH label AS "elektrochemia",
+                    keywords AS [
+                        "ogniwo",
+                        "elektroliza",
+                        "elektroda",
+                        "akumulator"
+                    ] END WITH,
+                TopicsTopic WITH label AS "termochemia",
+                    keywords AS [
+                        "egzotermiczna",
+                        "endotermiczna",
+                        "entalpia",
+                        "efekt cieplny",
+                        "spalanie",
+                        "ciep" JOINED WITH charFromCode(322) JOINED WITH
+                            "o reakcji"
+                    ] END WITH
+            ]),
+        ("biologia",
+            [
+                TopicsTopic WITH label AS "kom" JOINED WITH charFromCode(243) JOINED WITH "rka",
+                    keywords AS [
+                        "kom" JOINED WITH charFromCode(243) JOINED WITH "rka",
+                        "kom" JOINED WITH charFromCode(243) JOINED WITH "rki",
+                        "mitochondrium",
+                        "j" JOINED WITH charFromCode(261) JOINED WITH "dro kom" JOINED WITH
+                            charFromCode(243) JOINED WITH "rkowe",
+                        "b" JOINED WITH charFromCode(322) JOINED WITH "ona",
+                        "chloroplast",
+                        "cytoplazma",
+                        "organellum"
+                    ] END WITH,
+                TopicsTopic WITH label AS "genetyka",
+                    keywords AS [
+                        "gen",
+                        "dna",
+                        "rna",
+                        "chromosom",
+                        "dziedziczenie",
+                        "genotyp",
+                        "mutacja",
+                        "allel",
+                        "krzy" JOINED WITH charFromCode(380) JOINED WITH
+                            charFromCode(243) JOINED WITH "wka",
+                        "kariotyp"
+                    ] END WITH,
+                TopicsTopic WITH label AS "ekologia",
+                    keywords AS [
+                        "ekosystem",
+                        "populacja",
+                        "biocenoza",
+                        charFromCode(322) JOINED WITH "a" JOINED WITH
+                            charFromCode(324) JOINED WITH "cuch pokarmowy",
+                        "ekologia",
+                        "siedlisko",
+                        "biom",
+                        "sukcesja",
+                        charFromCode(347) JOINED WITH "rodowisk",
+                        charFromCode(322) JOINED WITH "owisk",
+                        "zag" JOINED WITH charFromCode(281) JOINED WITH "szczenie",
+                        "zwierzyn",
+                        "antropogeniczn",
+                        "ochrona przyrody"
+                    ] END WITH,
+                TopicsTopic WITH label AS "ewolucja",
+                    keywords AS [
+                        "ewolucja",
+                        "dob" JOINED WITH charFromCode(243) JOINED WITH
+                            "r naturalny",
+                        "darwin",
+                        "specjacja",
+                        "filogeneza"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "uk" JOINED WITH
+                    charFromCode(322) JOINED WITH "ad wydalniczy",
+                    keywords AS [
+                        "mocz",
+                        "moczu",
+                        "mocznik",
+                        "kwas moczowy",
+                        "nerka",
+                        "nerki",
+                        "nerce",
+                        "nefron",
+                        "wydalanie",
+                        "wydalniczy",
+                        "osmolalno" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "osmoregulacja",
+                        "p" JOINED WITH charFromCode(281) JOINED WITH
+                            "cherz moczowy"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "uk" JOINED WITH
+                    charFromCode(322) JOINED WITH "ad pokarmowy i " JOINED WITH
+                    charFromCode(380) JOINED WITH "ywienie",
+                    keywords AS [
+                        "pokarmowy",
+                        "trawienny",
+                        "trawienie",
+                        charFromCode(380) JOINED WITH "o" JOINED WITH
+                            charFromCode(322) JOINED WITH charFromCode(261) JOINED WITH
+                            "dek",
+                        "jelito",
+                        "jelita",
+                        "w" JOINED WITH charFromCode(261) JOINED WITH "troba",
+                        "trzustka",
+                        "wch" JOINED WITH charFromCode(322) JOINED WITH "anianie",
+                        "dieta",
+                        "witamin",
+                        "enzymy trawienne"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "uk" JOINED WITH
+                    charFromCode(322) JOINED WITH "ad oddechowy",
+                    keywords AS [
+                        "oddechowy",
+                        "p" JOINED WITH charFromCode(322) JOINED WITH "uca",
+                        "p" JOINED WITH charFromCode(322) JOINED WITH "uc",
+                        "p" JOINED WITH charFromCode(281) JOINED WITH "cherzyki p" JOINED WITH
+                            charFromCode(322) JOINED WITH "ucne",
+                        "wymiana gazowa",
+                        "tchawica",
+                        "oskrzela",
+                        "skrzela"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "uk" JOINED WITH
+                    charFromCode(322) JOINED WITH "ad kr" JOINED WITH
+                    charFromCode(261) JOINED WITH charFromCode(380) JOINED WITH
+                    "enia",
+                    keywords AS [
+                        "kr" JOINED WITH charFromCode(261) JOINED WITH
+                            charFromCode(380) JOINED WITH "enia",
+                        "krwiono" JOINED WITH charFromCode(347) JOINED WITH "ny",
+                        "krwiono" JOINED WITH charFromCode(347) JOINED WITH "nego",
+                        "serce",
+                        "serc",
+                        "krew",
+                        "krwi",
+                        "t" JOINED WITH charFromCode(281) JOINED WITH "tnica",
+                        charFromCode(380) JOINED WITH "y" JOINED WITH
+                            charFromCode(322) JOINED WITH "a",
+                        "naczy" JOINED WITH charFromCode(324),
+                        "hemoglobina",
+                        "erytrocyt",
+                        "osocze"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "uk" JOINED WITH
+                    charFromCode(322) JOINED WITH "ad nerwowy i narz" JOINED WITH
+                    charFromCode(261) JOINED WITH "dy zmys" JOINED WITH
+                    charFromCode(322) JOINED WITH charFromCode(243) JOINED WITH
+                    "w",
+                    keywords AS [
+                        "nerwowy",
+                        "neuron",
+                        "m" JOINED WITH charFromCode(243) JOINED WITH "zg",
+                        "synapsa",
+                        "akson",
+                        "rdze" JOINED WITH charFromCode(324),
+                        "siatk" JOINED WITH charFromCode(243) JOINED WITH "wka",
+                        "receptor",
+                        "zmys" JOINED WITH charFromCode(322),
+                        "ucho",
+                        "oko"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "uk" JOINED WITH
+                    charFromCode(322) JOINED WITH "ad hormonalny",
+                    keywords AS [
+                        "hormonalny",
+                        "hormon",
+                        "gruczo" JOINED WITH charFromCode(322),
+                        "insulina",
+                        "tyroksyna",
+                        "przysadka",
+                        "nadnercz",
+                        "adrenalina",
+                        "testosteron",
+                        "estrogen"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "uk" JOINED WITH
+                    charFromCode(322) JOINED WITH "ad immunologiczny",
+                    keywords AS [
+                        "odporno" JOINED WITH charFromCode(347) JOINED WITH "ciow",
+                        "immunolog",
+                        "przeciwcia" JOINED WITH charFromCode(322),
+                        "limfocyt",
+                        "antygen",
+                        "szczepion",
+                        "makrofag"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "uk" JOINED WITH
+                    charFromCode(322) JOINED WITH "ad rozrodczy",
+                    keywords AS [
+                        "rozrodczy",
+                        "rozmna" JOINED WITH charFromCode(380) JOINED WITH "anie",
+                        "plemnik",
+                        "zap" JOINED WITH charFromCode(322) JOINED WITH "odnienie",
+                        "ci" JOINED WITH charFromCode(261) JOINED WITH
+                            charFromCode(380) JOINED WITH "a",
+                        "miesi" JOINED WITH charFromCode(261) JOINED WITH "czkow",
+                        "jajnik",
+                        "nasien"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "uk" JOINED WITH
+                    charFromCode(322) JOINED WITH "ad kostny i mi" JOINED WITH
+                    charFromCode(281) JOINED WITH charFromCode(347) JOINED WITH
+                    "niowy",
+                    keywords AS [
+                        "kostny",
+                        "mi" JOINED WITH charFromCode(281) JOINED WITH
+                            charFromCode(347) JOINED WITH "niow",
+                        "mi" JOINED WITH charFromCode(281) JOINED WITH "sie" JOINED WITH
+                            charFromCode(324),
+                        "mi" JOINED WITH charFromCode(281) JOINED WITH
+                            charFromCode(347) JOINED WITH "nia",
+                        "ko" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "ko" JOINED WITH charFromCode(347) JOINED WITH "ci",
+                        "szkielet",
+                        "staw",
+                        "chrz" JOINED WITH charFromCode(261) JOINED WITH "stka"
+                    ] END WITH,
+                TopicsTopic WITH label AS "anatomia",
+                    keywords AS [
+                        "tkanka",
+                        "narz" JOINED WITH charFromCode(261) JOINED WITH "d"
+                    ] END WITH,
+                TopicsTopic WITH label AS "botanika",
+                    keywords AS [
+                        "ro" JOINED WITH charFromCode(347) JOINED WITH "lina",
+                        "ro" JOINED WITH charFromCode(347) JOINED WITH "liny",
+                        "li" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "li" JOINED WITH charFromCode(347) JOINED WITH "cie",
+                        "fotosynteza",
+                        "kwiat",
+                        "korze" JOINED WITH charFromCode(324),
+                        charFromCode(322) JOINED WITH "odyga"
+                    ] END WITH,
+                TopicsTopic WITH label AS "zoologia",
+                    keywords AS [
+                        "zwierz" JOINED WITH charFromCode(281),
+                        "zwierz" JOINED WITH charFromCode(281) JOINED WITH "ta",
+                        "stawonogi",
+                        "owad",
+                        "ptak",
+                        "ptaki",
+                        "ssak",
+                        "gad",
+                        "p" JOINED WITH charFromCode(322) JOINED WITH "az"
+                    ] END WITH,
+                TopicsTopic WITH label AS "mikrobiologia",
+                    keywords AS [
+                        "bakteri",
+                        "wirus",
+                        "grzyb",
+                        "protist",
+                        "porost"
+                    ] END WITH
+            ]),
+        ("geografia",
+            [
+                TopicsTopic WITH label AS "kartografia",
+                    keywords AS [
+                        "mapa",
+                        "skala",
+                        "wsp" JOINED WITH charFromCode(243) JOINED WITH
+                            charFromCode(322) JOINED WITH "rz" JOINED WITH
+                            charFromCode(281) JOINED WITH "dne geograficzne",
+                        "kartografia"
+                    ] END WITH,
+                TopicsTopic WITH label AS "atmosfera",
+                    keywords AS [
+                        "klimat",
+                        "atmosfera",
+                        "opady",
+                        "temperatura powietrza",
+                        "wiatr"
+                    ] END WITH,
+                TopicsTopic WITH label AS "hydrosfera",
+                    keywords AS [
+                        "rzeka",
+                        "jezioro",
+                        "morze",
+                        "ocean",
+                        "wody",
+                        "hydrosfera"
+                    ] END WITH,
+                TopicsTopic WITH label AS "litosfera",
+                    keywords AS [
+                        "ska" JOINED WITH charFromCode(322) JOINED WITH "a",
+                        "wulkan",
+                        "trz" JOINED WITH charFromCode(281) JOINED WITH "sienie",
+                        "p" JOINED WITH charFromCode(322) JOINED WITH
+                            "yty tektoniczne",
+                        "g" JOINED WITH charFromCode(243) JOINED WITH "rotw" JOINED WITH
+                            charFromCode(243) JOINED WITH "r"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "ludno" JOINED WITH
+                    charFromCode(347) JOINED WITH charFromCode(263),
+                    keywords AS [
+                        "ludno" JOINED WITH charFromCode(347) JOINED WITH
+                            charFromCode(263),
+                        "demografia",
+                        "zaludnienie",
+                        "migracje",
+                        "przyrost naturalny"
+                    ] END WITH,
+                TopicsTopic WITH label AS "gospodarka",
+                    keywords AS [
+                        "przemys" JOINED WITH charFromCode(322),
+                        "rolnictwo",
+                        "gospodarka",
+                        "us" JOINED WITH charFromCode(322) JOINED WITH "ugi",
+                        "transport"
+                    ] END WITH,
+                TopicsTopic WITH label AS "geografia Polski",
+                    keywords AS [
+                        "w polsce",
+                        "polski",
+                        "wojew" JOINED WITH charFromCode(243) JOINED WITH "dztw"
+                    ] END WITH
+            ]),
+        ("historia",
+            [
+                                TopicsTopic WITH label AS "staro" JOINED WITH
+                    charFromCode(380) JOINED WITH "ytno" JOINED WITH
+                    charFromCode(347) JOINED WITH charFromCode(263),
+                    keywords AS [
+                        "staro" JOINED WITH charFromCode(380) JOINED WITH "ytn",
+                        "rzym",
+                        "grecja",
+                        "egipt",
+                        "antyk"
+                    ] END WITH,
+                TopicsTopic WITH label AS charFromCode(347) JOINED WITH "redniowiecze",
+                    keywords AS [
+                        charFromCode(347) JOINED WITH "redniowiecz",
+                        "feudal",
+                        "rycerz",
+                        "ko" JOINED WITH charFromCode(347) JOINED WITH "ci" JOINED WITH
+                            charFromCode(243) JOINED WITH charFromCode(322)
+                    ] END WITH,
+                                TopicsTopic WITH label AS "nowo" JOINED WITH
+                    charFromCode(380) JOINED WITH "ytno" JOINED WITH
+                    charFromCode(347) JOINED WITH charFromCode(263),
+                    keywords AS [
+                        "renesans",
+                        "odrodzenie",
+                        "o" JOINED WITH charFromCode(347) JOINED WITH "wiecenie",
+                        "reformacja"
+                    ] END WITH,
+                TopicsTopic WITH label AS "XIX wiek",
+                    keywords AS [
+                        "xix wiek",
+                        "zabory",
+                        "powstanie",
+                        "napoleon",
+                        "kongres wiede" JOINED WITH charFromCode(324) JOINED WITH
+                            "ski"
+                    ] END WITH,
+                TopicsTopic WITH label AS "XX wiek",
+                    keywords AS [
+                        "i wojna",
+                        "ii wojna",
+                        "wojna " JOINED WITH charFromCode(347) JOINED WITH
+                            "wiatowa",
+                        "komunizm",
+                        "prl",
+                        "holocaust"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "usta" JOINED WITH
+                    charFromCode(243) JOINED WITH "j i polityka",
+                    keywords AS [
+                        "konstytucja",
+                        "sejm",
+                        "ustr" JOINED WITH charFromCode(243) JOINED WITH "j",
+                        "traktat",
+                        "unia"
+                    ] END WITH
+            ]),
+        ("wos",
+            [
+                TopicsTopic WITH label AS "prawo",
+                    keywords AS [
+                        "prawo",
+                        "kodeks",
+                        "s" JOINED WITH charFromCode(261) JOINED WITH "d",
+                        "przepis",
+                        "konstytucja"
+                    ] END WITH,
+                TopicsTopic WITH label AS "samorz" JOINED WITH charFromCode(261) JOINED WITH "d",
+                    keywords AS [
+                        "samorz" JOINED WITH charFromCode(261) JOINED WITH "d",
+                        "gmina",
+                        "powiat",
+                        "wojew" JOINED WITH charFromCode(243) JOINED WITH "dztwo"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "spo" JOINED WITH
+                    charFromCode(322) JOINED WITH "ecze" JOINED WITH
+                    charFromCode(324) JOINED WITH "stwo",
+                    keywords AS [
+                        "spo" JOINED WITH charFromCode(322) JOINED WITH "ecze" JOINED WITH
+                            charFromCode(324) JOINED WITH "stwo",
+                        "grupa spo" JOINED WITH charFromCode(322) JOINED WITH
+                            "eczna",
+                        "rodzina",
+                        "socjalizacja"
+                    ] END WITH,
+                TopicsTopic WITH label AS "polityka",
+                    keywords AS [
+                        "partia",
+                        "wybory",
+                        "demokracja",
+                        "parlament",
+                        "rz" JOINED WITH charFromCode(261) JOINED WITH "d"
+                    ] END WITH,
+                TopicsTopic WITH label AS "gospodarka",
+                    keywords AS [
+                        "rynek",
+                        "gospodarka",
+                        "bud" JOINED WITH charFromCode(380) JOINED WITH "et",
+                        "podatki",
+                        "bezrobocie"
+                    ] END WITH,
+                TopicsTopic WITH label AS "Unia Europejska",
+                    keywords AS [
+                        "unii europejskiej",
+                        "unia europejska",
+                        "ue",
+                        "europarlament"
+                    ] END WITH
+            ]),
+        ("j" JOINED WITH charFromCode(281) JOINED WITH "zyk polski",
+            [
+                TopicsTopic WITH label AS "literatura",
+                    keywords AS [
+                        "lektura",
+                        "bohater",
+                        "utw" JOINED WITH charFromCode(243) JOINED WITH "r",
+                        "autor",
+                        "epoka",
+                        "romantyzm",
+                        "pozytywizm"
+                    ] END WITH,
+                TopicsTopic WITH label AS "gramatyka",
+                    keywords AS [
+                        "cz" JOINED WITH charFromCode(281) JOINED WITH
+                            charFromCode(347) JOINED WITH charFromCode(263) JOINED WITH
+                            " mowy",
+                        "orzeczenie",
+                        "podmiot",
+                        "zdanie",
+                        "gramatyk"
+                    ] END WITH,
+                TopicsTopic WITH label AS "ortografia",
+                    keywords AS [
+                        "pisownia",
+                        "ortograf",
+                        "wyraz z",
+                        "b" JOINED WITH charFromCode(322) JOINED WITH
+                            charFromCode(261) JOINED WITH "d j" JOINED WITH
+                            charFromCode(281) JOINED WITH "zykowy"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykoznawstwo",
+                    keywords AS [
+                        "j" JOINED WITH charFromCode(281) JOINED WITH "zyk",
+                        "styl",
+                        charFromCode(347) JOINED WITH "rodek stylistyczny",
+                        "metafora"
+                    ] END WITH
+            ]),
+        ("j" JOINED WITH charFromCode(281) JOINED WITH "zyk angielski",
+            [
+                TopicsTopic WITH label AS "gramatyka",
+                    keywords AS [
+                        "tense",
+                        "present",
+                        "past",
+                        "conditional",
+                        "reported",
+                        "passive",
+                        "grammar"
+                    ] END WITH,
+                TopicsTopic WITH label AS "s" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                    keywords AS [
+                        "vocabulary",
+                        "translate",
+                        "match",
+                        "word"
+                    ] END WITH,
+                TopicsTopic WITH label AS "czytanie",
+                    keywords AS [
+                        "read",
+                        "text",
+                        "passage",
+                        "according"
+                    ] END WITH
+            ]),
+        ("informatyka",
+            [
+                TopicsTopic WITH label AS "algorytmy",
+                    keywords AS [
+                        "algorytm",
+                        "sortowanie",
+                        "z" JOINED WITH charFromCode(322) JOINED WITH "o" JOINED WITH
+                            charFromCode(380) JOINED WITH "ono" JOINED WITH
+                            charFromCode(347) JOINED WITH charFromCode(263),
+                        "rekurencja"
+                    ] END WITH,
+                TopicsTopic WITH label AS "programowanie",
+                    keywords AS [
+                        "program",
+                        "funkcja",
+                        "zmienna",
+                        "p" JOINED WITH charFromCode(281) JOINED WITH "tla",
+                        "kod"
+                    ] END WITH,
+                TopicsTopic WITH label AS "dane i bazy",
+                    keywords AS [
+                        "baza danych",
+                        "sql",
+                        "tabela",
+                        "rekord",
+                        "bit",
+                        "binarn"
+                    ] END WITH,
+                TopicsTopic WITH label AS "sieci",
+                    keywords AS [
+                        "sie" JOINED WITH charFromCode(263),
+                        "protok" JOINED WITH charFromCode(243) JOINED WITH
+                            charFromCode(322),
+                        "ip",
+                        "adres",
+                        "serwer"
+                    ] END WITH,
+                                TopicsTopic WITH label AS "bezpiecze" JOINED WITH
+                    charFromCode(324) JOINED WITH "stwo",
+                    keywords AS [
+                        "has" JOINED WITH charFromCode(322) JOINED WITH "o",
+                        "szyfrowanie",
+                        "malware",
+                        "bezpiecze" JOINED WITH charFromCode(324) JOINED WITH
+                            "stwo"
+                    ] END WITH
+            ])
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION topicsStopwords GIVING List<String>.
+    GIVE [
+        "a",
+        "aby",
+        "albo",
+        "ale",
+        "ani",
+        "arkusz",
+        "az",
+        "bardzo",
+        "beda",
+        "bedzie",
+        "bez",
+        "bo",
+        "bowiem",
+        "by",
+        "byl",
+        "byla",
+        "bylo",
+        "byly",
+        "cala",
+        "caly",
+        "czesc",
+        "czy",
+        "czyli",
+        "dane",
+        "dla",
+        "do",
+        "dokoncz",
+        "dopiero",
+        "gdzie",
+        "go",
+        "i",
+        "ich",
+        "ile",
+        "im",
+        "inny",
+        "iz",
+        "ja",
+        "jak",
+        "jaka",
+        "jaki",
+        "jakie",
+        "jako",
+        "je",
+        "jeden",
+        "jedna",
+        "jednak",
+        "jedno",
+        "jego",
+        "jej",
+        "jesli",
+        "jest",
+        "jestesmy",
+        "jeszcze",
+        "juz",
+        "kazdej",
+        "kazdy",
+        "kazdym",
+        "kiedy",
+        "kilka",
+        "kto",
+        "ktora",
+        "ktore",
+        "ktorego",
+        "ktorej",
+        "ktory",
+        "ktorych",
+        "ktorym",
+        "ktorzy",
+        "lat",
+        "lecz",
+        "lub",
+        "ma",
+        "maja",
+        "mi",
+        "mnie",
+        "moze",
+        "mozliwe",
+        "mozna",
+        "na",
+        "nad",
+        "nam",
+        "narysuj",
+        "nas",
+        "nastepnie",
+        "nasz",
+        "nasza",
+        "nasze",
+        "natomiast",
+        "nic",
+        "nich",
+        "nie",
+        "niej",
+        "nim",
+        "niz",
+        "o",
+        "oblicz",
+        "obok",
+        "od",
+        "odpowiedz",
+        "odpowiedzi",
+        "okresl",
+        "oraz",
+        "oto",
+        "owszem",
+        "po",
+        "pod",
+        "podaj",
+        "podane",
+        "podczas",
+        "poniewaz",
+        "ponizsze",
+        "ponizszych",
+        "popraw",
+        "poprawna",
+        "poza",
+        "przed",
+        "przede",
+        "przez",
+        "przy",
+        "przypadku",
+        "punkt",
+        "punktow",
+        "punkty",
+        "raz",
+        "roku",
+        "rozwiaz",
+        "rozwiazanie",
+        "sa",
+        "sie",
+        "sposob",
+        "sposrod",
+        "swoje",
+        "ta",
+        "tak",
+        "taka",
+        "takie",
+        "takze",
+        "tam",
+        "te",
+        "tego",
+        "tej",
+        "temu",
+        "ten",
+        "teraz",
+        "tez",
+        "to",
+        "toba",
+        "tobie",
+        "tresc",
+        "tu",
+        "tutaj",
+        "twoj",
+        "twoja",
+        "twoje",
+        "tych",
+        "tym",
+        "u",
+        "uzasadnij",
+        "w",
+        "we",
+        "wiec",
+        "wszystko",
+        "wybierz",
+        "wykaz",
+        "wynik",
+        "wyniki",
+        "wyznacz",
+        "z",
+        "za",
+        "zadania",
+        "zadanie",
+        "zadaniu",
+        "zas",
+        "zaznacz",
+        "ze",
+        "zeby"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION topicsAliases GIVING List<(String, String)>.
+    GIVE [
+        ("jezyk-polski", "j" JOINED WITH charFromCode(281) JOINED WITH "zyk polski"),
+        ("jezyk-angielski", "j" JOINED WITH charFromCode(281) JOINED WITH "zyk angielski"),
+        ("jezyk-niemiecki", "j" JOINED WITH charFromCode(281) JOINED WITH "zyk angielski"),
+        ("informatyka", "informatyka")
+    ].
+END FUNCTION.
+DEFINE FUNCTION topicsRulesFindLoop TAKING rulesBySubject AS List<(String, List<TopicsTopic>)> AND
+    key AS String GIVING List<TopicsTopic>.
+    CONSIDER rulesBySubject
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((subject, rules), rest)
+            IF subject IS EQUAL TO key THEN
+                GIVE rules.
+            OTHERWISE
+                GIVE topicsRulesFindLoop(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsRulesFor TAKING key AS String GIVING List<TopicsTopic>.
+    GIVE topicsRulesFindLoop(topicsRules(), key).
+END FUNCTION.
+
+DEFINE FUNCTION topicsAliasLookup TAKING key AS String AND pairs AS List<(String, String)> GIVING
+    Option<String>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE topicsAliasLookup(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsAliasApply TAKING key AS String GIVING String.
+    CONSIDER topicsAliasLookup(key, topicsAliases())
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE key.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsSubjectKey TAKING subject AS Option<String> GIVING Option<String>.
+    CONSIDER subject
+        WHEN None
+            GIVE None.
+        WHEN Some(s)
+            IF strLength(s) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                LET key BE topicsAliasApply(s).
+                IF length(topicsRulesFor(key)) IS GREATER THAN 0 THEN
+                    GIVE Some(key).
+                OTHERWISE
+                    GIVE None.
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsTopicLabels TAKING subject AS Option<String> GIVING List<String>.
+    CONSIDER topicsSubjectKey(subject)
+        WHEN None
+            GIVE Nil.
+        WHEN Some(key)
+            GIVE map(WITH t AS TopicsTopic GIVE label OF t, topicsRulesFor(key)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsJoinComma TAKING xs AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND x AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN x
+        OTHERWISE acc JOINED WITH ", " JOINED WITH x END IF, "", arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION topicsTopicCriteria TAKING subject AS Option<String> GIVING
+    List<(String, String)>.
+    CONSIDER topicsSubjectKey(subject)
+        WHEN None
+            GIVE Nil.
+        WHEN Some(key)
+            GIVE map(WITH t AS TopicsTopic GIVE (label OF t, topicsJoinComma(take(6, keywords OF
+                t))), topicsRulesFor(key)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF strLength(needle) IS EQUAL TO 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE topicsFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsIsBoundaryChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n IS AT LEAST 97 AND n IS AT MOST 122) OR
+        (n IS AT LEAST 48 AND n IS AT MOST 57) OR n IS EQUAL TO 95 OR elem(n, [260, 261, 262,
+        263, 280, 281, 321, 322, 323, 324, 211, 243, 346, 347, 377, 378, 379, 380]).
+END FUNCTION.
+
+DEFINE FUNCTION topicsPhraseAt TAKING low AS String AND kw AS String AND idx AS Int GIVING Bool.
+    LET end BE idx PLUS strLength(kw).
+    IF strSlice(low, idx, end) IS NOT EQUAL TO kw THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET leftOk BE idx IS EQUAL TO 0 OR NOT topicsIsBoundaryChar(strSlice(low, idx MINUS 1,
+            idx)).
+        LET rightOk BE IF end IS EQUAL TO strLength(low) THEN TRUE OTHERWISE NOT
+            topicsIsBoundaryChar(strSlice(low, end, end PLUS 1)) END IF.
+        GIVE leftOk AND rightOk.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsPhraseBoundaryLoop TAKING low AS String AND kw AS String AND start AS Int
+    GIVING Bool.
+    LET idx BE topicsFindSub(low, kw, start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+    IF topicsPhraseAt(low, kw, idx) THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE topicsPhraseBoundaryLoop(low, kw, idx PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsPhraseMatches TAKING low AS String AND kw AS String GIVING Bool.
+    IF NOT strContains(low, kw) THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE topicsPhraseBoundaryLoop(low, kw, 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsCountSpaces TAKING s AS String GIVING Int.
+    GIVE length(filter(WITH c AS String GIVE c IS EQUAL TO " ", strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION topicsListIndex TAKING xs AS List<String> AND x AS String AND i AS Int GIVING Int.
+    CONSIDER xs
+        WHEN []
+            GIVE NEGATIVE 1.
+        WHEN Cons(y, rest)
+            IF y IS EQUAL TO x THEN
+                GIVE i.
+            OTHERWISE
+                GIVE topicsListIndex(rest, x, i PLUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsTermWeightInt TAKING terms AS List<String> AND term AS String GIVING Int.
+    LET idx BE topicsListIndex(terms, term, 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE length(terms) MINUS idx.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsSingleKeywordScore TAKING keyword AS String AND terms AS List<String> AND
+    acc AS Float GIVING Float.
+    CONSIDER terms
+        WHEN []
+            GIVE acc.
+        WHEN Cons(term, rest)
+            IF strStartsWith(term, keyword) OR strStartsWith(keyword, term) THEN
+                GIVE acc PLUS 1.0 PLUS intToFloat(topicsTermWeightInt(terms, term)) TIMES 0.35.
+            OTHERWISE
+                GIVE topicsSingleKeywordScore(keyword, rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsRuleScore TAKING keywords AS List<String> AND low AS String AND terms AS
+    List<String> GIVING Float.
+    CONSIDER keywords
+        WHEN []
+            GIVE 0.0.
+        WHEN Cons(kw, rest)
+            IF strContains(kw, " ") THEN
+                LET phraseScore BE IF topicsPhraseMatches(low, kw) THEN 5.0 PLUS intToFloat(
+                    topicsCountSpaces(kw)) OTHERWISE 0.0 END IF.
+                GIVE phraseScore PLUS topicsRuleScore(rest, low, terms).
+            OTHERWISE
+                GIVE topicsSingleKeywordScore(kw, terms, 0.0) PLUS topicsRuleScore(rest, low,
+                    terms).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsBestRuleLoop TAKING rules AS List<TopicsTopic> AND low AS String AND terms
+    AS List<String> AND best AS String AND bestScore AS Float GIVING (String, Float).
+    CONSIDER rules
+        WHEN []
+            GIVE (best, bestScore).
+        WHEN Cons(rule, rest)
+            LET score BE topicsRuleScore(keywords OF rule, low, terms).
+            IF score IS GREATER THAN bestScore THEN
+                GIVE topicsBestRuleLoop(rest, low, terms, label OF rule, score).
+            OTHERWISE
+                GIVE topicsBestRuleLoop(rest, low, terms, best, bestScore).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsKeywordClassify TAKING rules AS List<TopicsTopic> AND low AS String AND terms
+    AS List<String> GIVING Option<String>.
+    LET (best, score) BE topicsBestRuleLoop(rules, low, terms, "", 0.0).
+    IF score IS GREATER THAN 0.0 THEN
+        GIVE Some(best).
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsBumpDfLoop TAKING counts AS List<(String, Int)> AND df AS
+    List<(String, Int)> GIVING List<(String, Int)>.
+    CONSIDER counts
+        WHEN []
+            GIVE df.
+        WHEN Cons((term, c), rest)
+            GIVE topicsBumpDfLoop(rest, topicsCountBump(df, term)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsAppendLabelledLoop TAKING labelled AS List<TopicsLabelled> AND key AS String
+    AND topics AS List<String> AND counts AS List<(String, Int)> GIVING List<TopicsLabelled>.
+    CONSIDER topics
+        WHEN []
+            GIVE labelled.
+        WHEN Cons(topic, rest)
+            IF strLength(topic) IS GREATER THAN 0 THEN
+                LET entry BE TopicsLabelled WITH subject AS key, topic AS topic, counts AS counts
+                    END WITH.
+                GIVE topicsAppendLabelledLoop(append(labelled, [entry]), key, rest, counts).
+            OTHERWISE
+                GIVE topicsAppendLabelledLoop(labelled, key, rest, counts).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsMineLoop TAKING examples AS List<(String, String, List<String>)> AND state AS
+    TopicsMineState GIVING TopicsMineState.
+    CONSIDER examples
+        WHEN []
+            GIVE state.
+        WHEN Cons((subject, text, topics), rest)
+            CONSIDER topicsSubjectKey(Some(subject))
+                WHEN None
+                    GIVE topicsMineLoop(rest, state).
+                WHEN Some(key)
+                    IF strLength(text) IS EQUAL TO 0 THEN
+                        GIVE topicsMineLoop(rest, state).
+                    OTHERWISE
+                        LET counts BE topicsTokenCounts(topicsTokens(text)).
+                        IF length(counts) IS LESS THAN 4 THEN
+                            GIVE topicsMineLoop(rest, state).
+                        OTHERWISE
+                            LET df2 BE topicsBumpDfLoop(counts, df OF state).
+                            LET labelled2 BE topicsAppendLabelledLoop(labelled OF state, key,
+                                topics, counts).
+                            GIVE topicsMineLoop(rest, TopicsMineState WITH labelled AS labelled2,
+                                df AS df2 END WITH).
+                        END IF.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsDfWeight TAKING term AS String AND df AS List<(String, Int)> AND total AS
+    Int GIVING Float.
+    LET d BE topicsCountGet(term, df).
+    LET dv BE IF d IS EQUAL TO 0 THEN 1 OTHERWISE d END IF.
+    GIVE floatLog(intToFloat(total PLUS 1) DIVIDED BY intToFloat(dv)).
+END FUNCTION.
+
+DEFINE FUNCTION topicsContribLoop TAKING counts AS List<(String, Int)> AND df AS List<(String,
+    Int)> AND total AS Int AND acc AS List<(String, Float)> GIVING List<(String, Float)>.
+    CONSIDER counts
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((term, tf), rest)
+            LET w BE intToFloat(tf) TIMES topicsDfWeight(term, df, total).
+            GIVE topicsContribLoop(rest, df, total, Cons((term, w), acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsContrib TAKING counts AS List<(String, Int)> AND df AS List<(String, Int)>
+    AND total AS Int GIVING List<(String, Float)>.
+    GIVE topicsContribLoop(counts, df, total, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION topicsTermWeightBump TAKING terms AS List<(String, Float)> AND term AS String AND
+    w AS Float GIVING List<(String, Float)>.
+    CONSIDER terms
+        WHEN []
+            GIVE [(term, w)].
+        WHEN Cons((t, old), rest)
+            IF t IS EQUAL TO term THEN
+                GIVE Cons((t, old PLUS w), rest).
+            OTHERWISE
+                GIVE Cons((t, old), topicsTermWeightBump(rest, term, w)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsMergeContribLoop TAKING contrib AS List<(String, Float)> AND terms AS
+    List<(String, Float)> GIVING List<(String, Float)>.
+    CONSIDER contrib
+        WHEN []
+            GIVE terms.
+        WHEN Cons((term, w), rest)
+            GIVE topicsMergeContribLoop(rest, topicsTermWeightBump(terms, term, w)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsBucketAddLoop TAKING buckets AS List<TopicsBucket> AND subject AS String AND
+    topic AS String AND contrib AS List<(String, Float)> GIVING List<TopicsBucket>.
+    CONSIDER buckets
+        WHEN []
+            GIVE [TopicsBucket WITH subject AS subject, topic AS topic, terms AS contrib END WITH].
+        WHEN Cons(b, rest)
+            IF subject OF b IS EQUAL TO subject AND topic OF b IS EQUAL TO topic THEN
+                LET merged BE topicsMergeContribLoop(contrib, terms OF b).
+                GIVE Cons(TopicsBucket WITH subject AS subject OF b, topic AS topic OF b, terms AS
+                    merged END WITH, rest).
+            OTHERWISE
+                GIVE Cons(b, topicsBucketAddLoop(rest, subject, topic, contrib)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsAccumulateBucketsLoop TAKING labelled AS List<TopicsLabelled> AND df AS
+    List<(String, Int)> AND total AS Int AND acc AS List<TopicsBucket> GIVING
+    List<TopicsBucket>.
+    CONSIDER labelled
+        WHEN []
+            GIVE acc.
+        WHEN Cons(entry, rest)
+            LET contrib BE topicsContrib(counts OF entry, df, total).
+            LET acc2 BE topicsBucketAddLoop(acc, subject OF entry, topic OF entry, contrib).
+            GIVE topicsAccumulateBucketsLoop(rest, df, total, acc2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsInsertWeight TAKING acc AS List<(String, Float)> AND term AS String AND w AS
+    Float GIVING List<(String, Float)>.
+    CONSIDER acc
+        WHEN []
+            GIVE [(term, w)].
+        WHEN Cons((t, old), rest)
+            IF w IS GREATER THAN old THEN
+                GIVE Cons((term, w), acc).
+            OTHERWISE
+                GIVE Cons((t, old), topicsInsertWeight(rest, term, w)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsSortWeightsLoop TAKING terms AS List<(String, Float)> AND acc AS
+    List<(String, Float)> GIVING List<(String, Float)>.
+    CONSIDER terms
+        WHEN []
+            GIVE acc.
+        WHEN Cons((term, w), rest)
+            GIVE topicsSortWeightsLoop(rest, topicsInsertWeight(acc, term, w)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsSumWeights TAKING terms AS List<(String, Float)> GIVING Float.
+    GIVE arrayFold(WITH acc AS Float AND p AS (String, Float) GIVE acc PLUS ITEM 1 OF p, 0.0,
+        arrayNew(terms)).
+END FUNCTION.
+
+DEFINE FUNCTION topicsNormalizeTerms TAKING terms AS List<(String, Float)> AND mass AS Float GIVING
+    List<(String, Float)>.
+    GIVE map(WITH p AS (String, Float) GIVE (ITEM 0 OF p, ITEM 1 OF p DIVIDED BY mass), terms).
+END FUNCTION.
+
+DEFINE FUNCTION topicsSubjectAddVector TAKING subjects AS List<TopicsSubjectVocab> AND subject AS
+    String AND vector AS TopicsVector GIVING List<TopicsSubjectVocab>.
+    CONSIDER subjects
+        WHEN []
+            GIVE [TopicsSubjectVocab WITH subject AS subject, topics AS [vector] END WITH].
+        WHEN Cons(sv, rest)
+            IF subject OF sv IS EQUAL TO subject THEN
+                GIVE Cons(TopicsSubjectVocab WITH subject AS subject OF sv, topics AS append(topics
+                    OF sv, [vector]) END WITH, rest).
+            OTHERWISE
+                GIVE Cons(sv, topicsSubjectAddVector(rest, subject, vector)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsFinalizeBucketsLoop TAKING buckets AS List<TopicsBucket> AND perTopic AS Int
+    AND subjects AS List<TopicsSubjectVocab> GIVING List<TopicsSubjectVocab>.
+    CONSIDER buckets
+        WHEN []
+            GIVE subjects.
+        WHEN Cons(b, rest)
+            LET sorted BE topicsSortWeightsLoop(terms OF b, Nil).
+            LET top BE take(perTopic, sorted).
+            LET mass0 BE topicsSumWeights(top).
+            LET mass BE IF mass0 IS EQUAL TO 0.0 THEN 1.0 OTHERWISE mass0 END IF.
+            LET norm BE topicsNormalizeTerms(top, mass).
+            LET vector BE TopicsVector WITH topic AS topic OF b, terms AS norm END WITH.
+            LET subjects2 BE topicsSubjectAddVector(subjects, subject OF b, vector).
+            GIVE topicsFinalizeBucketsLoop(rest, perTopic, subjects2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsMineVocabLimit TAKING examples AS List<(String, String, List<String>)> AND
+    perTopic AS Int GIVING List<TopicsSubjectVocab>.
+    LET state BE topicsMineLoop(examples, TopicsMineState WITH labelled AS Nil, df AS Nil END WITH).
+    LET total0 BE length(labelled OF state).
+    LET total BE IF total0 IS EQUAL TO 0 THEN 1 OTHERWISE total0 END IF.
+    LET buckets BE topicsAccumulateBucketsLoop(labelled OF state, df OF state, total, Nil).
+    GIVE topicsFinalizeBucketsLoop(buckets, perTopic, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION topicsMineVocab TAKING examples AS List<(String, String, List<String>)> GIVING
+    List<TopicsSubjectVocab>.
+    GIVE topicsMineVocabLimit(examples, 60).
+END FUNCTION.
+
+DEFINE FUNCTION topicsVocabFor TAKING key AS String AND vocab AS List<TopicsSubjectVocab> GIVING
+    Option<List<TopicsVector>>.
+    CONSIDER vocab
+        WHEN []
+            GIVE None.
+        WHEN Cons(sv, rest)
+            IF subject OF sv IS EQUAL TO key THEN
+                GIVE Some(topics OF sv).
+            OTHERWISE
+                GIVE topicsVocabFor(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsPostingAdd TAKING postings AS List<(String, List<(String, Float)>)> AND term
+    AS String AND topic AS String AND w AS Float GIVING List<(String, List<(String, Float)>)>.
+    CONSIDER postings
+        WHEN []
+            GIVE [(term, [(topic, w)])].
+        WHEN Cons((t, xs), rest)
+            IF t IS EQUAL TO term THEN
+                GIVE Cons((t, append(xs, [(topic, w)])), rest).
+            OTHERWISE
+                GIVE Cons((t, xs), topicsPostingAdd(rest, term, topic, w)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsAddVectorTermsLoop TAKING terms AS List<(String, Float)> AND topic AS String
+    AND spread AS List<(String, Int)> AND postings AS List<(String, List<(String, Float)>)>
+    GIVING (List<(String, Int)>, List<(String, List<(String, Float)>)>).
+    CONSIDER terms
+        WHEN []
+            GIVE (spread, postings).
+        WHEN Cons((term, w), rest)
+            LET spread2 BE topicsCountBump(spread, term).
+            LET postings2 BE topicsPostingAdd(postings, term, topic, w).
+            GIVE topicsAddVectorTermsLoop(rest, topic, spread2, postings2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsBuildIndexLoop TAKING vectors AS List<TopicsVector> AND spread AS
+    List<(String, Int)> AND postings AS List<(String, List<(String, Float)>)> GIVING
+    (List<(String, Int)>, List<(String, List<(String, Float)>)>).
+    CONSIDER vectors
+        WHEN []
+            GIVE (spread, postings).
+        WHEN Cons(v, rest)
+            LET (spread2, postings2) BE topicsAddVectorTermsLoop(terms OF v, topic OF v, spread,
+                postings).
+            GIVE topicsBuildIndexLoop(rest, spread2, postings2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsPostingGet TAKING term AS String AND postings AS List<(String, List<(String,
+    Float)>)> GIVING List<(String, Float)>.
+    CONSIDER postings
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((t, xs), rest)
+            IF t IS EQUAL TO term THEN
+                GIVE xs.
+            OTHERWISE
+                GIVE topicsPostingGet(term, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsSpreadCount TAKING term AS String AND spread AS List<(String, Int)> GIVING
+    Int.
+    LET c BE topicsCountGet(term, spread).
+    IF c IS LESS THAN 1 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE c.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsScoreBump TAKING scores AS List<(String, Float)> AND topic AS String AND
+    delta AS Float GIVING List<(String, Float)>.
+    CONSIDER scores
+        WHEN []
+            GIVE [(topic, delta)].
+        WHEN Cons((t, old), rest)
+            IF t IS EQUAL TO topic THEN
+                GIVE Cons((t, old PLUS delta), rest).
+            OTHERWISE
+                GIVE Cons((t, old), topicsScoreBump(rest, topic, delta)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsScorePostingLoop TAKING postingsFor AS List<(String, Float)> AND rankBonus AS
+    Float AND scores AS List<(String, Float)> AND matched AS List<(String, Int)> GIVING
+    (List<(String, Float)>, List<(String, Int)>).
+    CONSIDER postingsFor
+        WHEN []
+            GIVE (scores, matched).
+        WHEN Cons((topic, hit), rest)
+            IF hit IS GREATER THAN 0.0 THEN
+                LET scores2 BE topicsScoreBump(scores, topic, hit TIMES rankBonus).
+                LET matched2 BE topicsCountBump(matched, topic).
+                GIVE topicsScorePostingLoop(rest, rankBonus, scores2, matched2).
+            OTHERWISE
+                GIVE topicsScorePostingLoop(rest, rankBonus, scores, matched).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsScoreTermsLoop TAKING terms AS List<String> AND allTerms AS List<String> AND
+    spread AS List<(String, Int)> AND postings AS List<(String, List<(String, Float)>)> AND
+    scores AS List<(String, Float)> AND matched AS List<(String, Int)> GIVING
+    (List<(String, Float)>, List<(String, Int)>).
+    CONSIDER terms
+        WHEN []
+            GIVE (scores, matched).
+        WHEN Cons(term, rest)
+            LET weight BE topicsTermWeightInt(allTerms, term).
+            LET spreadVal BE topicsSpreadCount(term, spread).
+            LET rankBonus BE (1.0 PLUS intToFloat(weight) TIMES 0.35) DIVIDED BY intToFloat(
+                spreadVal).
+            LET postingList BE topicsPostingGet(term, postings).
+            LET (scores2, matched2) BE topicsScorePostingLoop(postingList, rankBonus, scores,
+                matched).
+            GIVE topicsScoreTermsLoop(rest, allTerms, spread, postings, scores2, matched2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsPickTopLoop TAKING scores AS List<(String, Float)> AND top AS String AND
+    topScore AS Float AND runner AS Float GIVING (String, Float, Float).
+    CONSIDER scores
+        WHEN []
+            GIVE (top, topScore, runner).
+        WHEN Cons((topic, score), rest)
+            IF score IS GREATER THAN topScore THEN
+                GIVE topicsPickTopLoop(rest, topic, score, topScore).
+            OTHERWISE
+            IF score IS GREATER THAN runner THEN
+                GIVE topicsPickTopLoop(rest, top, topScore, score).
+            OTHERWISE
+                GIVE topicsPickTopLoop(rest, top, topScore, runner).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsSumScores TAKING scores AS List<(String, Float)> GIVING Float.
+    GIVE arrayFold(WITH acc AS Float AND p AS (String, Float) GIVE acc PLUS ITEM 1 OF p, 0.0,
+        arrayNew(scores)).
+END FUNCTION.
+
+DEFINE FUNCTION topicsCentroidClassify TAKING terms AS List<String> AND vectors AS
+    List<TopicsVector> GIVING Option<String>.
+    LET (spread, postings) BE topicsBuildIndexLoop(vectors, Nil, Nil).
+    LET (scores, matched) BE topicsScoreTermsLoop(terms, terms, spread, postings, Nil, Nil).
+    IF length(scores) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET (top, topScore, runner0) BE topicsPickTopLoop(scores, "", NEGATIVE 1.0, NEGATIVE 1.0).
+        LET runner BE IF length(scores) IS EQUAL TO 1 THEN 0.0 OTHERWISE runner0 END IF.
+        LET total0 BE topicsSumScores(scores).
+        LET total BE IF total0 IS EQUAL TO 0.0 THEN 1.0 OTHERWISE total0 END IF.
+        LET matchedTop BE topicsCountGet(top, matched).
+        IF matchedTop IS AT LEAST 2 AND topScore IS AT LEAST (0.35 TIMES total) AND (topScore
+            MINUS runner) IS AT LEAST 0.008 THEN
+            GIVE Some(top).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsCentroidIfVocab TAKING terms AS List<String> AND key AS String AND vocab AS
+    Option<List<TopicsSubjectVocab>> GIVING Option<String>.
+    CONSIDER vocab
+        WHEN None
+            GIVE None.
+        WHEN Some(vs)
+            CONSIDER topicsVocabFor(key, vs)
+                WHEN None
+                    GIVE None.
+                WHEN Some(vectors)
+                    IF length(vectors) IS EQUAL TO 0 THEN
+                        GIVE None.
+                    OTHERWISE
+                        GIVE topicsCentroidClassify(terms, vectors).
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsClassifyWithKey TAKING key AS String AND text AS String AND vocab AS
+    Option<List<TopicsSubjectVocab>> GIVING Option<String>.
+    IF strLength(text) IS LESS THAN 20 THEN
+        GIVE None.
+    OTHERWISE
+        LET low BE topicsLower(text).
+        LET terms BE topicsTopTerms(low, 20).
+        IF length(terms) IS EQUAL TO 0 THEN
+            GIVE None.
+        OTHERWISE
+            CONSIDER topicsCentroidIfVocab(terms, key, vocab)
+                WHEN Some(label)
+                    GIVE Some(label).
+                WHEN None
+                    GIVE topicsKeywordClassify(topicsRulesFor(key), low, terms).
+            END CONSIDER.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION topicsClassify TAKING subject AS Option<String> AND text AS Option<String> AND
+    vocab AS Option<List<TopicsSubjectVocab>> GIVING Option<String>.
+    CONSIDER topicsSubjectKey(subject)
+        WHEN None
+            GIVE None.
+        WHEN Some(key)
+            CONSIDER text
+                WHEN None
+                    GIVE None.
+                WHEN Some(t)
+                    GIVE topicsClassifyWithKey(key, t, vocab).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION topicsClassifyKeyword TAKING subject AS String AND text AS String GIVING
+    Option<String>.
+    GIVE topicsClassify(Some(subject), Some(text), None).
+END FUNCTION.
+
+DEFINE FUNCTION topicsClassifyVocab TAKING subject AS String AND text AS String AND vocab AS
+    List<TopicsSubjectVocab> GIVING Option<String>.
+    GIVE topicsClassify(Some(subject), Some(text), Some(vocab)).
+END FUNCTION.

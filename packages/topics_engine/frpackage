@@ -1,0 +1,5 @@
+name: topics_engine
+license: AGPL-3.0-or-later
+entry: topics_engine.fr
+sources: topics_engine.fr
+description: content-based matura topic classifier with keyword rules and mined centroids

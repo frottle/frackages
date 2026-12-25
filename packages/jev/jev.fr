@@ -10,6 +10,7 @@ WORKING-STORAGE SECTION.
 
 IMPORT "json".
 IMPORT "informator_topics".
+IMPORT "topics_engine".
 
 DEFINE RECORD JevTag WITH
     topic AS String,
@@ -353,16 +354,21 @@ END FUNCTION.
 DEFINE FUNCTION jevTopicCriteria TAKING subject AS String AND category AS Option<String> GIVING
     List<String>.
     LET official BE informatorTopicLabels(Some(subject)).
+    LET curated BE topicsTopicCriteria(Some(subject)).
     IF length(official) IS AT LEAST 2 THEN
         GIVE IF elem("inne", official) THEN official OTHERWISE append(official, ["inne"]) END IF.
     OTHERWISE
     IF subject IS EQUAL TO "filozofia" THEN
         GIVE jevPhilosophyTopics().
     OTHERWISE
+    IF length(curated) IS GREATER THAN 0 THEN
+        GIVE append(map(WITH p AS (String, String) GIVE ITEM 0 OF p, curated), ["inne"]).
+    OTHERWISE
     IF subject IS EQUAL TO "a01" OR category IS EQUAL TO Some("egzamin-zawodowy") THEN
         GIVE jevVocationalTopics().
     OTHERWISE
         GIVE ["inne"].
+    END IF.
     END IF.
     END IF.
     END IF.
