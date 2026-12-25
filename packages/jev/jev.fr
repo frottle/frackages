@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// jev - Jev typed tag flattening, capability vectors, grouping, and topic criteria.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. jev.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+
+DEFINE RECORD JevTag WITH
+    topic AS String,
+    difficulty AS Int,
+    difficulty_label AS String,
+    method AS String,
+    method_probs AS List<(String, Float)>,
+    answer_form AS String,
+    form_probs AS List<(String, Float)>,
+    capabilities AS List<(String, Float)>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION jevDifficultyLabels GIVING List<String>.
+    GIVE ["bardzo " JOINED WITH charFromCode(322) JOINED WITH "atwe", charFromCode(322) JOINED WITH
+        "atwe", charFromCode(347) JOINED WITH "rednie", "trudne", "bardzo trudne"].
+END FUNCTION.
+
+DEFINE FUNCTION jevMethods GIVING List<String>.
+    GIVE ["rachunek", "dowod", "analiza_zrodla", "interpretacja_danych", "doswiadczenie",
+        "rysunek_techniczny", "algorytm", "wypowiedz", "gramatyka", "fakty", "inne"].
+END FUNCTION.
+
+DEFINE FUNCTION jevAnswerForms GIVING List<String>.
+    GIVE ["liczba", "wyrazenie", "wybor", "prawda_falsz", "krotka_odpowiedz", "wypracowanie",
+        "dowod", "rysunek", "kod", "inne"].
+END FUNCTION.
+
+DEFINE FUNCTION jevCapabilities GIVING List<String>.
+    GIVE ["wymaga_rachunku", "wymaga_dowodu", "wymaga_analizy_tekstu",
+        "wymaga_interpretacji_danych", "wymaga_doswiadczenia", "wymaga_programowania",
+        "wymaga_wiedzy_faktograficznej", "wymaga_rysunku", "wymaga_wyjasnienia", "wymaga_pojec"].
+END FUNCTION.
+
+DEFINE FUNCTION jevVectorDims GIVING Int.
+    GIVE 32.
+END FUNCTION.
+
+DEFINE FUNCTION jevFloat TAKING v AS JValue GIVING Float.
+    CONSIDER v
+        WHEN JNum(f)
+            GIVE f.
+        WHEN JInt(n)
+            GIVE intToFloat(n).
+        WHEN ANY
+            GIVE 0.0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevOptFloat TAKING v AS JValue AND key AS String GIVING Option<Float>.
+    CONSIDER getField(v, key)
+        WHEN Some(x)
+            CONSIDER x
+                WHEN JNum(f)
+                    GIVE Some(f).
+                WHEN JInt(n)
+                    GIVE Some(intToFloat(n)).
+                WHEN ANY
+                    GIVE None.
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevOptStr TAKING v AS JValue AND key AS String GIVING Option<String>.
+    CONSIDER getField(v, key)
+        WHEN Some(JStr(s))
+            GIVE Some(s).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevProbList TAKING v AS JValue GIVING List<(String, Float)>.
+    CONSIDER getField(v, "probabilities")
+        WHEN Some(JObj(fields))
+            GIVE map(WITH p AS (String, JValue) GIVE (ITEM 0 OF p, jevFloat(ITEM 1 OF p)), fields).
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevChoice TAKING answers AS JValue AND key AS String GIVING String.
+    CONSIDER getField(answers, key)
+        WHEN Some(sub)
+            CONSIDER jevOptStr(sub, "choice")
+                WHEN Some(s)
+                    GIVE s.
+                WHEN None
+                    GIVE "".
+            END CONSIDER.
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevChoiceProbs TAKING answers AS JValue AND key AS String GIVING
+    List<(String, Float)>.
+    CONSIDER getField(answers, key)
+        WHEN Some(sub)
+            GIVE jevProbList(sub).
+        WHEN None
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevDifficultyIndex TAKING score AS Float GIVING Int.
+    LET rounded BE floatToInt(score PLUS 0.5).
+    IF rounded IS LESS THAN 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF rounded IS GREATER THAN 4 THEN
+        GIVE 4.
+    OTHERWISE
+        GIVE rounded.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jevDifficultyFromAnswers TAKING answers AS JValue GIVING Int.
+    CONSIDER getField(answers, "trudnosc")
+        WHEN Some(sub)
+            CONSIDER jevOptFloat(sub, "score")
+                WHEN Some(f)
+                    GIVE jevDifficultyIndex(f).
+                WHEN None
+                    GIVE 0.
+            END CONSIDER.
+        WHEN None
+            GIVE 0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevCapabilityStep TAKING acc AS List<(String, Float)> AND name AS String AND
+    answers AS JValue GIVING List<(String, Float)>.
+    CONSIDER getField(answers, name)
+        WHEN Some(sub)
+            CONSIDER jevOptFloat(sub, "noul")
+                WHEN Some(f)
+                    GIVE Cons((name, f), acc).
+                WHEN None
+                    GIVE acc.
+            END CONSIDER.
+        WHEN None
+            GIVE acc.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevCapabilityList TAKING answers AS JValue GIVING List<(String, Float)>.
+    GIVE arrayFold(WITH acc AS List<(String, Float)> AND name AS String GIVE jevCapabilityStep(acc,
+        name, answers), Nil, arrayNew(jevCapabilities())).
+END FUNCTION.
+
+DEFINE FUNCTION jevListGet<T> TAKING xs AS List<T> AND i AS Int GIVING Option<T>.
+    IF i IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE None.
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE Some(x).
+                OTHERWISE
+                    GIVE jevListGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jevParseAnswers TAKING answers AS JValue GIVING JevTag.
+    LET topic BE jevChoice(answers, "dzial").
+    LET diff BE jevDifficultyFromAnswers(answers).
+    LET diffLabel BE CONSIDER jevListGet(jevDifficultyLabels(), diff)
+        WHEN Some(s) GIVE s
+        WHEN None GIVE "" END CONSIDER.
+    LET method BE jevChoice(answers, "metoda").
+    LET answerForm BE jevChoice(answers, "forma").
+    GIVE JevTag WITH topic AS topic, difficulty AS diff, difficulty_label AS diffLabel, method AS
+        method, method_probs AS jevChoiceProbs(answers, "metoda"), answer_form AS answerForm,
+        form_probs AS jevChoiceProbs(answers, "forma"), capabilities AS jevCapabilityList(answers)
+        END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION jevProbGet TAKING probs AS List<(String, Float)> AND key AS String GIVING Float.
+    CONSIDER probs
+        WHEN []
+            GIVE 0.0.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE v.
+            OTHERWISE
+                GIVE jevProbGet(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevRound4 TAKING x AS Float GIVING Float.
+    LET n BE floatToInt(x TIMES 10000.0 PLUS 0.5).
+    GIVE intToFloat(n) DIVIDED BY 10000.0.
+END FUNCTION.
+
+DEFINE FUNCTION jevVecMethodLoop TAKING names AS List<String> AND probs AS List<(String, Float)> AND
+    acc AS List<Float> GIVING List<Float>.
+    CONSIDER names
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(n, rest)
+            GIVE jevVecMethodLoop(rest, probs, Cons(jevRound4(jevProbGet(probs, n)), acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevCapabilityVector TAKING tag AS JevTag GIVING List<Float>.
+    LET m BE jevVecMethodLoop(jevMethods(), method_probs OF tag, Nil).
+    LET f BE jevVecMethodLoop(jevAnswerForms(), form_probs OF tag, Nil).
+    LET c BE jevVecMethodLoop(jevCapabilities(), capabilities OF tag, Nil).
+    LET d BE jevRound4(intToFloat(difficulty OF tag) DIVIDED BY 4.0).
+    GIVE append(append(m, f), append(c, [d])).
+END FUNCTION.
+
+DEFINE FUNCTION jevSlugLoop TAKING cs AS List<String> AND acc AS String AND prevDash AS Bool GIVING
+    String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            LET n BE charCode(c).
+            IF (n IS AT LEAST 97 AND n IS AT MOST 122) OR (n IS AT LEAST 48 AND n IS AT MOST 57)
+                THEN
+                GIVE jevSlugLoop(rest, acc JOINED WITH c, FALSE).
+            OTHERWISE
+                IF prevDash THEN
+                    GIVE jevSlugLoop(rest, acc, TRUE).
+                OTHERWISE
+                    GIVE jevSlugLoop(rest, acc JOINED WITH "-", TRUE).
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevTrimDashesLoop TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c0 BE strSlice(s, 0, 1).
+        LET cl BE strSlice(s, n MINUS 1, n).
+        IF c0 IS EQUAL TO "-" THEN
+            GIVE jevTrimDashesLoop(strSlice(s, 1, n)).
+        OTHERWISE
+        IF cl IS EQUAL TO "-" THEN
+            GIVE jevTrimDashesLoop(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jevSlug TAKING s AS String AND width AS Int GIVING String.
+    LET raw BE jevTrimDashesLoop(jevSlugLoop(strChars(jevLower(s)), "", TRUE)).
+    IF strLength(raw) IS GREATER THAN width THEN
+        GIVE jevTrimDashesLoop(strSlice(raw, 0, width)).
+    OTHERWISE
+        GIVE raw.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jevLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION jevHexDigit TAKING n AS Int GIVING String.
+    GIVE strSlice("0123456789abcdef", n, n PLUS 1).
+END FUNCTION.
+
+DEFINE FUNCTION jevHexLoop TAKING n AS Int AND acc AS String GIVING String.
+    IF n IS EQUAL TO 0 THEN
+        GIVE IF strLength(acc) IS EQUAL TO 0 THEN "0" OTHERWISE acc END IF.
+    OTHERWISE
+        GIVE jevHexLoop(n DIVIDED BY 16, jevHexDigit(n MODULO 16) JOINED WITH acc).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jevHex TAKING n AS Int GIVING String.
+    GIVE jevHexLoop(n, "").
+END FUNCTION.
+
+DEFINE FUNCTION jevGroupBitsLoop TAKING names AS List<String> AND caps AS List<(String, Float)> AND
+    i AS Int AND acc AS Int GIVING Int.
+    CONSIDER names
+        WHEN []
+            GIVE acc.
+        WHEN Cons(n, rest)
+            LET v BE jevProbGet(caps, n).
+            LET acc2 BE IF v IS AT LEAST 0.6 THEN acc PLUS jevPow2(i) OTHERWISE acc END IF.
+            GIVE jevGroupBitsLoop(rest, caps, i PLUS 1, acc2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jevPow2 TAKING n AS Int GIVING Int.
+    IF n IS AT MOST 0 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE 2 TIMES jevPow2(n MINUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jevGroupOf TAKING tag AS JevTag AND subject AS Option<String> GIVING (String,
+    String).
+    LET subj BE CONSIDER subject WHEN Some(s) GIVE s WHEN None GIVE "inne" END CONSIDER.
+    LET topic BE IF strLength(topic OF tag) IS EQUAL TO 0 THEN "inne" OTHERWISE topic OF tag
+        END IF.
+    LET method BE IF strLength(method OF tag) IS EQUAL TO 0 THEN "inne" OTHERWISE method OF tag
+        END IF.
+    LET level BE difficulty OF tag.
+    LET bits BE jevGroupBitsLoop(jevCapabilities(), capabilities OF tag, 0, 0).
+    LET gid BE jevSlug(subj, 24) JOINED WITH "/" JOINED WITH jevSlug(topic, 40) JOINED WITH "/"
+        JOINED WITH jevSlug(method, 40) JOINED WITH "/" JOINED WITH intToStr(level) JOINED WITH "/"
+        JOINED WITH jevHex(bits).
+    LET label BE topic JOINED WITH " " JOINED WITH charFromCode(183) JOINED WITH " " JOINED WITH
+        method JOINED WITH " " JOINED WITH charFromCode(183) JOINED WITH " " JOINED WITH
+        difficulty_label OF tag.
+    GIVE (gid, label).
+END FUNCTION.
+
+DEFINE FUNCTION jevVocationalTopics GIVING List<String>.
+    GIVE ["bezpiecze" JOINED WITH charFromCode(324) JOINED WITH "stwo i higiena pracy",
+        "organizacja pracy", "dokumentacja", "inne"].
+END FUNCTION.
+
+DEFINE FUNCTION jevPhilosophyTopics GIVING List<String>.
+    GIVE ["logika", "etyka", "estetyka", "epistemologia", "metafizyka", "filozofia polityki",
+        "historia filozofii", "inne"].
+END FUNCTION.
+
+DEFINE FUNCTION jevTopicCriteria TAKING subject AS String AND category AS Option<String> GIVING
+    List<String>.
+    IF subject IS EQUAL TO "filozofia" THEN
+        GIVE jevPhilosophyTopics().
+    OTHERWISE
+    IF subject IS EQUAL TO "a01" OR category IS EQUAL TO Some("egzamin-zawodowy") THEN
+        GIVE jevVocationalTopics().
+    OTHERWISE
+        GIVE ["inne"].
+    END IF.
+    END IF.
+END FUNCTION.

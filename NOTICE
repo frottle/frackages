@@ -103,3 +103,4 @@ copied from them:
 - normalize: port of matura.lol/search_matugen normalization rules and Polish cp1250 mojibake handling (AGPL-3.0-or-later)
 - inventory: port of matura.lol/search_matugen paper id inventory parsing (AGPL-3.0-or-later)
 - answers: port of matura.lol/search_matugen answer key extraction and lookup rules (AGPL-3.0-or-later)
+- jev: port of matura.lol/search_matugen Jev tag flattening, vectors, and grouping rules (AGPL-3.0-or-later)
