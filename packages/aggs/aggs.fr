@@ -1,0 +1,1930 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// aggs - Elasticsearch-style aggregation validation and in-memory bucketing.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. aggs.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+
+DEFINE RECORD AggCount WITH
+    key AS JValue,
+    keyText AS String,
+    count AS Int
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION aggsTypes GIVING List<String>.
+    GIVE ["terms", "histogram", "date_histogram", "stats", "cardinality", "range", "percentiles",
+        "filter"].
+END FUNCTION.
+
+DEFINE FUNCTION aggsFieldSql GIVING List<(String, String)>.
+    GIVE [("subject", "subject"), ("category", "category"), ("level", "level"), ("year",
+        "NULLIF(year, 0)"), ("month", "month"), ("ptype", "ptype"), ("variant", "variant"),
+        ("difficulty", "difficulty"), ("solution_method", "solution_method"), ("method",
+        "solution_method"), ("answer_form", "answer_form"), ("source", "source"), ("points",
+        "NULLIF(points, 0)")].
+END FUNCTION.
+
+DEFINE FUNCTION aggsNumericFields GIVING List<String>.
+    GIVE ["NULLIF(year, 0)", "difficulty", "NULLIF(points, 0)"].
+END FUNCTION.
+
+DEFINE FUNCTION aggsMaxTerms GIVING Int.
+    GIVE 100.
+END FUNCTION.
+
+DEFINE FUNCTION aggsMaxBuckets GIVING Int.
+    GIVE 500.
+END FUNCTION.
+
+DEFINE FUNCTION aggsMaxAggs GIVING Int.
+    GIVE 10.
+END FUNCTION.
+
+DEFINE FUNCTION aggsMaxDepth GIVING Int.
+    GIVE 3.
+END FUNCTION.
+
+DEFINE FUNCTION aggsMaxList GIVING Int.
+    GIVE 20.
+END FUNCTION.
+
+DEFINE FUNCTION aggsDefaultPercents GIVING List<Float>.
+    GIVE [1.0, 5.0, 25.0, 50.0, 75.0, 95.0, 99.0].
+END FUNCTION.
+
+DEFINE FUNCTION aggsColumnOpt TAKING field AS String GIVING Option<String>.
+    CONSIDER lookup(field, aggsFieldSql())
+        WHEN Some(column)
+            GIVE Some(column).
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsColumn TAKING field AS String GIVING String.
+    CONSIDER aggsColumnOpt(field)
+        WHEN Some(column)
+            GIVE column.
+        WHEN None
+            GIVE error("unknown aggregation field " JOINED WITH field).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsNumericColumnOpt TAKING field AS String GIVING Option<String>.
+    CONSIDER aggsColumnOpt(field)
+        WHEN Some(column)
+            IF elem(column, aggsNumericFields()) THEN
+                GIVE Some(column).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsNumericColumn TAKING field AS String GIVING String.
+    CONSIDER aggsNumericColumnOpt(field)
+        WHEN Some(column)
+            GIVE column.
+        WHEN None
+            GIVE error("field is not numeric: " JOINED WITH field).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsJIntOpt TAKING v AS JValue GIVING Option<Int>.
+    CONSIDER v
+        WHEN JInt(n)
+            GIVE Some(n).
+        WHEN JNum(f)
+            LET n BE floatToInt(f).
+            IF intToFloat(n) IS EQUAL TO f THEN
+                GIVE Some(n).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsJFloatOpt TAKING v AS JValue GIVING Option<Float>.
+    CONSIDER v
+        WHEN JNum(f)
+            GIVE Some(f).
+        WHEN JInt(n)
+            GIVE Some(intToFloat(n)).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsNumFromFloat TAKING f AS Float GIVING JValue.
+    LET n BE floatToInt(f).
+    IF intToFloat(n) IS EQUAL TO f THEN
+        GIVE JInt(n).
+    OTHERWISE
+        GIVE JNum(f).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsNum TAKING v AS JValue GIVING JValue.
+    CONSIDER aggsJFloatOpt(v)
+        WHEN Some(f)
+            GIVE aggsNumFromFloat(f).
+        WHEN None
+            GIVE error("aggregation value is not numeric").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsBind TAKING column AS String AND value AS JValue GIVING JValue.
+    IF elem(column, aggsNumericFields()) THEN
+        GIVE aggsNum(value).
+    OTHERWISE
+        GIVE JStr(aggsScalarText(value)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsScalarText TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN JInt(n)
+            GIVE intToStr(n).
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN JBool(b)
+            GIVE IF b THEN "True" OTHERWISE "False" END IF.
+        WHEN JNull
+            GIVE "None".
+        WHEN ANY
+            GIVE renderJson(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsWhere TAKING clauses AS List<String> GIVING String.
+    GIVE aggsJoinAnd(clauses).
+END FUNCTION.
+
+DEFINE FUNCTION aggsJoinAnd TAKING clauses AS List<String> GIVING String.
+    CONSIDER clauses
+        WHEN []
+            GIVE "TRUE".
+        WHEN Cons(c, rest)
+            IF length(rest) IS EQUAL TO 0 THEN
+                GIVE c.
+            OTHERWISE
+                GIVE c JOINED WITH " AND " JOINED WITH aggsJoinAnd(rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsPlaceholders TAKING n AS Int GIVING String.
+    IF n IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+    IF n IS EQUAL TO 1 THEN
+        GIVE "%s".
+    OTHERWISE
+        GIVE "%s, " JOINED WITH aggsPlaceholders(n MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsSimpleConditions TAKING spec AS JValue GIVING (List<String>, List<JValue>).
+    CONSIDER aggsValidateSimpleConditions(spec)
+        WHEN Some(err)
+            GIVE error(err).
+        WHEN None
+            GIVE aggsSimpleConditionsLoop(spec, Nil, Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsSimpleConditionsLoop TAKING spec AS JValue AND conds AS List<String> AND vals
+    AS List<JValue> GIVING (List<String>, List<JValue>).
+    CONSIDER spec
+        WHEN JObj(fields)
+            GIVE aggsSimpleFieldsLoop(fields, conds, vals).
+        WHEN ANY
+            GIVE (conds, vals).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsSimpleFieldsLoop TAKING fields AS List<(String, JValue)> AND conds AS
+    List<String> AND vals AS List<JValue> GIVING (List<String>, List<JValue>).
+    CONSIDER fields
+        WHEN []
+            GIVE (reverse(conds), reverse(vals)).
+        WHEN Cons((field, value), rest)
+            LET column BE aggsColumn(field).
+            CONSIDER aggsConditionForValue(column, value)
+                WHEN (newConds, newVals)
+                    GIVE aggsSimpleFieldsLoop(rest, append(reverse(newConds), conds), append(
+                        reverse(newVals), vals)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsConditionForValue TAKING column AS String AND value AS JValue GIVING
+    (List<String>, List<JValue>).
+    CONSIDER value
+        WHEN JObj(fields)
+            GIVE aggsOperatorConditions(column, fields, Nil, Nil).
+        WHEN JArr(items)
+            LET cond BE column JOINED WITH " IN (" JOINED WITH aggsPlaceholders(length(items))
+                JOINED WITH ")".
+            LET vals BE map(WITH item AS JValue GIVE aggsBind(column, item), items).
+            GIVE ([cond], vals).
+        WHEN ANY
+            GIVE ([column JOINED WITH " = %s"], [aggsBind(column, value)]).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsOperatorConditions TAKING column AS String AND fields AS
+    List<(String, JValue)> AND conds AS List<String> AND vals AS List<JValue> GIVING
+    (List<String>, List<JValue>).
+    GIVE aggsOperatorConditionsLoop(column, [("gte", ">="), ("gt", ">"), ("lte", "<="), ("lt",
+        "<")], fields, conds, vals).
+END FUNCTION.
+
+DEFINE FUNCTION aggsOperatorConditionsLoop TAKING column AS String AND ops AS
+    List<(String, String)> AND fields AS List<(String, JValue)> AND conds AS List<String> AND vals
+    AS List<JValue> GIVING (List<String>, List<JValue>).
+    CONSIDER ops
+        WHEN []
+            GIVE aggsEqCondition(column, fields, conds, vals).
+        WHEN Cons((op, symbol), rest)
+            CONSIDER lookup(op, fields)
+                WHEN Some(value)
+                    IF value IS EQUAL TO JNull THEN
+                        GIVE aggsOperatorConditionsLoop(column, rest, fields, conds, vals).
+                    OTHERWISE
+                        GIVE aggsOperatorConditionsLoop(column, rest, fields, Cons(column JOINED
+                            WITH " " JOINED WITH symbol JOINED WITH " %s", conds), Cons(aggsBind(
+                            column, value), vals)).
+                    END IF.
+                WHEN None
+                    GIVE aggsOperatorConditionsLoop(column, rest, fields, conds, vals).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsEqCondition TAKING column AS String AND fields AS List<(String, JValue)> AND
+    conds AS List<String> AND vals AS List<JValue> GIVING (List<String>, List<JValue>).
+    CONSIDER lookup("eq", fields)
+        WHEN Some(value)
+            IF value IS EQUAL TO JNull THEN
+                GIVE (reverse(conds), reverse(vals)).
+            OTHERWISE
+                GIVE (reverse(Cons(column JOINED WITH " = %s", conds)), reverse(Cons(aggsBind(
+                    column, value), vals))).
+            END IF.
+        WHEN None
+            GIVE (reverse(conds), reverse(vals)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateSimpleConditions TAKING spec AS JValue GIVING Option<String>.
+    CONSIDER spec
+        WHEN JNull
+            GIVE None.
+        WHEN JObj(fields)
+            GIVE aggsValidateSimpleFields(fields).
+        WHEN ANY
+            GIVE Some("filter must be an object").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateSimpleFields TAKING fields AS List<(String, JValue)> GIVING
+    Option<String>.
+    CONSIDER fields
+        WHEN []
+            GIVE None.
+        WHEN Cons((field, value), rest)
+            CONSIDER aggsColumnOpt(field)
+                WHEN None
+                    GIVE Some("unknown aggregation field " JOINED WITH field).
+                WHEN Some(column)
+                    CONSIDER aggsValidateBindValue(column, value)
+                        WHEN Some(err)
+                            GIVE Some(err).
+                        WHEN None
+                            GIVE aggsValidateSimpleFields(rest).
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateBindValue TAKING column AS String AND value AS JValue GIVING
+    Option<String>.
+    CONSIDER value
+        WHEN JObj(fields)
+            GIVE aggsValidateOperatorValues(column, fields).
+        WHEN JArr(items)
+            IF length(items) IS LESS THAN 1 OR length(items) IS GREATER THAN aggsMaxList() THEN
+                GIVE Some("filter list needs 1-20 values").
+            OTHERWISE
+                GIVE aggsValidateItems(column, items).
+            END IF.
+        WHEN JNull
+            GIVE None.
+        WHEN ANY
+            GIVE aggsValidateOneBind(column, value).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateOperatorValues TAKING column AS String AND fields AS
+    List<(String, JValue)> GIVING Option<String>.
+    CONSIDER fields
+        WHEN []
+            GIVE None.
+        WHEN Cons((key, value), rest)
+            IF key IS EQUAL TO "gte" OR key IS EQUAL TO "gt" OR key IS EQUAL TO "lte" OR key IS
+                EQUAL TO "lt" OR key IS EQUAL TO "eq" THEN
+                IF value IS EQUAL TO JNull THEN
+                    GIVE aggsValidateOperatorValues(column, rest).
+                OTHERWISE
+                    CONSIDER aggsValidateOneBind(column, value)
+                        WHEN Some(err)
+                            GIVE Some(err).
+                        WHEN None
+                            GIVE aggsValidateOperatorValues(column, rest).
+                    END CONSIDER.
+                END IF.
+            OTHERWISE
+                GIVE aggsValidateOperatorValues(column, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateItems TAKING column AS String AND items AS List<JValue> GIVING
+    Option<String>.
+    CONSIDER items
+        WHEN []
+            GIVE None.
+        WHEN Cons(item, rest)
+            CONSIDER aggsValidateOneBind(column, item)
+                WHEN Some(err)
+                    GIVE Some(err).
+                WHEN None
+                    GIVE aggsValidateItems(column, rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateOneBind TAKING column AS String AND value AS JValue GIVING
+    Option<String>.
+    IF elem(column, aggsNumericFields()) THEN
+        CONSIDER aggsJFloatOpt(value)
+            WHEN Some(f)
+                GIVE None.
+            WHEN None
+                GIVE Some("invalid numeric aggregation value").
+        END CONSIDER.
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsCalendarInterval TAKING value AS JValue GIVING Float.
+    CONSIDER aggsCalendarIntervalOpt(value)
+        WHEN Some(f)
+            GIVE f.
+        WHEN None
+            GIVE error("unsupported calendar_interval").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsCalendarIntervalOpt TAKING value AS JValue GIVING Option<Float>.
+    CONSIDER value
+        WHEN JInt(n)
+            GIVE Some(intToFloat(n)).
+        WHEN JNum(f)
+            GIVE Some(f).
+        WHEN JNull
+            GIVE Some(1.0).
+        WHEN JStr(s)
+            GIVE aggsCalendarText(s).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsCalendarText TAKING raw AS String GIVING Option<Float>.
+    LET text BE aggsLowerTrim(raw).
+    IF text IS EQUAL TO "year" OR text IS EQUAL TO "1y" OR text IS EQUAL TO "y" THEN
+        GIVE Some(1.0).
+    OTHERWISE
+        LET n BE strLength(text).
+        IF n IS GREATER THAN 1 AND aggsEndsWith(text, "y") THEN
+            LET prefix BE strSlice(text, 0, n MINUS 1).
+            IF aggsAllDigits(prefix) THEN
+                GIVE Some(intToFloat(strToInt(prefix))).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsEndsWith TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsAllDigits TAKING s AS String GIVING Bool.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE charCode(c) IS AT LEAST 48 AND charCode(c) IS AT MOST 57,
+            strChars(s)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsLowerTrim TAKING s AS String GIVING String.
+    LET trimmed BE aggsTrim(s).
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF charCode(c) IS AT LEAST 65 AND
+        charCode(c) IS AT MOST 90 THEN acc JOINED WITH charFromCode(charCode(c) PLUS 32) OTHERWISE
+        acc JOINED WITH c END IF, "", arrayNew(strChars(trimmed))).
+END FUNCTION.
+
+DEFINE FUNCTION aggsTrimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, 0, 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE aggsTrimLeft(strSlice(s, 1, strLength(s))).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsTrimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, n MINUS 1, n).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE aggsTrimRight(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsTrim TAKING s AS String GIVING String.
+    GIVE aggsTrimRight(aggsTrimLeft(s)).
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateSpec TAKING spec AS JValue GIVING Option<String>.
+    CONSIDER aggsValidateObject(spec, 1)
+        WHEN Some(err)
+            GIVE Some(err).
+        WHEN None
+            LET budget BE aggsBudget(spec, 1).
+            IF budget IS GREATER THAN aggsMaxAggs() THEN
+                GIVE Some("at most 10 aggregations per request").
+            OTHERWISE
+                GIVE None.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateObject TAKING spec AS JValue AND depth AS Int GIVING Option<String>.
+    IF depth IS GREATER THAN aggsMaxDepth() THEN
+        GIVE Some("aggregations nest at most 3 levels deep").
+    OTHERWISE
+    CONSIDER spec
+        WHEN JObj(fields)
+            GIVE aggsValidateFields(fields, depth).
+        WHEN ANY
+            GIVE Some("aggs must be an object").
+    END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateFields TAKING fields AS List<(String, JValue)> AND depth AS Int GIVING
+    Option<String>.
+    CONSIDER fields
+        WHEN []
+            GIVE None.
+        WHEN Cons((name, body), rest)
+            CONSIDER aggsValidateBody(body, depth)
+                WHEN Some(err)
+                    GIVE Some(err).
+                WHEN None
+                    GIVE aggsValidateFields(rest, depth).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateBody TAKING body AS JValue AND depth AS Int GIVING Option<String>.
+    CONSIDER body
+        WHEN JObj(fields)
+            CONSIDER aggsFindKind(fields)
+                WHEN None
+                    GIVE Some("unknown aggregation type").
+                WHEN Some(kind)
+                    CONSIDER lookup(kind, fields)
+                        WHEN Some(params)
+                            GIVE aggsValidateParams(kind, params, fields, depth).
+                        WHEN None
+                            GIVE Some("missing aggregation parameters").
+                    END CONSIDER.
+            END CONSIDER.
+        WHEN ANY
+            GIVE Some("each aggregation must be an object").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsFindKind TAKING fields AS List<(String, JValue)> GIVING Option<String>.
+    CONSIDER aggsTypes()
+        WHEN []
+            GIVE None.
+        WHEN Cons(kind, rest)
+            CONSIDER lookup(kind, fields)
+                WHEN Some(ANY)
+                    GIVE Some(kind).
+                WHEN None
+                    GIVE aggsFindKindIn(rest, fields).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsFindKindIn TAKING kinds AS List<String> AND fields AS List<(String, JValue)>
+    GIVING Option<String>.
+    CONSIDER kinds
+        WHEN []
+            GIVE None.
+        WHEN Cons(kind, rest)
+            CONSIDER lookup(kind, fields)
+                WHEN Some(ANY)
+                    GIVE Some(kind).
+                WHEN None
+                    GIVE aggsFindKindIn(rest, fields).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateParams TAKING kind AS String AND params AS JValue AND bodyFields AS
+    List<(String, JValue)> AND depth AS Int GIVING Option<String>.
+    IF kind IS EQUAL TO "filter" THEN
+        CONSIDER aggsValidateSimpleConditions(params)
+            WHEN Some(err)
+                GIVE Some(err).
+            WHEN None
+                GIVE aggsValidateNested(bodyFields, depth).
+        END CONSIDER.
+    OTHERWISE
+    CONSIDER params
+        WHEN JObj(fields)
+            GIVE aggsValidateKindParams(kind, fields).
+        WHEN ANY
+            GIVE Some("invalid aggregation parameters").
+    END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateNested TAKING bodyFields AS List<(String, JValue)> AND depth AS Int
+    GIVING Option<String>.
+    CONSIDER lookup("aggs", bodyFields)
+        WHEN Some(sub)
+            IF sub IS EQUAL TO JNull THEN
+                GIVE None.
+            OTHERWISE
+                CONSIDER sub
+                    WHEN JObj(fields)
+                        IF length(fields) IS EQUAL TO 0 THEN
+                            GIVE None.
+                        OTHERWISE
+                            GIVE aggsValidateObject(sub, depth PLUS 1).
+                        END IF.
+                    WHEN ANY
+                        GIVE Some("aggs must be an object").
+                END CONSIDER.
+            END IF.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateKindParams TAKING kind AS String AND fields AS
+    List<(String, JValue)> GIVING Option<String>.
+    IF kind IS EQUAL TO "terms" THEN
+        GIVE aggsValidateTermsParams(fields).
+    OTHERWISE
+    IF kind IS EQUAL TO "histogram" THEN
+        GIVE aggsValidateHistogramParams(fields, FALSE).
+    OTHERWISE
+    IF kind IS EQUAL TO "date_histogram" THEN
+        GIVE aggsValidateHistogramParams(fields, TRUE).
+    OTHERWISE
+    IF kind IS EQUAL TO "stats" THEN
+        GIVE aggsValidateFieldNumeric(fields, TRUE).
+    OTHERWISE
+    IF kind IS EQUAL TO "cardinality" THEN
+        GIVE aggsValidateCardinalityParams(fields).
+    OTHERWISE
+    IF kind IS EQUAL TO "range" THEN
+        GIVE aggsValidateRangeParams(fields).
+    OTHERWISE
+        GIVE aggsValidatePercentilesParams(fields).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsParamStrOpt TAKING fields AS List<(String, JValue)> AND key AS String GIVING
+    Option<String>.
+    CONSIDER lookup(key, fields)
+        WHEN Some(JStr(s))
+            GIVE Some(s).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateTermsParams TAKING fields AS List<(String, JValue)> GIVING
+    Option<String>.
+    CONSIDER lookup("field", fields)
+        WHEN Some(JStr(field))
+            IF field IS NOT EQUAL TO "topics" AND aggsColumnOpt(field) IS EQUAL TO None THEN
+                GIVE Some("unknown aggregation field " JOINED WITH field).
+            OTHERWISE
+                GIVE aggsValidateOptionalInt(fields, "size").
+            END IF.
+        WHEN ANY
+            GIVE Some("unknown aggregation field").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateOptionalInt TAKING fields AS List<(String, JValue)> AND key AS String
+    GIVING Option<String>.
+    CONSIDER lookup(key, fields)
+        WHEN Some(value)
+            CONSIDER aggsJIntOpt(value)
+                WHEN Some(n)
+                    GIVE None.
+                WHEN None
+                    GIVE Some("invalid integer parameter " JOINED WITH key).
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateHistogramParams TAKING fields AS List<(String, JValue)> AND calendar
+    AS Bool GIVING Option<String>.
+    LET fieldOpt BE aggsParamStrOpt(fields, "field").
+    LET field BE CONSIDER fieldOpt WHEN Some(s) GIVE s WHEN None GIVE "year" END CONSIDER.
+    IF aggsNumericColumnOpt(field) IS EQUAL TO None THEN
+        GIVE Some("field is not numeric: " JOINED WITH field).
+    OTHERWISE
+        LET intervalOpt BE IF calendar THEN aggsValidateCalendarParam(fields) OTHERWISE
+            aggsValidateIntervalParam(fields) END IF.
+        CONSIDER intervalOpt
+            WHEN Some(err)
+                GIVE Some(err).
+            WHEN None
+                GIVE aggsValidateOptionalInt(fields, "min_doc_count").
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateIntervalParam TAKING fields AS List<(String, JValue)> GIVING
+    Option<String>.
+    CONSIDER lookup("interval", fields)
+        WHEN Some(value)
+            CONSIDER aggsJFloatOpt(value)
+                WHEN Some(f)
+                    IF f IS GREATER THAN 0.0 THEN
+                        GIVE None.
+                    OTHERWISE
+                        GIVE Some("histogram interval must be > 0").
+                    END IF.
+                WHEN None
+                    GIVE Some("invalid histogram interval").
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateCalendarParam TAKING fields AS List<(String, JValue)> GIVING
+    Option<String>.
+    CONSIDER lookup("calendar_interval", fields)
+        WHEN Some(value)
+            CONSIDER aggsCalendarIntervalOpt(value)
+                WHEN Some(f)
+                    IF f IS GREATER THAN 0.0 THEN
+                        GIVE None.
+                    OTHERWISE
+                        GIVE Some("histogram interval must be > 0").
+                    END IF.
+                WHEN None
+                    GIVE Some("unsupported calendar_interval").
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateCardinalityParams TAKING fields AS List<(String, JValue)> GIVING
+    Option<String>.
+    CONSIDER lookup("field", fields)
+        WHEN Some(JStr(field))
+            IF field IS NOT EQUAL TO "topics" AND aggsColumnOpt(field) IS EQUAL TO None THEN
+                GIVE Some("unknown aggregation field " JOINED WITH field).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        WHEN ANY
+            GIVE Some("unknown aggregation field").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateFieldNumeric TAKING fields AS List<(String, JValue)> AND required AS
+    Bool GIVING Option<String>.
+    CONSIDER lookup("field", fields)
+        WHEN Some(JStr(field))
+            IF aggsNumericColumnOpt(field) IS EQUAL TO None THEN
+                GIVE Some("field is not numeric: " JOINED WITH field).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        WHEN ANY
+            IF required THEN
+                GIVE Some("numeric field required").
+            OTHERWISE
+                GIVE Some("unknown aggregation field").
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateRangeParams TAKING fields AS List<(String, JValue)> GIVING
+    Option<String>.
+    CONSIDER lookup("field", fields)
+        WHEN Some(JStr(field))
+            IF aggsNumericColumnOpt(field) IS EQUAL TO None THEN
+                GIVE Some("field is not numeric: " JOINED WITH field).
+            OTHERWISE
+                GIVE aggsValidateRanges(fields).
+            END IF.
+        WHEN ANY
+            GIVE Some("numeric field required").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateRanges TAKING fields AS List<(String, JValue)> GIVING Option<String>.
+    CONSIDER lookup("ranges", fields)
+        WHEN Some(JArr(items))
+            IF length(items) IS LESS THAN 1 OR length(items) IS GREATER THAN aggsMaxList() THEN
+                GIVE Some("range agg needs 1-20 ranges").
+            OTHERWISE
+                GIVE aggsValidateRangeItems(items).
+            END IF.
+        WHEN ANY
+            GIVE Some("range agg needs 1-20 ranges").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateRangeItems TAKING items AS List<JValue> GIVING Option<String>.
+    CONSIDER items
+        WHEN []
+            GIVE None.
+        WHEN Cons(item, rest)
+            CONSIDER aggsValidateRangeItem(item)
+                WHEN Some(err)
+                    GIVE Some(err).
+                WHEN None
+                    GIVE aggsValidateRangeItems(rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateRangeItem TAKING item AS JValue GIVING Option<String>.
+    CONSIDER item
+        WHEN JObj(fields)
+            CONSIDER aggsRangeBounds(fields)
+                WHEN Some(err)
+                    GIVE Some(err).
+                WHEN None
+                    IF lookup("from", fields) IS EQUAL TO None AND lookup("to", fields) IS EQUAL TO
+                        None THEN
+                        GIVE Some("each range needs from and/or to").
+                    OTHERWISE
+                        GIVE None.
+                    END IF.
+            END CONSIDER.
+        WHEN ANY
+            GIVE Some("each range must be an object").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsRangeBounds TAKING fields AS List<(String, JValue)> GIVING Option<String>.
+    LET fromCheck BE aggsValidateBound(fields, "from").
+    CONSIDER fromCheck
+        WHEN Some(err)
+            GIVE Some(err).
+        WHEN None
+            GIVE aggsValidateBound(fields, "to").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidateBound TAKING fields AS List<(String, JValue)> AND key AS String GIVING
+    Option<String>.
+    CONSIDER lookup(key, fields)
+        WHEN Some(JNull)
+            GIVE None.
+        WHEN Some(value)
+            CONSIDER aggsJFloatOpt(value)
+                WHEN Some(f)
+                    GIVE None.
+                WHEN None
+                    GIVE Some("range bound must be numeric").
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidatePercentilesParams TAKING fields AS List<(String, JValue)> GIVING
+    Option<String>.
+    CONSIDER lookup("field", fields)
+        WHEN Some(JStr(field))
+            IF aggsNumericColumnOpt(field) IS EQUAL TO None THEN
+                GIVE Some("field is not numeric: " JOINED WITH field).
+            OTHERWISE
+                GIVE aggsValidatePercents(fields).
+            END IF.
+        WHEN ANY
+            GIVE Some("numeric field required").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidatePercents TAKING fields AS List<(String, JValue)> GIVING Option<String>.
+    CONSIDER lookup("percents", fields)
+        WHEN Some(JNull)
+            GIVE None.
+        WHEN Some(JArr(items))
+            IF length(items) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+            IF length(items) IS GREATER THAN aggsMaxList() THEN
+                GIVE Some("at most 20 percents").
+            OTHERWISE
+                GIVE aggsValidatePercentItems(items).
+            END IF.
+            END IF.
+        WHEN Some(ANY)
+            GIVE Some("percents must be a list").
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValidatePercentItems TAKING items AS List<JValue> GIVING Option<String>.
+    CONSIDER items
+        WHEN []
+            GIVE None.
+        WHEN Cons(item, rest)
+            CONSIDER aggsJFloatOpt(item)
+                WHEN Some(f)
+                    GIVE aggsValidatePercentItems(rest).
+                WHEN None
+                    GIVE Some("percent must be numeric").
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsBudget TAKING spec AS JValue AND depth AS Int GIVING Int.
+    CONSIDER spec
+        WHEN JObj(fields)
+            GIVE aggsBudgetFields(fields, depth).
+        WHEN ANY
+            GIVE 0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsBudgetFields TAKING fields AS List<(String, JValue)> AND depth AS Int GIVING
+    Int.
+    CONSIDER fields
+        WHEN []
+            GIVE 0.
+        WHEN Cons((name, body), rest)
+            GIVE 1 PLUS aggsBudgetBody(body, depth) PLUS aggsBudgetFields(rest, depth).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsBudgetBody TAKING body AS JValue AND depth AS Int GIVING Int.
+    CONSIDER body
+        WHEN JObj(fields)
+            CONSIDER lookup("aggs", fields)
+                WHEN Some(JObj(subFields))
+                    IF length(subFields) IS EQUAL TO 0 THEN
+                        GIVE 0.
+                    OTHERWISE
+                        GIVE aggsBudget(JObj(subFields), depth PLUS 1).
+                    END IF.
+                WHEN ANY
+                    GIVE 0.
+            END CONSIDER.
+        WHEN ANY
+            GIVE 0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsStrLessLoop TAKING a AS List<String> AND b AS List<String> GIVING Bool.
+    CONSIDER a
+        WHEN []
+            GIVE NOT (length(b) IS EQUAL TO 0).
+        WHEN Cons(x, xs)
+            CONSIDER b
+                WHEN []
+                    GIVE FALSE.
+                WHEN Cons(y, ys)
+                    IF charCode(x) IS LESS THAN charCode(y) THEN
+                        GIVE TRUE.
+                    OTHERWISE
+                    IF charCode(x) IS GREATER THAN charCode(y) THEN
+                        GIVE FALSE.
+                    OTHERWISE
+                        GIVE aggsStrLessLoop(xs, ys).
+                    END IF.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsStrLess TAKING a AS String AND b AS String GIVING Bool.
+    GIVE aggsStrLessLoop(strChars(a), strChars(b)).
+END FUNCTION.
+
+DEFINE FUNCTION aggsFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE aggsFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsSplitTopicsLoop TAKING s AS String AND start AS Int AND acc AS List<String>
+    GIVING List<String>.
+    LET idx BE aggsFindSub(s, ", ", start).
+    IF idx IS LESS THAN 0 THEN
+        LET tail BE strSlice(s, start, strLength(s)).
+        IF strLength(tail) IS GREATER THAN 0 THEN
+            GIVE reverse(Cons(tail, acc)).
+        OTHERWISE
+            GIVE reverse(acc).
+        END IF.
+    OTHERWISE
+        LET part BE strSlice(s, start, idx).
+        IF strLength(part) IS GREATER THAN 0 THEN
+            GIVE aggsSplitTopicsLoop(s, idx PLUS 2, Cons(part, acc)).
+        OTHERWISE
+            GIVE aggsSplitTopicsLoop(s, idx PLUS 2, acc).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsDocKeyForColumn TAKING column AS String GIVING String.
+    IF column IS EQUAL TO "NULLIF(year, 0)" THEN
+        GIVE "year".
+    OTHERWISE
+    IF column IS EQUAL TO "NULLIF(points, 0)" THEN
+        GIVE "points".
+    OTHERWISE
+        GIVE column.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsJValueIsZero TAKING v AS JValue GIVING Bool.
+    CONSIDER aggsJFloatOpt(v)
+        WHEN Some(f)
+            GIVE f IS EQUAL TO 0.0.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsDocValues TAKING doc AS JValue AND field AS String GIVING List<JValue>.
+    IF field IS EQUAL TO "topics" THEN
+        CONSIDER getField(doc, "topics")
+            WHEN Some(JStr(s))
+                IF strLength(s) IS EQUAL TO 0 THEN
+                    GIVE Nil.
+                OTHERWISE
+                    GIVE map(WITH x AS String GIVE JStr(x), aggsSplitTopicsLoop(s, 0, Nil)).
+                END IF.
+            WHEN ANY
+                GIVE Nil.
+        END CONSIDER.
+    OTHERWISE
+        LET column BE aggsColumn(field).
+        LET key BE aggsDocKeyForColumn(column).
+        CONSIDER getField(doc, key)
+            WHEN Some(value)
+                IF value IS EQUAL TO JNull THEN
+                    GIVE Nil.
+                OTHERWISE
+                IF (column IS EQUAL TO "NULLIF(year, 0)" OR column IS EQUAL TO "NULLIF(points, 0)")
+                    AND aggsJValueIsZero(value) THEN
+                    GIVE Nil.
+                OTHERWISE
+                    GIVE [value].
+                END IF.
+                END IF.
+            WHEN None
+                GIVE Nil.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsValueText TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN JInt(n)
+            GIVE intToStr(n).
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN ANY
+            GIVE renderJson(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsCountBump TAKING counts AS List<AggCount> AND key AS JValue GIVING
+    List<AggCount>.
+    LET keyText BE aggsValueText(key).
+    CONSIDER counts
+        WHEN []
+            GIVE [AggCount WITH key AS key, keyText AS keyText, count AS 1 END WITH].
+        WHEN Cons(c, rest)
+            IF keyText OF c IS EQUAL TO keyText THEN
+                GIVE Cons(AggCount WITH key AS key OF c, keyText AS keyText OF c, count AS
+                    count OF c PLUS 1 END WITH, rest).
+            OTHERWISE
+                GIVE Cons(c, aggsCountBump(rest, key)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsCountLess TAKING a AS AggCount AND b AS AggCount GIVING Bool.
+    IF count OF a IS NOT EQUAL TO count OF b THEN
+        GIVE count OF a IS GREATER THAN count OF b.
+    OTHERWISE
+        GIVE aggsStrLess(keyText OF a, keyText OF b).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsInsertCount TAKING acc AS List<AggCount> AND item AS AggCount GIVING
+    List<AggCount>.
+    CONSIDER acc
+        WHEN []
+            GIVE [item].
+        WHEN Cons(x, rest)
+            IF aggsCountLess(item, x) THEN
+                GIVE Cons(item, acc).
+            OTHERWISE
+                GIVE Cons(x, aggsInsertCount(rest, item)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsSortCountsLoop TAKING counts AS List<AggCount> AND acc AS List<AggCount>
+    GIVING List<AggCount>.
+    CONSIDER counts
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            GIVE aggsSortCountsLoop(rest, aggsInsertCount(acc, c)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsTakeList<T> TAKING xs AS List<T> AND n AS Int GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, aggsTakeList(rest, n MINUS 1)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsParamInt TAKING fields AS List<(String, JValue)> AND key AS String AND
+    fallback AS Int GIVING Int.
+    CONSIDER lookup(key, fields)
+        WHEN Some(value)
+            CONSIDER aggsJIntOpt(value)
+                WHEN Some(n)
+                    GIVE n.
+                WHEN None
+                    GIVE fallback.
+            END CONSIDER.
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsParamStr TAKING fields AS List<(String, JValue)> AND key AS String AND
+    fallback AS String GIVING String.
+    CONSIDER lookup(key, fields)
+        WHEN Some(JStr(s))
+            GIVE s.
+        WHEN ANY
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsLabelForKey TAKING key AS JValue GIVING String.
+    GIVE aggsValueText(key).
+END FUNCTION.
+
+DEFINE FUNCTION aggsTermsRun TAKING docs AS List<JValue> AND params AS JValue GIVING JValue.
+    CONSIDER params
+        WHEN JObj(fields)
+            LET field BE aggsParamStr(fields, "field", "").
+            IF field IS EQUAL TO "topics" THEN
+                LET size BE min(aggsParamInt(fields, "size", 20), aggsMaxTerms()).
+                LET counts BE aggsTermsCountDocs(docs, field, Nil).
+                LET sorted BE aggsTakeList(aggsSortCountsLoop(counts, Nil), size).
+                GIVE JObj([("buckets", JArr(map(WITH c AS AggCount GIVE JObj([("key", key OF c),
+                    ("label", JStr(keyText OF c)), ("doc_count", JInt(count OF c))]), sorted)))]).
+            OTHERWISE
+                LET column BE aggsColumn(field).
+                LET size BE min(aggsParamInt(fields, "size", 20), aggsMaxTerms()).
+                LET counts BE aggsTermsCountDocs(docs, field, Nil).
+                LET sorted BE aggsTakeList(aggsSortCountsLoop(counts, Nil), size).
+                GIVE JObj([("buckets", JArr(map(WITH c AS AggCount GIVE JObj([("key", key OF c),
+                    ("label", JStr(keyText OF c)), ("doc_count", JInt(count OF c))]), sorted)))]).
+            END IF.
+        WHEN ANY
+            GIVE error("invalid terms parameters").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsTermsCountDocs TAKING docs AS List<JValue> AND field AS String AND acc AS
+    List<AggCount> GIVING List<AggCount>.
+    CONSIDER docs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(doc, rest)
+            GIVE aggsTermsCountDocs(rest, field, aggsTermsCountValues(doc, field, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsTermsCountValues TAKING doc AS JValue AND field AS String AND acc AS
+    List<AggCount> GIVING List<AggCount>.
+    CONSIDER aggsDocValues(doc, field)
+        WHEN []
+            GIVE acc.
+        WHEN Cons(v, rest)
+            GIVE aggsTermsCountValuesRest(rest, aggsCountBump(acc, v)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsTermsCountValuesRest TAKING values AS List<JValue> AND acc AS List<AggCount>
+    GIVING List<AggCount>.
+    CONSIDER values
+        WHEN []
+            GIVE acc.
+        WHEN Cons(v, rest)
+            GIVE aggsTermsCountValuesRest(rest, aggsCountBump(acc, v)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsDocNumericValues TAKING docs AS List<JValue> AND field AS String GIVING
+    List<Float>.
+    LET column BE aggsNumericColumn(field).
+    LET key BE aggsDocKeyForColumn(column).
+    GIVE aggsDocNumericLoop(docs, key, column, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION aggsDocNumericLoop TAKING docs AS List<JValue> AND key AS String AND column AS
+    String AND acc AS List<Float> GIVING List<Float>.
+    CONSIDER docs
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(doc, rest)
+            CONSIDER getField(doc, key)
+                WHEN Some(value)
+                    CONSIDER aggsJFloatOpt(value)
+                        WHEN Some(f)
+                            IF (column IS EQUAL TO "NULLIF(year, 0)" OR column IS EQUAL TO
+                                "NULLIF(points, 0)") AND f IS EQUAL TO 0.0 THEN
+                                GIVE aggsDocNumericLoop(rest, key, column, acc).
+                            OTHERWISE
+                                GIVE aggsDocNumericLoop(rest, key, column, Cons(f, acc)).
+                            END IF.
+                        WHEN None
+                            GIVE aggsDocNumericLoop(rest, key, column, acc).
+                    END CONSIDER.
+                WHEN None
+                    GIVE aggsDocNumericLoop(rest, key, column, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsFloorFloat TAKING x AS Float GIVING Int.
+    LET n BE floatToInt(x).
+    IF intToFloat(n) IS AT MOST x THEN
+        GIVE n.
+    OTHERWISE
+        GIVE n MINUS 1.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsHistBump TAKING counts AS List<(Float, Int)> AND bucket AS Float GIVING
+    List<(Float, Int)>.
+    CONSIDER counts
+        WHEN []
+            GIVE [(bucket, 1)].
+        WHEN Cons((k, c), rest)
+            IF k IS EQUAL TO bucket THEN
+                GIVE Cons((k, c PLUS 1), rest).
+            OTHERWISE
+                GIVE Cons((k, c), aggsHistBump(rest, bucket)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsHistInsert TAKING acc AS List<(Float, Int)> AND item AS (Float, Int) GIVING
+    List<(Float, Int)>.
+    CONSIDER acc
+        WHEN []
+            GIVE [item].
+        WHEN Cons(x, rest)
+            IF ITEM 0 OF item IS LESS THAN ITEM 0 OF x THEN
+                GIVE Cons(item, acc).
+            OTHERWISE
+                GIVE Cons(x, aggsHistInsert(rest, item)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsHistSortLoop TAKING xs AS List<(Float, Int)> AND acc AS List<(Float, Int)>
+    GIVING List<(Float, Int)>.
+    CONSIDER xs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(x, rest)
+            GIVE aggsHistSortLoop(rest, aggsHistInsert(acc, x)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsHistBuildLoop TAKING values AS List<Float> AND interval AS Float AND counts AS
+    List<(Float, Int)> GIVING List<(Float, Int)>.
+    CONSIDER values
+        WHEN []
+            GIVE counts.
+        WHEN Cons(v, rest)
+            LET idx BE aggsFloorFloat(v DIVIDED BY interval).
+            LET bucket BE intToFloat(idx) TIMES interval.
+            GIVE aggsHistBuildLoop(rest, interval, aggsHistBump(counts, bucket)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsHistJsonLoop TAKING buckets AS List<(Float, Int)> AND minCount AS Int GIVING
+    List<JValue>.
+    CONSIDER buckets
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, c), rest)
+            IF c IS AT LEAST minCount THEN
+                GIVE Cons(JObj([("key", aggsNumFromFloat(k)), ("doc_count", JInt(c))]),
+                    aggsHistJsonLoop(rest, minCount)).
+            OTHERWISE
+                GIVE aggsHistJsonLoop(rest, minCount).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsHistRun TAKING docs AS List<JValue> AND params AS JValue AND calendar AS Bool
+    GIVING JValue.
+    CONSIDER params
+        WHEN JObj(fields)
+            LET field BE aggsParamStr(fields, "field", "year").
+            LET interval BE IF calendar THEN aggsCalendarParam(fields) OTHERWISE
+                aggsNumericInterval(fields) END IF.
+            LET minCount BE aggsParamInt(fields, "min_doc_count", 0).
+            LET values BE aggsDocNumericValues(docs, field).
+            LET counts BE aggsHistBuildLoop(values, interval, Nil).
+            LET sorted BE aggsHistSortLoop(counts, Nil).
+            GIVE JObj([("buckets", JArr(aggsHistJsonLoop(aggsTakeList(sorted, aggsMaxBuckets()),
+                minCount)))]).
+        WHEN ANY
+            GIVE error("invalid histogram parameters").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsCalendarParam TAKING fields AS List<(String, JValue)> GIVING Float.
+    CONSIDER lookup("calendar_interval", fields)
+        WHEN Some(value)
+            GIVE aggsCalendarInterval(value).
+        WHEN None
+            GIVE 1.0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsNumericInterval TAKING fields AS List<(String, JValue)> GIVING Float.
+    CONSIDER lookup("interval", fields)
+        WHEN Some(value)
+            CONSIDER aggsJFloatOpt(value)
+                WHEN Some(f)
+                    GIVE f.
+                WHEN None
+                    GIVE error("invalid histogram interval").
+            END CONSIDER.
+        WHEN None
+            GIVE 1.0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsSumFloats TAKING xs AS List<Float> GIVING Float.
+    GIVE arrayFold(WITH acc AS Float AND x AS Float GIVE acc PLUS x, 0.0, arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION aggsMinFloats TAKING xs AS List<Float> GIVING Float.
+    CONSIDER xs
+        WHEN []
+            GIVE 0.0.
+        WHEN Cons(x, rest)
+            LET m BE aggsMinFloats(rest).
+            IF length(rest) IS EQUAL TO 0 THEN
+                GIVE x.
+            OTHERWISE
+                GIVE aggsMinF2(x, m).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsMaxFloats TAKING xs AS List<Float> GIVING Float.
+    CONSIDER xs
+        WHEN []
+            GIVE 0.0.
+        WHEN Cons(x, rest)
+            LET m BE aggsMaxFloats(rest).
+            IF length(rest) IS EQUAL TO 0 THEN
+                GIVE x.
+            OTHERWISE
+                GIVE aggsMaxF2(x, m).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsStatsRun TAKING docs AS List<JValue> AND params AS JValue GIVING JValue.
+    CONSIDER params
+        WHEN JObj(fields)
+            LET field BE aggsParamStr(fields, "field", "").
+            LET values BE aggsDocNumericValues(docs, field).
+            LET n BE length(values).
+            IF n IS EQUAL TO 0 THEN
+                GIVE JObj([("count", JInt(0)), ("min", JNull), ("max", JNull), ("avg", JNull),
+                    ("sum", JNull)]).
+            OTHERWISE
+                LET total BE aggsSumFloats(values).
+                GIVE JObj([("count", JInt(n)), ("min", aggsNumFromFloat(aggsMinFloats(values))),
+                    ("max", aggsNumFromFloat(aggsMaxFloats(values))), ("avg", JNum(total DIVIDED BY
+                    intToFloat(n))), ("sum", aggsNumFromFloat(total))]).
+            END IF.
+        WHEN ANY
+            GIVE error("invalid stats parameters").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsCardRun TAKING docs AS List<JValue> AND params AS JValue GIVING JValue.
+    CONSIDER params
+        WHEN JObj(fields)
+            LET field BE aggsParamStr(fields, "field", "").
+            LET counts BE aggsTermsCountDocs(docs, field, Nil).
+            GIVE JObj([("value", JInt(length(counts)))]).
+        WHEN ANY
+            GIVE error("invalid cardinality parameters").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsOptAtLeast TAKING value AS Float AND bound AS Option<Float> GIVING Bool.
+    CONSIDER bound
+        WHEN Some(f)
+            GIVE value IS AT LEAST f.
+        WHEN None
+            GIVE TRUE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsOptLess TAKING value AS Float AND bound AS Option<Float> GIVING Bool.
+    CONSIDER bound
+        WHEN Some(f)
+            GIVE value IS LESS THAN f.
+        WHEN None
+            GIVE TRUE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsRangeMatch TAKING value AS Float AND fromOpt AS Option<Float> AND toOpt AS
+    Option<Float> GIVING Bool.
+    GIVE aggsOptAtLeast(value, fromOpt) AND aggsOptLess(value, toOpt).
+END FUNCTION.
+
+DEFINE FUNCTION aggsRangeCount TAKING docs AS List<JValue> AND field AS String AND fromOpt AS
+    Option<Float> AND toOpt AS Option<Float> GIVING Int.
+    LET values BE aggsDocNumericValues(docs, field).
+    GIVE length(filter(WITH v AS Float GIVE aggsRangeMatch(v, fromOpt, toOpt), values)).
+END FUNCTION.
+
+DEFINE FUNCTION aggsFieldOrNull TAKING fields AS List<(String, JValue)> AND key AS String GIVING
+    JValue.
+    CONSIDER lookup(key, fields)
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsRangeRawText TAKING fields AS List<(String, JValue)> AND key AS String GIVING
+    String.
+    CONSIDER lookup(key, fields)
+        WHEN Some(JNull)
+            GIVE "*".
+        WHEN Some(JStr(s))
+            GIVE s.
+        WHEN Some(JInt(n))
+            GIVE intToStr(n).
+        WHEN Some(JNum(f))
+            GIVE floatToStr(f).
+        WHEN Some(v)
+            GIVE renderJson(v).
+        WHEN None
+            GIVE "*".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsRangeOptFloat TAKING fields AS List<(String, JValue)> AND key AS String GIVING
+    Option<Float>.
+    CONSIDER lookup(key, fields)
+        WHEN Some(value)
+            GIVE aggsJFloatOpt(value).
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsRangeJsonLoop TAKING ranges AS List<JValue> AND docs AS List<JValue> AND field
+    AS String GIVING List<JValue>.
+    CONSIDER ranges
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(spec, rest)
+            CONSIDER spec
+                WHEN JObj(fields)
+                    LET fromOpt BE aggsRangeOptFloat(fields, "from").
+                    LET toOpt BE aggsRangeOptFloat(fields, "to").
+                    LET count BE aggsRangeCount(docs, field, fromOpt, toOpt).
+                    LET key BE aggsRangeRawText(fields, "from") JOINED WITH "-" JOINED WITH
+                        aggsRangeRawText(fields, "to").
+                    LET fromVal BE aggsFieldOrNull(fields, "from").
+                    LET toVal BE aggsFieldOrNull(fields, "to").
+                    GIVE Cons(JObj([("key", JStr(key)), ("from", fromVal), ("to", toVal),
+                        ("doc_count", JInt(count))]), aggsRangeJsonLoop(rest, docs, field)).
+                WHEN ANY
+                    GIVE aggsRangeJsonLoop(rest, docs, field).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsRangeRun TAKING docs AS List<JValue> AND params AS JValue GIVING JValue.
+    CONSIDER params
+        WHEN JObj(fields)
+            LET field BE aggsParamStr(fields, "field", "").
+            CONSIDER lookup("ranges", fields)
+                WHEN Some(JArr(ranges))
+                    GIVE JObj([("buckets", JArr(aggsRangeJsonLoop(ranges, docs, field)))]).
+                WHEN ANY
+                    GIVE error("invalid range parameters").
+            END CONSIDER.
+        WHEN ANY
+            GIVE error("invalid range parameters").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsSortFloatsLoop TAKING xs AS List<Float> AND acc AS List<Float> GIVING
+    List<Float>.
+    CONSIDER xs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(x, rest)
+            GIVE aggsSortFloatsLoop(rest, aggsInsertFloat(acc, x)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsInsertFloat TAKING acc AS List<Float> AND x AS Float GIVING List<Float>.
+    CONSIDER acc
+        WHEN []
+            GIVE [x].
+        WHEN Cons(y, rest)
+            IF x IS LESS THAN y THEN
+                GIVE Cons(x, acc).
+            OTHERWISE
+                GIVE Cons(y, aggsInsertFloat(rest, x)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsFloatAt TAKING xs AS List<Float> AND i AS Int GIVING Float.
+    CONSIDER xs
+        WHEN []
+            GIVE 0.0.
+        WHEN Cons(x, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE x.
+            OTHERWISE
+                GIVE aggsFloatAt(rest, i MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsPercentileValue TAKING sorted AS List<Float> AND percent AS Float GIVING JValue.
+    LET n BE length(sorted).
+    IF n IS EQUAL TO 0 THEN
+        GIVE JNull.
+    OTHERWISE
+        LET p BE aggsClampPercent(percent).
+        LET pos BE (p DIVIDED BY 100.0) TIMES intToFloat(n MINUS 1).
+        LET lo BE aggsFloorFloat(pos).
+        LET hi BE min(n MINUS 1, lo PLUS 1).
+        LET frac BE pos MINUS intToFloat(lo).
+        LET vlo BE aggsFloatAt(sorted, lo).
+        LET vhi BE aggsFloatAt(sorted, hi).
+        LET value BE vlo PLUS (vhi MINUS vlo) TIMES frac.
+        GIVE aggsNumFromFloat(value).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsPyFloatStr TAKING f AS Float GIVING String.
+    LET s BE floatToStr(f).
+    IF strContains(s, ".") OR strContains(s, "e") OR strContains(s, "E") THEN
+        GIVE s.
+    OTHERWISE
+        GIVE s JOINED WITH ".0".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsPercentsList TAKING fields AS List<(String, JValue)> GIVING List<Float>.
+    CONSIDER lookup("percents", fields)
+        WHEN Some(JArr(items))
+            IF length(items) IS EQUAL TO 0 THEN
+                GIVE aggsDefaultPercents().
+            OTHERWISE
+                GIVE aggsPercentValues(items, Nil).
+            END IF.
+        WHEN ANY
+            GIVE aggsDefaultPercents().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsPercentValues TAKING items AS List<JValue> AND acc AS List<Float> GIVING
+    List<Float>.
+    CONSIDER items
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(item, rest)
+            CONSIDER aggsJFloatOpt(item)
+                WHEN Some(f)
+                    GIVE aggsPercentValues(rest, Cons(f, acc)).
+                WHEN None
+                    GIVE aggsPercentValues(rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsPercentileJsonLoop TAKING percents AS List<Float> AND sorted AS List<Float>
+    GIVING List<(String, JValue)>.
+    CONSIDER percents
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(p, rest)
+            GIVE Cons((aggsPyFloatStr(p), aggsPercentileValue(sorted, p)), aggsPercentileJsonLoop(
+                rest, sorted)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsPercentilesRun TAKING docs AS List<JValue> AND params AS JValue GIVING
+    JValue.
+    CONSIDER params
+        WHEN JObj(fields)
+            LET field BE aggsParamStr(fields, "field", "").
+            LET percents BE aggsPercentsList(fields).
+            LET values BE aggsDocNumericValues(docs, field).
+            LET sorted BE aggsSortFloatsLoop(values, Nil).
+            GIVE JObj([("values", JObj(aggsPercentileJsonLoop(percents, sorted)))]).
+        WHEN ANY
+            GIVE error("invalid percentiles parameters").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsMinF2 TAKING a AS Float AND b AS Float GIVING Float.
+    IF a IS LESS THAN b THEN
+        GIVE a.
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsMaxF2 TAKING a AS Float AND b AS Float GIVING Float.
+    IF a IS GREATER THAN b THEN
+        GIVE a.
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsClampPercent TAKING p AS Float GIVING Float.
+    IF p IS LESS THAN 0.0 THEN
+        GIVE 0.0.
+    OTHERWISE
+    IF p IS GREATER THAN 100.0 THEN
+        GIVE 100.0.
+    OTHERWISE
+        GIVE p.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsFilterDocValue TAKING doc AS JValue AND field AS String GIVING Option<JValue>.
+    CONSIDER aggsDocValues(doc, field)
+        WHEN []
+            GIVE None.
+        WHEN Cons(v, rest)
+            GIVE Some(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsCompareNumeric TAKING docVal AS JValue AND condVal AS JValue AND op AS String
+    GIVING Bool.
+    CONSIDER aggsJFloatOpt(docVal)
+        WHEN None
+            GIVE FALSE.
+        WHEN Some(a)
+            CONSIDER aggsJFloatOpt(condVal)
+                WHEN None
+                    GIVE FALSE.
+                WHEN Some(b)
+                    IF op IS EQUAL TO "gte" THEN
+                        GIVE a IS AT LEAST b.
+                    OTHERWISE
+                    IF op IS EQUAL TO "gt" THEN
+                        GIVE a IS GREATER THAN b.
+                    OTHERWISE
+                    IF op IS EQUAL TO "lte" THEN
+                        GIVE a IS AT MOST b.
+                    OTHERWISE
+                    IF op IS EQUAL TO "lt" THEN
+                        GIVE a IS LESS THAN b.
+                    OTHERWISE
+                        GIVE a IS EQUAL TO b.
+                    END IF.
+                    END IF.
+                    END IF.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsCompareStrings TAKING a AS String AND b AS String AND op AS String GIVING
+    Bool.
+    IF op IS EQUAL TO "eq" THEN
+        GIVE a IS EQUAL TO b.
+    OTHERWISE
+    IF op IS EQUAL TO "gte" THEN
+        GIVE NOT aggsStrLess(a, b).
+    OTHERWISE
+    IF op IS EQUAL TO "gt" THEN
+        GIVE aggsStrLess(b, a).
+    OTHERWISE
+    IF op IS EQUAL TO "lte" THEN
+        GIVE NOT aggsStrLess(b, a).
+    OTHERWISE
+        GIVE aggsStrLess(a, b).
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsCompareValue TAKING column AS String AND docVal AS JValue AND condVal AS JValue
+    AND op AS String GIVING Bool.
+    IF elem(column, aggsNumericFields()) THEN
+        GIVE aggsCompareNumeric(docVal, condVal, op).
+    OTHERWISE
+        GIVE aggsCompareStrings(aggsValueText(docVal), aggsValueText(condVal), op).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION aggsMatchOperators TAKING column AS String AND docVal AS JValue AND ops AS
+    List<(String, JValue)> GIVING Bool.
+    CONSIDER ops
+        WHEN []
+            GIVE TRUE.
+        WHEN Cons((op, condVal), rest)
+            IF op IS NOT EQUAL TO "gte" AND op IS NOT EQUAL TO "gt" AND op IS NOT EQUAL TO "lte"
+                AND op IS NOT EQUAL TO "lt" AND op IS NOT EQUAL TO "eq" THEN
+                GIVE aggsMatchOperators(column, docVal, rest).
+            OTHERWISE
+            IF condVal IS EQUAL TO JNull THEN
+                GIVE aggsMatchOperators(column, docVal, rest).
+            OTHERWISE
+                IF aggsCompareValue(column, docVal, condVal, op) THEN
+                    GIVE aggsMatchOperators(column, docVal, rest).
+                OTHERWISE
+                    GIVE FALSE.
+                END IF.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsMatchCondition TAKING column AS String AND docVal AS JValue AND cond AS JValue
+    GIVING Bool.
+    CONSIDER cond
+        WHEN JObj(fields)
+            GIVE aggsMatchOperators(column, docVal, fields).
+        WHEN JArr(items)
+            GIVE any(WITH item AS JValue GIVE aggsCompareValue(column, docVal, item, "eq"), items).
+        WHEN JNull
+            GIVE FALSE.
+        WHEN ANY
+            GIVE aggsCompareValue(column, docVal, cond, "eq").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsDocMatchesFields TAKING doc AS JValue AND fields AS List<(String, JValue)>
+    GIVING Bool.
+    CONSIDER fields
+        WHEN []
+            GIVE TRUE.
+        WHEN Cons((field, cond), rest)
+            CONSIDER aggsColumnOpt(field)
+                WHEN None
+                    GIVE FALSE.
+                WHEN Some(column)
+                    CONSIDER aggsFilterDocValue(doc, field)
+                        WHEN None
+                            GIVE FALSE.
+                        WHEN Some(docVal)
+                            IF aggsMatchCondition(column, docVal, cond) THEN
+                                GIVE aggsDocMatchesFields(doc, rest).
+                            OTHERWISE
+                                GIVE FALSE.
+                            END IF.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsDocMatchesFilter TAKING doc AS JValue AND spec AS JValue GIVING Bool.
+    CONSIDER spec
+        WHEN JObj(fields)
+            GIVE aggsDocMatchesFields(doc, fields).
+        WHEN ANY
+            GIVE TRUE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsFilterDocs TAKING docs AS List<JValue> AND spec AS JValue GIVING
+    List<JValue>.
+    GIVE filter(WITH doc AS JValue GIVE aggsDocMatchesFilter(doc, spec), docs).
+END FUNCTION.
+
+DEFINE FUNCTION aggsFilterRun TAKING docs AS List<JValue> AND bodyFields AS
+    List<(String, JValue)> AND params AS JValue GIVING JValue.
+    LET filtered BE aggsFilterDocs(docs, params).
+    LET countField BE ("doc_count", JInt(length(filtered))).
+    CONSIDER lookup("aggs", bodyFields)
+        WHEN Some(JObj(subFields))
+            IF length(subFields) IS EQUAL TO 0 THEN
+                GIVE JObj([countField]).
+            OTHERWISE
+                CONSIDER aggsRunObject(filtered, JObj(subFields))
+                    WHEN JObj(resultFields)
+                        GIVE JObj(Cons(countField, resultFields)).
+                    WHEN ANY
+                        GIVE JObj([countField]).
+                END CONSIDER.
+            END IF.
+        WHEN ANY
+            GIVE JObj([countField]).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsDispatch TAKING docs AS List<JValue> AND body AS JValue GIVING JValue.
+    CONSIDER body
+        WHEN JObj(fields)
+            CONSIDER aggsFindKind(fields)
+                WHEN None
+                    GIVE error("unknown aggregation type").
+                WHEN Some(kind)
+                    CONSIDER lookup(kind, fields)
+                        WHEN Some(params)
+                            IF kind IS EQUAL TO "terms" THEN
+                                GIVE aggsTermsRun(docs, params).
+                            OTHERWISE
+                            IF kind IS EQUAL TO "histogram" THEN
+                                GIVE aggsHistRun(docs, params, FALSE).
+                            OTHERWISE
+                            IF kind IS EQUAL TO "date_histogram" THEN
+                                GIVE aggsHistRun(docs, params, TRUE).
+                            OTHERWISE
+                            IF kind IS EQUAL TO "stats" THEN
+                                GIVE aggsStatsRun(docs, params).
+                            OTHERWISE
+                            IF kind IS EQUAL TO "cardinality" THEN
+                                GIVE aggsCardRun(docs, params).
+                            OTHERWISE
+                            IF kind IS EQUAL TO "range" THEN
+                                GIVE aggsRangeRun(docs, params).
+                            OTHERWISE
+                            IF kind IS EQUAL TO "percentiles" THEN
+                                GIVE aggsPercentilesRun(docs, params).
+                            OTHERWISE
+                                GIVE aggsFilterRun(docs, fields, params).
+                            END IF.
+                            END IF.
+                            END IF.
+                            END IF.
+                            END IF.
+                            END IF.
+                            END IF.
+                        WHEN None
+                            GIVE error("missing aggregation parameters").
+                    END CONSIDER.
+            END CONSIDER.
+        WHEN ANY
+            GIVE error("each aggregation must be an object").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsRunObject TAKING docs AS List<JValue> AND spec AS JValue GIVING JValue.
+    CONSIDER spec
+        WHEN JObj(fields)
+            GIVE JObj(map(WITH p AS (String, JValue) GIVE (ITEM 0 OF p, aggsDispatch(docs, ITEM 1
+                OF p)), fields)).
+        WHEN ANY
+            GIVE error("aggs must be an object").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsRunDocs TAKING docsJson AS JValue AND spec AS JValue GIVING JValue.
+    CONSIDER aggsValidateSpec(spec)
+        WHEN Some(err)
+            GIVE error(err).
+        WHEN None
+            CONSIDER docsJson
+                WHEN JArr(docs)
+                    GIVE aggsRunObject(docs, spec).
+                WHEN ANY
+                    GIVE error("docs must be an array").
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION aggsRunDocsList TAKING docs AS List<JValue> AND spec AS JValue GIVING JValue.
+    CONSIDER aggsValidateSpec(spec)
+        WHEN Some(err)
+            GIVE error(err).
+        WHEN None
+            GIVE aggsRunObject(docs, spec).
+    END CONSIDER.
+END FUNCTION.
+

@@ -1,0 +1,6 @@
+name: aggs
+license: AGPL-3.0-or-later
+entry: aggs.fr
+sources: aggs.fr
+deps: json
+description: Elasticsearch-style aggregation validation and in-memory bucketing

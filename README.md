@@ -129,6 +129,7 @@ Container tooling:
 - `assets` - CSS/JS asset minification, media types, file listing, and strong ETags
 - `clef` - Clef 2 CoralBricks API key/env resolution, Jev payload building, HTTP posting, and tag parsing
 - `config` - shared corpus paths, public site constants, typo/OCR tuning defaults, and env overrides
+- `aggs` - Elasticsearch-style aggregation validation, SQL condition building, and in-memory terms/stats/histogram/range/percentile/filter buckets
 
 ## Install
 
