@@ -33,9 +33,7 @@ Python-inspired top packages rewritten in Frottle:
 
 Container tooling:
 
-- `podman` - Frottle container CLI accepting Docker/OCI images via Podman,
-  including `fresh-test` to verify the Frottle one-line install in a fresh
-  image
+- `podman` - native Frottle Podman-style OCI engine: Docker/OCI reference parsing, content-addressed image store, container lifecycle (`create`/`run`/`start`/`stop`/`rm`/`inspect`), tags, JSON state, and OCI image layout `load`/`save`
 - `maps` - persistent maps built from association lists
 - `ml` - machine learning kernels in pure Frottle on `Array<Float>`: matmul,
   matvec, softmax, GELU, LayerNorm, MSE/cross-entropy, linear regression

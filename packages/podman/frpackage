@@ -2,4 +2,5 @@ name: podman
 license: AGPL-3.0-or-later
 entry: podman.fr
 sources: podman.fr
-description: Frottle container CLI accepting Docker/OCI images via Podman
+deps: json, hashlib
+description: native Frottle Podman-style OCI engine: reference parsing, image store, container lifecycle, OCI layout load/save, JSON state

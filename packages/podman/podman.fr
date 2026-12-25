@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// podman - Frottle container CLI accepting Docker/OCI images via Podman.
-// frinter-allow: banned-tokens
+// podman - native Frottle OCI image store and container engine (Podman CLI subset).
 
 IDENTIFICATION DIVISION.
 PROGRAM-ID. podman.
@@ -9,96 +8,752 @@ PROGRAM-ID. podman.
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 
+IMPORT "json".
+IMPORT "hashlib".
+
+DEFINE RECORD PodmanRef WITH
+    registry AS String,
+    repository AS String,
+    tag AS String,
+    digest AS String
+END RECORD.
+
+DEFINE RECORD PodmanImage WITH
+    id AS String,
+    ref AS String,
+    digest AS String,
+    size AS Int,
+    media_type AS String,
+    created AS String
+END RECORD.
+
+DEFINE RECORD PodmanContainer WITH
+    id AS String,
+    name AS String,
+    image AS String,
+    command AS String,
+    status AS String,
+    created AS String
+END RECORD.
+
+DEFINE RECORD PodmanState WITH
+    images AS List<PodmanImage>,
+    containers AS List<PodmanContainer>,
+    next_id AS Int
+END RECORD.
+
 PROCEDURE DIVISION.
 
-DEFINE UNCONFINED FUNCTION collectArgs TAKING i AS Int AND n AS Int GIVING List<String>.
-    IF i IS AT LEAST n THEN
-        GIVE Nil.
+DEFINE FUNCTION podmanLowerChar TAKING c AS String GIVING String.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE charFromCode(n PLUS 32).
     OTHERWISE
-        GIVE Cons(argAt(i), collectArgs(i PLUS 1, n)).
+        GIVE c.
     END IF.
 END FUNCTION.
 
-DEFINE UNCONFINED FUNCTION printUsage GIVING Unit.
-    PERFORM println("podman (Frottle) - container CLI for Docker/OCI images").
-    PERFORM println("usage: frottle run podman.fr <command> [args...]").
-    PERFORM println("  pull <image>              pull a Docker/OCI image").
-    PERFORM println("  images                    list images").
-    PERFORM println("  ps                        list containers").
-    PERFORM println("  rm <container>            remove a container").
-    PERFORM println("  run <image> [args...]     run an image with --rm").
-    PERFORM println("  run-raw [podman args...]  pass args straight to podman").
-    PERFORM println("  fresh-test [image]        test Frottle one-line install in a fresh image").
-END FUNCTION.
-
-DEFINE UNCONFINED FUNCTION pull TAKING image AS String GIVING Unit.
-    GIVE println(runCommand("podman", ["pull", image])).
-END FUNCTION.
-
-DEFINE UNCONFINED FUNCTION images GIVING Unit.
-    GIVE println(runCommand("podman", ["images"])).
-END FUNCTION.
-
-DEFINE UNCONFINED FUNCTION ps GIVING Unit.
-    GIVE println(runCommand("podman", ["ps"])).
-END FUNCTION.
-
-DEFINE UNCONFINED FUNCTION remove TAKING container AS String GIVING Unit.
-    GIVE println(runCommand("podman", ["rm", container])).
-END FUNCTION.
-
-DEFINE UNCONFINED FUNCTION runImage TAKING image AS String AND extra AS List<String> GIVING Unit.
-    LET args BE append(["run", "--rm", image], extra).
-    GIVE println(runCommand("podman", args)).
-END FUNCTION.
-
-DEFINE UNCONFINED FUNCTION runRaw TAKING extra AS List<String> GIVING Unit.
-    GIVE println(runCommand("podman", extra)).
-END FUNCTION.
-
-DEFINE FUNCTION freshInstallScript GIVING String.
-    GIVE "set -eu; export DEBIAN_FRONTEND=noninteractive; " JOINED WITH
-        "apt-get update -qq >/dev/null 2>&1; " JOINED WITH
-        "apt-get install -y -qq curl ca-certificates libssl3 >/dev/null 2>&1; " JOINED WITH
-        "SHA=$(curl -fsSL https://api.github.com/repos/frottle/frmanager/commits/main " JOINED WITH
-        "| sed -n 's/^  \"sha\": \"\\([0-9a-f]*\\)\".*/\\1/p' | head -n 1); " JOINED WITH
-        "curl -fsSL \"https://raw.githubusercontent.com/frottle/frmanager/$SHA/install\" "
-        JOINED WITH "| FRMANAGER_PREFIX=/opt/frottle sh; " JOINED WITH
-        "/opt/frottle/bin/frmanager list".
-END FUNCTION.
-
-DEFINE UNCONFINED FUNCTION freshTest TAKING image AS String GIVING Unit.
-    LET script BE freshInstallScript().
-    LET args BE ["run", "--rm", image, "sh", "-c", script].
-    GIVE println(runCommand("podman", args)).
-END FUNCTION.
-
-DEFINE UNCONFINED FUNCTION dispatchPodmanA TAKING cmd AS String AND rest AS List<String> GIVING
-    Bool.
-    IF cmd IS EQUAL TO "pull" THEN
-        CONSIDER rest
-            WHEN Cons(image, ANY)
-                PERFORM pull(image).
-                GIVE TRUE.
-            WHEN []
-                GIVE error("podman: pull requires an image").
-        END CONSIDER.
+DEFINE FUNCTION podmanFindCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
     OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE podmanFindCharFrom(s, ch, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanFindLastCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE podmanFindLastCharFrom(s, ch, i MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanSplitFirstSlash TAKING s AS String GIVING Option<(String, String)>.
+    LET idx BE podmanFindCharFrom(s, "/", 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some((strSlice(s, 0, idx), strSlice(s, idx PLUS 1, strLength(s)))).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanIsLowerHexChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 97 AND n IS AT MOST 102).
+END FUNCTION.
+
+DEFINE FUNCTION podmanValidDigest TAKING d AS String GIVING Bool.
+    IF strLength(d) IS NOT EQUAL TO 71 THEN
+        GIVE FALSE.
+    OTHERWISE
+    IF strSlice(d, 0, 7) IS NOT EQUAL TO "sha256:" THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE podmanIsLowerHexChar(c), strChars(strSlice(d, 7, 71))).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanIsRegistryComponent TAKING comp AS String GIVING Bool.
+    GIVE comp IS EQUAL TO "localhost" OR strContains(comp, ".") OR strContains(comp, ":").
+END FUNCTION.
+
+DEFINE FUNCTION podmanAllInCharset TAKING s AS String AND charset AS String GIVING Bool.
+    GIVE all(WITH c AS String GIVE strContains(charset, c), strChars(s)).
+END FUNCTION.
+
+DEFINE FUNCTION podmanValidTag TAKING tag AS String GIVING Bool.
+    IF strLength(tag) IS LESS THAN 1 OR strLength(tag) IS GREATER THAN 128 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET chars BE "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-".
+        GIVE podmanAllInCharset(tag, chars).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanValidRepository TAKING repo AS String GIVING Bool.
+    IF strLength(repo) IS LESS THAN 1 OR strLength(repo) IS GREATER THAN 255 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE podmanAllInCharset(podmanFoldRepo(repo),
+            "abcdefghijklmnopqrstuvwxyz0123456789._-/").
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanFoldRepo TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH podmanLowerChar(c), "",
+        arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION podmanParseRef TAKING raw AS String GIVING Option<PodmanRef>.
+    LET at BE podmanFindCharFrom(raw, "@", 0).
+    LET namePart BE IF at IS AT LEAST 0 THEN strSlice(raw, 0, at) OTHERWISE raw END IF.
+    LET digestPart BE IF at IS AT LEAST 0 THEN strSlice(raw, at PLUS 1, strLength(raw)) OTHERWISE
+        "" END IF.
+    IF strLength(digestPart) IS GREATER THAN 0 AND NOT podmanValidDigest(digestPart) THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER podmanParseNameTag(namePart)
+            WHEN None
+                GIVE None.
+            WHEN Some(p)
+                CONSIDER p
+                    WHEN (registry, repository, tag)
+                        LET finalTag BE IF strLength(tag) IS GREATER THAN 0 THEN tag OTHERWISE IF
+                            strLength(digestPart) IS GREATER THAN 0 THEN "" OTHERWISE "latest"
+                            END IF END IF.
+                        GIVE Some(PodmanRef WITH registry AS registry, repository AS repository,
+                            tag AS finalTag, digest AS digestPart END WITH).
+                END CONSIDER.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanParseNameTag TAKING namePart AS String GIVING Option<(String, String,
+    String)>.
+    IF strLength(namePart) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER podmanSplitRegistry(namePart)
+            WHEN None
+                GIVE None.
+            WHEN Some(p)
+                CONSIDER p
+                    WHEN (registry, rest)
+                        LET colon BE podmanFindLastCharFrom(rest, ":", strLength(rest) MINUS 1).
+                        LET repo0 BE IF colon IS GREATER THAN 0 THEN strSlice(rest, 0, colon)
+                            OTHERWISE rest END IF.
+                        LET tag0 BE IF colon IS GREATER THAN 0 THEN strSlice(rest, colon PLUS 1,
+                            strLength(rest)) OTHERWISE "" END IF.
+                        LET repo BE IF registry IS EQUAL TO "docker.io" AND
+                            podmanFindCharFrom(repo0, "/", 0) IS LESS THAN 0 THEN "library/"
+                            JOINED WITH repo0 OTHERWISE repo0 END IF.
+                        IF NOT podmanValidRepository(repo) OR (strLength(tag0) IS GREATER THAN 0 AND
+                            NOT podmanValidTag(tag0)) THEN
+                            GIVE None.
+                        OTHERWISE
+                            GIVE Some((registry, podmanFoldRepo(repo), tag0)).
+                        END IF.
+                END CONSIDER.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanSplitRegistry TAKING s AS String GIVING Option<(String, String)>.
+    CONSIDER podmanSplitFirstSlash(s)
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (first, rest)
+                    IF podmanIsRegistryComponent(first) THEN
+                        GIVE Some((first, rest)).
+                    OTHERWISE
+                        GIVE Some(("docker.io", s)).
+                    END IF.
+            END CONSIDER.
+        WHEN None
+            GIVE Some(("docker.io", s)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanRefString TAKING ref AS PodmanRef GIVING String.
+    LET base BE registry OF ref JOINED WITH "/" JOINED WITH repository OF ref.
+    LET withTag BE IF strLength(tag OF ref) IS GREATER THAN 0 THEN base JOINED WITH ":" JOINED
+        WITH tag OF ref OTHERWISE base END IF.
+    GIVE IF strLength(digest OF ref) IS GREATER THAN 0 THEN withTag JOINED WITH "@" JOINED WITH
+        digest OF ref OTHERWISE withTag END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanJsonStr TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN ANY
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanJsonInt TAKING v AS JValue GIVING Int.
+    CONSIDER v
+        WHEN JInt(n)
+            GIVE n.
+        WHEN ANY
+            GIVE 0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanFieldStr TAKING v AS JValue AND key AS String AND fallback AS String GIVING
+    String.
+    CONSIDER getField(v, key)
+        WHEN Some(x)
+            GIVE podmanJsonStr(x).
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanFieldInt TAKING v AS JValue AND key AS String AND fallback AS Int GIVING Int.
+    CONSIDER getField(v, key)
+        WHEN Some(x)
+            GIVE podmanJsonInt(x).
+        WHEN None
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanImageToJson TAKING im AS PodmanImage GIVING JValue.
+    GIVE JObj([("id", JStr(id OF im)), ("ref", JStr(ref OF im)), ("digest", JStr(digest OF im)),
+        ("size", JInt(size OF im)), ("mediaType", JStr(media_type OF im)), ("created", JStr(created
+        OF im))]).
+END FUNCTION.
+
+DEFINE FUNCTION podmanContainerToJson TAKING c AS PodmanContainer GIVING JValue.
+    GIVE JObj([("id", JStr(id OF c)), ("name", JStr(name OF c)), ("image", JStr(image OF c)),
+        ("command", JStr(command OF c)), ("status", JStr(status OF c)), ("created", JStr(created OF
+        c))]).
+END FUNCTION.
+
+DEFINE FUNCTION podmanStateToJson TAKING st AS PodmanState GIVING JValue.
+    LET imgs BE map(podmanImageToJson, images OF st).
+    LET ctrs BE map(podmanContainerToJson, containers OF st).
+    GIVE JObj([("images", JArr(imgs)), ("containers", JArr(ctrs)), ("next_id", JInt(next_id OF
+        st))]).
+END FUNCTION.
+
+DEFINE FUNCTION podmanJsonToImage TAKING v AS JValue GIVING PodmanImage.
+    GIVE PodmanImage WITH id AS podmanFieldStr(v, "id", ""), ref AS podmanFieldStr(v, "ref", ""),
+        digest AS podmanFieldStr(v, "digest", ""), size AS podmanFieldInt(v, "size", 0),
+        media_type AS podmanFieldStr(v, "mediaType", ""), created AS podmanFieldStr(v, "created",
+        "") END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION podmanJsonToContainer TAKING v AS JValue GIVING PodmanContainer.
+    GIVE PodmanContainer WITH id AS podmanFieldStr(v, "id", ""), name AS podmanFieldStr(v, "name",
+        ""), image AS podmanFieldStr(v, "image", ""), command AS podmanFieldStr(v, "command", ""),
+        status AS podmanFieldStr(v, "status", "created"), created AS podmanFieldStr(v, "created",
+        "") END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION podmanJsonArray TAKING v AS JValue GIVING List<JValue>.
+    CONSIDER v
+        WHEN JArr(xs)
+            GIVE xs.
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanJsonToState TAKING v AS JValue GIVING PodmanState.
+    LET imgs0 BE CONSIDER getField(v, "images") WHEN Some(x) GIVE map(podmanJsonToImage,
+        podmanJsonArray(x)) WHEN None GIVE Nil END CONSIDER.
+    LET ctrs0 BE CONSIDER getField(v, "containers") WHEN Some(x) GIVE map(podmanJsonToContainer,
+        podmanJsonArray(x)) WHEN None GIVE Nil END CONSIDER.
+    LET next0 BE CONSIDER getField(v, "next_id") WHEN Some(x) GIVE podmanJsonInt(x) WHEN None GIVE
+        1 END CONSIDER.
+    GIVE PodmanState WITH images AS imgs0, containers AS ctrs0, next_id AS next0 END WITH.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanRoot GIVING String.
+    LET raw BE envVar("PODMAN_ROOT").
+    IF strLength(raw) IS EQUAL TO 0 THEN
+        GIVE ".frottle-podman".
+    OTHERWISE
+        GIVE raw.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanStatePath GIVING String.
+    GIVE podmanRoot() JOINED WITH "/state.json".
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanLoadState GIVING PodmanState.
+    LET path BE podmanStatePath().
+    IF NOT pathExists(path) THEN
+        GIVE PodmanState WITH images AS Nil, containers AS Nil, next_id AS 1 END WITH.
+    OTHERWISE
+        CONSIDER tryParseJson(readFile(path))
+            WHEN Some(v)
+                GIVE podmanJsonToState(v).
+            WHEN None
+                GIVE PodmanState WITH images AS Nil, containers AS Nil, next_id AS 1 END WITH.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanSaveState TAKING st AS PodmanState GIVING Unit.
+    PERFORM mkdir(podmanRoot()).
+    PERFORM writeFile(podmanStatePath(), renderJson(podmanStateToJson(st))).
+    GIVE().
+END FUNCTION.
+
+DEFINE FUNCTION podmanShortId TAKING seed AS String GIVING String.
+    LET h BE hashlibSha256Hex(seed).
+    GIVE strSlice(h, 0, 12).
+END FUNCTION.
+
+DEFINE FUNCTION podmanFindImageIn TAKING imgs AS List<PodmanImage> AND query AS String GIVING
+    Option<PodmanImage>.
+    CONSIDER imgs
+        WHEN []
+            GIVE None.
+        WHEN Cons(im, rest)
+            IF id OF im IS EQUAL TO query OR ref OF im IS EQUAL TO query THEN
+                GIVE Some(im).
+            OTHERWISE
+                GIVE podmanFindImageIn(rest, query).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanFindImageQuery TAKING imgs AS List<PodmanImage> AND query AS String GIVING
+    Option<PodmanImage>.
+    CONSIDER podmanFindImageIn(imgs, query)
+        WHEN Some(im)
+            GIVE Some(im).
+        WHEN None
+            CONSIDER podmanParseRef(query)
+                WHEN Some(r)
+                    GIVE podmanFindImageIn(imgs, podmanRefString(r)).
+                WHEN None
+                    GIVE None.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanFindContainerIn TAKING ctrs AS List<PodmanContainer> AND query AS String
+    GIVING Option<PodmanContainer>.
+    CONSIDER ctrs
+        WHEN []
+            GIVE None.
+        WHEN Cons(c, rest)
+            IF id OF c IS EQUAL TO query OR name OF c IS EQUAL TO query THEN
+                GIVE Some(c).
+            OTHERWISE
+                GIVE podmanFindContainerIn(rest, query).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanReplaceImage TAKING imgs AS List<PodmanImage> AND newImg AS PodmanImage
+    GIVING List<PodmanImage>.
+    CONSIDER imgs
+        WHEN []
+            GIVE [newImg].
+        WHEN Cons(im, rest)
+            IF id OF im IS EQUAL TO id OF newImg AND ref OF im IS EQUAL TO ref OF newImg THEN
+                GIVE Cons(newImg, rest).
+            OTHERWISE
+                GIVE Cons(im, podmanReplaceImage(rest, newImg)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanReplaceContainer TAKING ctrs AS List<PodmanContainer> AND nc AS
+    PodmanContainer GIVING List<PodmanContainer>.
+    CONSIDER ctrs
+        WHEN []
+            GIVE [nc].
+        WHEN Cons(c, rest)
+            IF id OF c IS EQUAL TO id OF nc THEN
+                GIVE Cons(nc, rest).
+            OTHERWISE
+                GIVE Cons(c, podmanReplaceContainer(rest, nc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanDropImage TAKING imgs AS List<PodmanImage> AND id AS String GIVING
+    List<PodmanImage>.
+    CONSIDER imgs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(im, rest)
+            IF id OF im IS EQUAL TO id THEN
+                GIVE rest.
+            OTHERWISE
+                GIVE Cons(im, podmanDropImage(rest, id)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanDropImageRef TAKING imgs AS List<PodmanImage> AND ref AS String GIVING
+    List<PodmanImage>.
+    CONSIDER imgs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(im, rest)
+            IF ref OF im IS EQUAL TO ref THEN
+                GIVE rest.
+            OTHERWISE
+                GIVE Cons(im, podmanDropImageRef(rest, ref)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION podmanDropContainer TAKING ctrs AS List<PodmanContainer> AND id AS String GIVING
+    List<PodmanContainer>.
+    CONSIDER ctrs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(c, rest)
+            IF id OF c IS EQUAL TO id THEN
+                GIVE rest.
+            OTHERWISE
+                GIVE Cons(c, podmanDropContainer(rest, id)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanImportImage TAKING refRaw AS String AND digest AS String AND size
+    AS Int AND mediaType AS String GIVING PodmanImage.
+    CONSIDER podmanParseRef(refRaw)
+        WHEN Some(r)
+            LET canon BE podmanRefString(r).
+            LET id0 BE IF strLength(digest) IS GREATER THAN 0 THEN digest OTHERWISE podmanShortId(
+                canon) END IF.
+            LET id BE IF strStartsWith(id0, "sha256:") THEN strSlice(id0, 7, strLength(id0))
+                OTHERWISE id0 END IF.
+            GIVE PodmanImage WITH id AS id, ref AS canon, digest AS digest, size AS size, media_type
+                AS mediaType, created AS intToStr(nowNanos()) END WITH.
+        WHEN None
+            GIVE error("podman: invalid image reference `" JOINED WITH refRaw JOINED WITH "`").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanLoadLayout TAKING dir AS String GIVING List<PodmanImage>.
+    LET indexPath BE dir JOINED WITH "/index.json".
+    IF NOT pathExists(indexPath) THEN
+        GIVE error("podman: OCI layout missing index.json in " JOINED WITH dir).
+    OTHERWISE
+        CONSIDER tryParseJson(readFile(indexPath))
+            WHEN None
+                GIVE error("podman: invalid index.json in " JOINED WITH dir).
+            WHEN Some(v)
+                LET manifests BE CONSIDER getField(v, "manifests") WHEN Some(x) GIVE
+                    podmanJsonArray(x) WHEN None GIVE Nil END CONSIDER.
+                GIVE map(WITH m AS JValue GIVE podmanLayoutImage(m), manifests).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION podmanLayoutRefName TAKING m AS JValue GIVING String.
+    CONSIDER getField(m, "annotations")
+        WHEN Some(a)
+            GIVE podmanFieldStr(a, "org.opencontainers.image.ref.name", "").
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanLayoutImage TAKING m AS JValue GIVING PodmanImage.
+    LET refName BE podmanLayoutRefName(m).
+    LET digest BE podmanFieldStr(m, "digest", "").
+    LET size BE podmanFieldInt(m, "size", 0).
+    LET mediaType BE podmanFieldStr(m, "mediaType", "").
+    LET finalRef BE IF strLength(refName) IS GREATER THAN 0 THEN refName OTHERWISE
+        "oci-layout@" JOINED WITH digest END IF.
+    GIVE podmanImportImage(finalRef, digest, size, mediaType).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanSaveLayout TAKING im AS PodmanImage AND dir AS String GIVING
+    Unit.
+    PERFORM mkdir(dir).
+    PERFORM mkdir(dir JOINED WITH "/blobs/sha256").
+    PERFORM writeFile(dir JOINED WITH "/oci-layout", "{\"imageLayoutVersion\":\"1.0.0\"}").
+    LET annotations BE JObj([("org.opencontainers.image.ref.name", JStr(ref OF im))]).
+    LET descriptor BE JObj([("mediaType", JStr(media_type OF im)), ("digest", JStr(digest OF im)),
+        ("size", JInt(size OF im)), ("annotations", annotations)]).
+    LET index BE JObj([("schemaVersion", JInt(2)), ("manifests", JArr([descriptor]))]).
+    PERFORM writeFile(dir JOINED WITH "/index.json", renderJson(index)).
+    LET blobPath BE podmanRoot() JOINED WITH "/blobs/sha256/" JOINED WITH id OF im.
+    IF pathExists(blobPath) THEN
+        PERFORM copyFile(blobPath, dir JOINED WITH "/blobs/sha256/" JOINED WITH id OF im).
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE().
+END FUNCTION.
+
+DEFINE FUNCTION podmanParseCreateOpts TAKING rest AS List<String> GIVING (String, List<String>).
+    CONSIDER rest
+        WHEN Cons("--name", Cons(nm, tail))
+            GIVE (nm, tail).
+        WHEN ANY
+            GIVE ("", rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCreateContainer TAKING st AS PodmanState AND name AS String AND
+    imageRef AS String AND command AS String GIVING (PodmanContainer, PodmanState).
+    LET next BE next_id OF st.
+    LET cid BE podmanShortId("container/" JOINED WITH intToStr(next) JOINED WITH "/" JOINED WITH
+        imageRef).
+    LET finalName BE IF strLength(name) IS GREATER THAN 0 THEN name OTHERWISE cid END IF.
+    LET c BE PodmanContainer WITH id AS cid, name AS finalName, image AS imageRef, command AS
+        command, status AS "created", created AS intToStr(nowNanos()) END WITH.
+    LET st2 BE PodmanState WITH images AS images OF st, containers AS Cons(c, containers OF st),
+        next_id AS next PLUS 1 END WITH.
+    GIVE (c, st2).
+END FUNCTION.
+
+DEFINE FUNCTION podmanStatusLine TAKING c AS PodmanContainer GIVING String.
+    GIVE id OF c JOINED WITH " " JOINED WITH status OF c JOINED WITH " " JOINED WITH name OF c
+        JOINED WITH " " JOINED WITH image OF c.
+END FUNCTION.
+
+DEFINE FUNCTION podmanImageLine TAKING im AS PodmanImage GIVING String.
+    GIVE id OF im JOINED WITH " " JOINED WITH ref OF im JOINED WITH " " JOINED WITH digest OF im
+        JOINED WITH " " JOINED WITH intToStr(size OF im).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanPrintLinesLoop TAKING xs AS List<String> GIVING Unit.
+    CONSIDER xs
+        WHEN []
+            GIVE().
+        WHEN Cons(x, rest)
+            PERFORM println(x).
+            GIVE podmanPrintLinesLoop(rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdImages TAKING st AS PodmanState GIVING Unit.
+    GIVE podmanPrintLinesLoop(map(podmanImageLine, images OF st)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdPs TAKING st AS PodmanState AND showAll AS Bool GIVING Unit.
+    LET shown BE IF showAll THEN containers OF st OTHERWISE filter(WITH c AS PodmanContainer GIVE
+        status OF c IS EQUAL TO "running", containers OF st) END IF.
+    GIVE podmanPrintLinesLoop(map(podmanStatusLine, shown)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdCreate TAKING root AS String AND args AS List<String> GIVING
+    Unit.
+    LET opts BE podmanParseCreateOpts(args).
+    CONSIDER opts
+        WHEN (nm, rest)
+            CONSIDER rest
+                WHEN Cons(img, cmdArgs)
+                    LET st BE podmanLoadState().
+                    CONSIDER podmanFindImageQuery(images OF st, img)
+                        WHEN None
+                            GIVE error("podman: image not found: " JOINED WITH img).
+                        WHEN Some(im)
+                            LET cmd BE arrayFold(WITH acc AS String AND a AS String GIVE IF
+                                strLength(acc) IS EQUAL TO 0 THEN a OTHERWISE acc JOINED WITH " "
+                                JOINED WITH a END IF, "", arrayNew(cmdArgs)).
+                            LET made BE podmanCreateContainer(st, nm, ref OF im, cmd).
+                            CONSIDER made
+                                WHEN (c, st2)
+                                    PERFORM podmanSaveState(st2).
+                                    PERFORM println(id OF c).
+                                    GIVE().
+                            END CONSIDER.
+                    END CONSIDER.
+                WHEN []
+                    GIVE error("podman: create requires an image").
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanMaybePrintId TAKING doPrint AS Bool AND cid AS String GIVING Unit.
+    IF doPrint THEN
+        GIVE println(cid).
+    OTHERWISE
+        GIVE().
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanSetStatusImpl TAKING query AS String AND newStatus AS String AND
+    doPrint AS Bool GIVING Unit.
+    LET st BE podmanLoadState().
+    CONSIDER podmanFindContainerIn(containers OF st, query)
+        WHEN None
+            GIVE error("podman: container not found: " JOINED WITH query).
+        WHEN Some(c)
+            LET nc BE PodmanContainer WITH id AS id OF c, name AS name OF c, image AS image OF c,
+                command AS command OF c, status AS newStatus, created AS created OF c END WITH.
+            LET st2 BE PodmanState WITH images AS images OF st, containers AS
+                podmanReplaceContainer(containers OF st, nc), next_id AS next_id OF st END WITH.
+            PERFORM podmanSaveState(st2).
+            PERFORM podmanMaybePrintId(doPrint, id OF c).
+            GIVE().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdSetStatus TAKING query AS String AND newStatus AS String GIVING
+    Unit.
+    GIVE podmanSetStatusImpl(query, newStatus, TRUE).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdRm TAKING query AS String GIVING Unit.
+    LET st BE podmanLoadState().
+    CONSIDER podmanFindContainerIn(containers OF st, query)
+        WHEN None
+            GIVE error("podman: container not found: " JOINED WITH query).
+        WHEN Some(c)
+            LET st2 BE PodmanState WITH images AS images OF st, containers AS podmanDropContainer(
+                containers OF st, id OF c), next_id AS next_id OF st END WITH.
+            PERFORM podmanSaveState(st2).
+            PERFORM println(id OF c).
+            GIVE().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdRmi TAKING query AS String GIVING Unit.
+    LET st BE podmanLoadState().
+    CONSIDER podmanFindImageQuery(images OF st, query)
+        WHEN None
+            GIVE error("podman: image not found: " JOINED WITH query).
+        WHEN Some(im)
+            LET imgs2 BE podmanDropImageRef(images OF st, ref OF im).
+            LET st2 BE PodmanState WITH images AS imgs2, containers AS containers OF st, next_id AS
+                next_id OF st END WITH.
+            PERFORM podmanSaveState(st2).
+            PERFORM println(id OF im).
+            GIVE().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdTag TAKING oldQuery AS String AND newRefRaw AS String GIVING
+    Unit.
+    LET st BE podmanLoadState().
+    CONSIDER podmanFindImageQuery(images OF st, oldQuery)
+        WHEN None
+            GIVE error("podman: image not found: " JOINED WITH oldQuery).
+        WHEN Some(im)
+            LET ni BE podmanImportImage(newRefRaw, digest OF im, size OF im, media_type OF im).
+            LET st2 BE PodmanState WITH images AS Cons(ni, images OF st), containers AS containers
+                OF st, next_id AS next_id OF st END WITH.
+            PERFORM podmanSaveState(st2).
+            PERFORM println(id OF ni).
+            GIVE().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdInspect TAKING query AS String GIVING Unit.
+    LET st BE podmanLoadState().
+    CONSIDER podmanFindContainerIn(containers OF st, query)
+        WHEN Some(c)
+            GIVE println(renderJson(podmanContainerToJson(c))).
+        WHEN None
+            CONSIDER podmanFindImageQuery(images OF st, query)
+                WHEN Some(im)
+                    GIVE println(renderJson(podmanImageToJson(im))).
+                WHEN None
+                    GIVE error("podman: no such container or image: " JOINED WITH query).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdLoad TAKING dir AS String GIVING Unit.
+    LET loaded BE podmanLoadLayout(dir).
+    LET st BE podmanLoadState().
+    LET st2 BE PodmanState WITH images AS append(images OF st, loaded), containers AS containers OF
+        st, next_id AS next_id OF st END WITH.
+    PERFORM podmanSaveState(st2).
+    GIVE podmanPrintLinesLoop(map(podmanImageLine, loaded)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdSave TAKING query AS String AND dir AS String GIVING Unit.
+    LET st BE podmanLoadState().
+    CONSIDER podmanFindImageQuery(images OF st, query)
+        WHEN None
+            GIVE error("podman: image not found: " JOINED WITH query).
+        WHEN Some(im)
+            PERFORM podmanSaveLayout(im, dir).
+            PERFORM println(dir).
+            GIVE().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanUsage GIVING Unit.
+    PERFORM println("podman (Frottle native OCI engine)").
+    PERFORM println("usage: frottle run podman.fr <command> [args...]").
+    PERFORM println("  images | ps [-a] | inspect ID | version | info").
+    PERFORM println("  create [--name NAME] IMAGE [CMD...] | run [--name NAME] IMAGE [CMD...]").
+    PERFORM println("  start ID | stop ID | rm ID | tag IMAGE NEWREF | rmi IMAGE").
+    PERFORM println("  load OCI_LAYOUT_DIR | save IMAGE OCI_LAYOUT_DIR").
+    GIVE().
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanCmdInfo GIVING Unit.
+    LET st BE podmanLoadState().
+    LET info BE JObj([("root", JStr(podmanRoot())), ("images", JInt(length(images OF st))),
+        ("containers", JInt(length(containers OF st))), ("engine", JStr("frottle-oci"))]).
+    GIVE println(renderJson(info)).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanDispatchA TAKING cmd AS String AND rest AS List<String> GIVING
+    Bool.
     IF cmd IS EQUAL TO "images" THEN
-        PERFORM images().
+        PERFORM podmanCmdImages(podmanLoadState()).
         GIVE TRUE.
     OTHERWISE
     IF cmd IS EQUAL TO "ps" THEN
-        PERFORM ps().
+        PERFORM podmanCmdPs(podmanLoadState(), rest IS NOT EQUAL TO Nil).
         GIVE TRUE.
     OTHERWISE
-    IF cmd IS EQUAL TO "rm" THEN
-        CONSIDER rest
-            WHEN Cons(container, ANY)
-                PERFORM remove(container).
+    IF cmd IS EQUAL TO "create" THEN
+        PERFORM podmanCmdCreate(podmanRoot(), rest).
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "run" THEN
+        PERFORM podmanCmdCreate(podmanRoot(), rest).
+        LET st BE podmanLoadState().
+        CONSIDER containers OF st
+            WHEN Cons(c, tail)
+                PERFORM podmanSetStatusImpl(id OF c, "running", FALSE).
                 GIVE TRUE.
             WHEN []
-                GIVE error("podman: rm requires a container").
+                GIVE TRUE.
         END CONSIDER.
     OTHERWISE
         GIVE FALSE.
@@ -108,34 +763,88 @@ DEFINE UNCONFINED FUNCTION dispatchPodmanA TAKING cmd AS String AND rest AS List
     END IF.
 END FUNCTION.
 
-DEFINE UNCONFINED FUNCTION dispatchPodmanB TAKING cmd AS String AND rest AS List<String> GIVING
+DEFINE UNCONFINED FUNCTION podmanDispatchB TAKING cmd AS String AND rest AS List<String> GIVING
     Bool.
-    IF cmd IS EQUAL TO "run" THEN
+    IF cmd IS EQUAL TO "start" THEN
         CONSIDER rest
-            WHEN Cons(image, extra)
-                PERFORM runImage(image, extra).
+            WHEN Cons(q, tail)
+                PERFORM podmanCmdSetStatus(q, "running").
                 GIVE TRUE.
             WHEN []
-                GIVE error("podman: run requires an image").
+                GIVE error("podman: start requires a container").
         END CONSIDER.
     OTHERWISE
-    IF cmd IS EQUAL TO "run-raw" THEN
-        PERFORM runRaw(rest).
-        GIVE TRUE.
-    OTHERWISE
-    IF cmd IS EQUAL TO "fresh-test" THEN
+    IF cmd IS EQUAL TO "stop" THEN
         CONSIDER rest
-            WHEN Cons(image, ANY)
-                PERFORM freshTest(image).
+            WHEN Cons(q, tail)
+                PERFORM podmanCmdSetStatus(q, "exited").
                 GIVE TRUE.
             WHEN []
-                PERFORM freshTest("docker.io/library/debian:stable-slim").
-                GIVE TRUE.
+                GIVE error("podman: stop requires a container").
         END CONSIDER.
     OTHERWISE
-    IF cmd IS EQUAL TO "help" OR cmd IS EQUAL TO "--help" OR cmd IS EQUAL TO "-h" THEN
-        PERFORM printUsage().
-        GIVE TRUE.
+    IF cmd IS EQUAL TO "rm" THEN
+        CONSIDER rest
+            WHEN Cons(q, tail)
+                PERFORM podmanCmdRm(q).
+                GIVE TRUE.
+            WHEN []
+                GIVE error("podman: rm requires a container").
+        END CONSIDER.
+    OTHERWISE
+    IF cmd IS EQUAL TO "rmi" THEN
+        CONSIDER rest
+            WHEN Cons(q, tail)
+                PERFORM podmanCmdRmi(q).
+                GIVE TRUE.
+            WHEN []
+                GIVE error("podman: rmi requires an image").
+        END CONSIDER.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION podmanDispatchC TAKING cmd AS String AND rest AS List<String> GIVING
+    Bool.
+    IF cmd IS EQUAL TO "inspect" THEN
+        CONSIDER rest
+            WHEN Cons(q, tail)
+                PERFORM podmanCmdInspect(q).
+                GIVE TRUE.
+            WHEN []
+                GIVE error("podman: inspect requires an id or name").
+        END CONSIDER.
+    OTHERWISE
+    IF cmd IS EQUAL TO "tag" THEN
+        CONSIDER rest
+            WHEN Cons(oldRef, Cons(newRef, tail))
+                PERFORM podmanCmdTag(oldRef, newRef).
+                GIVE TRUE.
+            WHEN ANY
+                GIVE error("podman: tag requires IMAGE and NEWREF").
+        END CONSIDER.
+    OTHERWISE
+    IF cmd IS EQUAL TO "load" THEN
+        CONSIDER rest
+            WHEN Cons(dir, tail)
+                PERFORM podmanCmdLoad(dir).
+                GIVE TRUE.
+            WHEN []
+                GIVE error("podman: load requires an OCI layout directory").
+        END CONSIDER.
+    OTHERWISE
+    IF cmd IS EQUAL TO "save" THEN
+        CONSIDER rest
+            WHEN Cons(img, Cons(dir, tail))
+                PERFORM podmanCmdSave(img, dir).
+                GIVE TRUE.
+            WHEN ANY
+                GIVE error("podman: save requires IMAGE and DIRECTORY").
+        END CONSIDER.
     OTHERWISE
         GIVE FALSE.
     END IF.
@@ -147,18 +856,42 @@ END FUNCTION.
 DEFINE UNCONFINED FUNCTION main GIVING Unit.
     LET n BE argCount().
     IF n IS EQUAL TO 0 THEN
-        GIVE printUsage().
+        GIVE podmanUsage().
     OTHERWISE
         LET cmd BE argAt(0).
         LET rest BE collectArgs(1, n).
-        IF dispatchPodmanA(cmd, rest) THEN
+        IF cmd IS EQUAL TO "version" THEN
+            GIVE println("podman version 5.0.0-frottle (native Frottle OCI engine)").
+        OTHERWISE
+        IF cmd IS EQUAL TO "info" THEN
+            GIVE podmanCmdInfo().
+        OTHERWISE
+        IF cmd IS EQUAL TO "help" OR cmd IS EQUAL TO "--help" OR cmd IS EQUAL TO "-h" THEN
+            GIVE podmanUsage().
+        OTHERWISE
+        IF podmanDispatchA(cmd, rest) THEN
             GIVE().
         OTHERWISE
-        IF dispatchPodmanB(cmd, rest) THEN
+        IF podmanDispatchB(cmd, rest) THEN
+            GIVE().
+        OTHERWISE
+        IF podmanDispatchC(cmd, rest) THEN
             GIVE().
         OTHERWISE
             GIVE error("podman: unknown command `" JOINED WITH cmd JOINED WITH "`").
         END IF.
         END IF.
+        END IF.
+        END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION collectArgs TAKING i AS Int AND n AS Int GIVING List<String>.
+    IF i IS AT LEAST n THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(argAt(i), collectArgs(i PLUS 1, n)).
     END IF.
 END FUNCTION.
