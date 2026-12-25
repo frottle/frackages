@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// cloudflare - token resolution, traffic formatting, and stats response parsing.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. cloudflare.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION cloudflareAccountTag GIVING String.
+    GIVE "c1d255de08d7549757bfb58115bb5a86".
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareAccountTagFrom TAKING envValue AS Option<String> GIVING String.
+    CONSIDER envValue
+        WHEN Some(v)
+            IF strLength(v) IS GREATER THAN 0 THEN
+                GIVE v.
+            OTHERWISE
+                GIVE cloudflareAccountTag().
+            END IF.
+        WHEN None
+            GIVE cloudflareAccountTag().
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareCacheTtl GIVING Int.
+    GIVE 600.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareRetryAfter GIVING Int.
+    GIVE 300.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareTrimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, 0, 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE cloudflareTrimLeft(strSlice(s, 1, strLength(s))).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareTrimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, n MINUS 1, n).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE cloudflareTrimRight(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareTrim TAKING s AS String GIVING String.
+    GIVE cloudflareTrimRight(cloudflareTrimLeft(s)).
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareStripChar TAKING s AS String AND ch AS String GIVING String.
+    GIVE cloudflareStripCharRight(cloudflareStripCharLeft(s, ch), ch).
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareStripCharLeft TAKING s AS String AND ch AS String GIVING String.
+    IF strLength(s) IS GREATER THAN 0 AND strSlice(s, 0, 1) IS EQUAL TO ch THEN
+        GIVE cloudflareStripCharLeft(strSlice(s, 1, strLength(s)), ch).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareStripCharRight TAKING s AS String AND ch AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS GREATER THAN 0 AND strSlice(s, n MINUS 1, n) IS EQUAL TO ch THEN
+        GIVE cloudflareStripCharRight(strSlice(s, 0, n MINUS 1), ch).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareStripQuotes TAKING s AS String GIVING String.
+    GIVE cloudflareStripChar(cloudflareStripChar(s, charFromCode(34)), charFromCode(39)).
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareTokenPrefixes GIVING List<String>.
+    GIVE ["cloudflare_token=", "CLOUDFLARE_ANALYTICS_TOKEN=", "CLOUDFLARE_TOKEN=",
+        "CLOUDFLARE_API_TOKEN="].
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareDotEnvLine TAKING line AS String GIVING Option<String>.
+    CONSIDER cloudflareTokenPrefixes()
+        WHEN []
+            GIVE None.
+        WHEN Cons(prefix, rest)
+            IF strStartsWith(line, prefix) THEN
+                GIVE Some(cloudflareStripQuotes(cloudflareTrim(strSlice(line, strLength(prefix),
+                    strLength(line))))).
+            OTHERWISE
+                GIVE cloudflareDotEnvRest(line, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareDotEnvRest TAKING line AS String AND prefixes AS List<String> GIVING
+    Option<String>.
+    CONSIDER prefixes
+        WHEN []
+            GIVE None.
+        WHEN Cons(prefix, rest)
+            IF strStartsWith(line, prefix) THEN
+                GIVE Some(cloudflareStripQuotes(cloudflareTrim(strSlice(line, strLength(prefix),
+                    strLength(line))))).
+            OTHERWISE
+                GIVE cloudflareDotEnvRest(line, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareDotEnvValue TAKING text AS String GIVING Option<String>.
+    CONSIDER cloudflareDotEnvLines(splitLines(text))
+        WHEN Some(v)
+            GIVE Some(v).
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareDotEnvLines TAKING lines AS List<String> GIVING Option<String>.
+    CONSIDER lines
+        WHEN []
+            GIVE None.
+        WHEN Cons(raw, rest)
+            LET line BE cloudflareTrim(raw).
+            IF strLength(line) IS EQUAL TO 0 OR strStartsWith(line, "#") THEN
+                GIVE cloudflareDotEnvLines(rest).
+            OTHERWISE
+                CONSIDER cloudflareDotEnvLine(line)
+                    WHEN Some(v)
+                        GIVE Some(v).
+                    WHEN None
+                        GIVE cloudflareDotEnvLines(rest).
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareNonEmpty TAKING value AS Option<String> GIVING Option<String>.
+    CONSIDER value
+        WHEN None
+            GIVE None.
+        WHEN Some(s)
+            IF strLength(s) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some(s).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareGetTokenPure TAKING envAnalytics AS Option<String> AND envApi AS
+    Option<String> AND envToken AS Option<String> AND dotEnvText AS Option<String> GIVING
+    Option<String>.
+    CONSIDER cloudflareNonEmpty(envAnalytics)
+        WHEN Some(t)
+            GIVE Some(t).
+        WHEN None
+            CONSIDER dotEnvText
+                WHEN Some(text)
+                    CONSIDER cloudflareDotEnvValue(text)
+                        WHEN Some(t)
+                            IF strLength(t) IS GREATER THAN 0 THEN
+                                GIVE Some(t).
+                            OTHERWISE
+                                GIVE cloudflareGenericToken(envApi, envToken).
+                            END IF.
+                        WHEN None
+                            GIVE cloudflareGenericToken(envApi, envToken).
+                    END CONSIDER.
+                WHEN None
+                    GIVE cloudflareGenericToken(envApi, envToken).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareGenericToken TAKING envApi AS Option<String> AND envToken AS
+    Option<String> GIVING Option<String>.
+    CONSIDER cloudflareNonEmpty(envApi)
+        WHEN Some(t)
+            GIVE Some(t).
+        WHEN None
+            GIVE cloudflareNonEmpty(envToken).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION cloudflareEnvOption TAKING name AS String GIVING Option<String>.
+    LET value BE envVar(name).
+    IF strLength(value) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(value).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION cloudflareGetToken TAKING projectRoot AS String GIVING Option<String>.
+    LET envAnalytics BE cloudflareEnvOption("CLOUDFLARE_ANALYTICS_TOKEN").
+    LET envApi BE cloudflareEnvOption("CLOUDFLARE_API_TOKEN").
+    LET envToken BE cloudflareEnvOption("CLOUDFLARE_TOKEN").
+    LET envPath BE projectRoot JOINED WITH "/.env".
+    LET dotText BE IF pathExists(envPath) THEN Some(readFile(envPath)) OTHERWISE None END IF.
+    GIVE cloudflareGetTokenPure(envAnalytics, envApi, envToken, dotText).
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareGroupThousandsLoop TAKING s AS String AND i AS Int AND acc AS String
+    GIVING String.
+    LET n BE strLength(s).
+    IF i IS AT LEAST n THEN
+        GIVE acc.
+    OTHERWISE
+        LET remaining BE n MINUS i.
+        LET piece BE strSlice(s, i, i PLUS 1).
+        IF remaining MODULO 3 IS EQUAL TO 0 AND strLength(acc) IS GREATER THAN 0 THEN
+            GIVE cloudflareGroupThousandsLoop(s, i PLUS 1, acc JOINED WITH " " JOINED WITH piece).
+        OTHERWISE
+            GIVE cloudflareGroupThousandsLoop(s, i PLUS 1, acc JOINED WITH piece).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareGroupThousands TAKING s AS String GIVING String.
+    GIVE cloudflareGroupThousandsLoop(s, 0, "").
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareScaled TAKING n AS Int AND divisor AS Int AND suffix AS String GIVING
+    String.
+    LET tenths BE floatToInt((intToFloat(n) DIVIDED BY intToFloat(divisor)) TIMES 10.0 PLUS 0.5).
+    LET whole BE tenths DIVIDED BY 10.
+    LET frac BE tenths MODULO 10.
+    IF frac IS EQUAL TO 0 THEN
+        GIVE intToStr(whole) JOINED WITH suffix.
+    OTHERWISE
+        GIVE intToStr(whole) JOINED WITH "," JOINED WITH intToStr(frac) JOINED WITH suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareFormatCount TAKING n AS Int GIVING String.
+    IF n IS AT LEAST 1000000 THEN
+        GIVE cloudflareScaled(n, 1000000, "M").
+    OTHERWISE
+    IF n IS AT LEAST 10000 THEN
+        GIVE cloudflareScaled(n, 1000, "k").
+    OTHERWISE
+    IF n IS AT LEAST 1000 THEN
+        GIVE cloudflareScaled(n, 1000, "k").
+    OTHERWISE
+        GIVE cloudflareGroupThousands(intToStr(n)).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareJInt TAKING v AS JValue AND key AS String GIVING Int.
+    CONSIDER getField(v, key)
+        WHEN Some(JInt(n))
+            GIVE n.
+        WHEN Some(JNum(f))
+            GIVE floatToInt(f).
+        WHEN ANY
+            GIVE 0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareJStr TAKING v AS JValue AND key AS String GIVING String.
+    CONSIDER getField(v, key)
+        WHEN Some(JStr(s))
+            GIVE s.
+        WHEN ANY
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareJArr TAKING v AS JValue AND key AS String GIVING List<JValue>.
+    CONSIDER getField(v, key)
+        WHEN Some(JArr(items))
+            GIVE items.
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareJObjOrEmpty TAKING v AS JValue AND key AS String GIVING JValue.
+    CONSIDER getField(v, key)
+        WHEN Some(JObj(fields))
+            GIVE JObj(fields).
+        WHEN ANY
+            GIVE JObj(Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflarePlGroups TAKING groups AS List<JValue> GIVING List<JValue>.
+    GIVE filter(WITH g AS JValue GIVE cloudflareJStr(cloudflareJObjOrEmpty(g, "dimensions"),
+        "clientCountryName") IS EQUAL TO "PL", groups).
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareSumField TAKING groups AS List<JValue> AND field AS String GIVING Int.
+    GIVE arrayFold(WITH acc AS Int AND g AS JValue GIVE acc PLUS cloudflareJInt(
+        cloudflareJObjOrEmpty(g, "sum"), field), 0, arrayNew(groups)).
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareTotalsJson TAKING groups AS List<JValue> GIVING JValue.
+    GIVE JObj([("requests", JInt(cloudflareSumField(groups, "requests"))), ("pageViews",
+        JInt(cloudflareSumField(groups, "pageViews"))), ("visits", JInt(cloudflareSumField(groups,
+        "visits"))), ("bytes", JInt(cloudflareSumField(groups, "bytes")))]).
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareFallbackHourlyJson GIVING List<JValue>.
+    GIVE map(WITH h AS (String, Int, Int) GIVE JObj([("hour", JStr(ITEM 0 OF h)), ("requests",
+        JInt(ITEM 1 OF h)), ("visits", JInt(ITEM 2 OF h))]), cloudflareFallbackHourlyPl()).
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareHourlyPairs TAKING groups AS List<JValue> AND acc AS List<(String,
+    JValue)> GIVING List<(String, JValue)>.
+    CONSIDER groups
+        WHEN []
+            GIVE acc.
+        WHEN Cons(g, rest)
+            LET dims BE cloudflareJObjOrEmpty(g, "dimensions").
+            LET stamp BE cloudflareJStr(dims, "datetimeHour").
+            LET hour BE IF strLength(stamp) IS AT LEAST 16 THEN strSlice(stamp, 11, 16) OTHERWISE
+                stamp END IF.
+            LET sums BE cloudflareJObjOrEmpty(g, "sum").
+            LET obj BE JObj([("hour", JStr(hour)), ("requests", JInt(cloudflareJInt(sums,
+                "requests"))), ("visits", JInt(cloudflareJInt(sums, "visits")))]).
+            GIVE cloudflareHourlyPairs(rest, Cons((stamp, obj), acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflarePairLess TAKING a AS (String, JValue) AND b AS (String, JValue)
+    GIVING Bool.
+    GIVE cloudflareStrLess(ITEM 0 OF a, ITEM 0 OF b).
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareStrLessLoop TAKING a AS List<String> AND b AS List<String> GIVING Bool.
+    CONSIDER a
+        WHEN []
+            GIVE NOT (length(b) IS EQUAL TO 0).
+        WHEN Cons(x, xs)
+            CONSIDER b
+                WHEN []
+                    GIVE FALSE.
+                WHEN Cons(y, ys)
+                    IF charCode(x) IS LESS THAN charCode(y) THEN
+                        GIVE TRUE.
+                    OTHERWISE
+                    IF charCode(x) IS GREATER THAN charCode(y) THEN
+                        GIVE FALSE.
+                    OTHERWISE
+                        GIVE cloudflareStrLessLoop(xs, ys).
+                    END IF.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareStrLess TAKING a AS String AND b AS String GIVING Bool.
+    GIVE cloudflareStrLessLoop(strChars(a), strChars(b)).
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareInsertPair TAKING acc AS List<(String, JValue)> AND item AS (String,
+    JValue) GIVING List<(String, JValue)>.
+    CONSIDER acc
+        WHEN []
+            GIVE [item].
+        WHEN Cons(x, rest)
+            IF cloudflarePairLess(item, x) THEN
+                GIVE Cons(item, acc).
+            OTHERWISE
+                GIVE Cons(x, cloudflareInsertPair(rest, item)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareSortPairsLoop TAKING pairs AS List<(String, JValue)> AND acc AS
+    List<(String, JValue)> GIVING List<(String, JValue)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(p, rest)
+            GIVE cloudflareSortPairsLoop(rest, cloudflareInsertPair(acc, p)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareHourlyJson TAKING groups AS List<JValue> GIVING List<JValue>.
+    CONSIDER groups
+        WHEN []
+            GIVE cloudflareFallbackHourlyJson().
+        WHEN Cons(first, rest)
+            LET pairs BE cloudflareSortPairsLoop(cloudflareHourlyPairs(groups, Nil), Nil).
+            GIVE map(WITH p AS (String, JValue) GIVE ITEM 1 OF p, pairs).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareParseStats TAKING raw AS JValue AND updatedAt AS String GIVING
+    Option<JValue>.
+    LET data BE cloudflareJObjOrEmpty(raw, "data").
+    LET viewer BE cloudflareJObjOrEmpty(data, "viewer").
+    CONSIDER cloudflareJArr(viewer, "accounts")
+        WHEN []
+            GIVE None.
+        WHEN Cons(account, rest)
+            LET groups30 BE cloudflareJArr(account, "overview30d").
+            LET trend24 BE cloudflareJArr(account, "trend24h").
+            LET plGroups BE cloudflarePlGroups(groups30).
+            LET plHourly BE cloudflarePlGroups(trend24).
+            LET hourly BE cloudflareHourlyJson(plHourly).
+            GIVE Some(JObj([("ok", JBool(TRUE)), ("period", JStr("30d")), ("updated_at", JStr(
+                updatedAt)), ("pl", cloudflareTotalsJson(plGroups)), ("total",
+                cloudflareTotalsJson(groups30)), ("hourly_pl", JArr(hourly))])).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION cloudflareFallbackHourlyPl GIVING List<(String, Int, Int)>.
+    GIVE [
+        ("08:00", 7, 2),
+        ("09:00", 86, 5),
+        ("10:00", 64, 4),
+        ("11:00", 49, 2),
+        ("12:00", 41, 3),
+        ("13:00", 38, 5),
+        ("14:00", 59, 6),
+        ("15:00", 55, 10),
+        ("16:00", 60, 6),
+        ("17:00", 52, 9),
+        ("18:00", 109, 9),
+        ("19:00", 15, 1),
+        ("20:00", 14, 2),
+        ("21:00", 18, 3),
+        ("22:00", 25, 1),
+        ("23:00", 19, 6),
+        ("00:00", 12, 1),
+        ("01:00", 8, 1),
+        ("02:00", 5, 2),
+        ("03:00", 4, 1),
+        ("04:00", 32, 4),
+        ("05:00", 18, 2),
+        ("06:00", 50, 5),
+        ("07:00", 49, 8)
+    ].
+END FUNCTION.

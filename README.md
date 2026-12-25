@@ -131,6 +131,7 @@ Container tooling:
 - `config` - shared corpus paths, public site constants, typo/OCR tuning defaults, and env overrides
 - `aggs` - Elasticsearch-style aggregation validation, SQL condition building, and in-memory terms/stats/histogram/range/percentile/filter buckets
 - `biologhelp_import` - link corpus questions and subpoints to biologhelp.pl task pages without copying content
+- `cloudflare` - Cloudflare analytics token resolution, fallback hourly traffic data, count formatting, and GraphQL stats parsing
 
 ## Install
 

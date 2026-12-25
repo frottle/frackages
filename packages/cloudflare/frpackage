@@ -1,0 +1,6 @@
+name: cloudflare
+license: AGPL-3.0-or-later
+entry: cloudflare.fr
+sources: cloudflare.fr
+deps: json
+description: Cloudflare analytics token resolution, traffic formatting, fallback data, and stats parsing
