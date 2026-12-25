@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// rerank - explainable local reranker over normalized text and metadata.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. rerank.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD RerankRow WITH
+    id AS String,
+    rank AS Float,
+    text_norm AS String,
+    meta_norm AS String,
+    quality AS Bool
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION rerankWeights GIVING List<(String, Float)>.
+    GIVE [("base", 1.0), ("coverage", 0.8), ("anchor", 1.0), ("meta", 0.3), ("phrase", 0.8),
+        ("length", 0.05), ("quality", 0.05), ("excerpt", 0.5)].
+END FUNCTION.
+
+DEFINE FUNCTION rerankWeight TAKING key AS String GIVING Float.
+    CONSIDER rerankWeights()
+        WHEN []
+            GIVE 0.0.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE v.
+            OTHERWISE
+                GIVE rerankWeightFrom(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION rerankWeightFrom TAKING pairs AS List<(String, Float)> AND key AS String GIVING
+    Float.
+    CONSIDER pairs
+        WHEN []
+            GIVE 0.0.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE v.
+            OTHERWISE
+                GIVE rerankWeightFrom(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION rerankFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF strLength(needle) IS EQUAL TO 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE rerankFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION rerankContainsSpaceToken TAKING text AS String AND token AS String GIVING Bool.
+    GIVE rerankFindSub(" " JOINED WITH text JOINED WITH " ", " " JOINED WITH token, 0) IS AT
+        LEAST 0.
+END FUNCTION.
+
+DEFINE FUNCTION rerankPrefixHitsLoop TAKING tokens AS List<String> AND text AS String AND count
+    AS Int GIVING Int.
+    CONSIDER tokens
+        WHEN []
+            GIVE count.
+        WHEN Cons(t, rest)
+            IF rerankContainsSpaceToken(text, t) THEN
+                GIVE rerankPrefixHitsLoop(rest, text, count PLUS 1).
+            OTHERWISE
+                GIVE rerankPrefixHitsLoop(rest, text, count).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION rerankPrefixHits TAKING tokens AS List<String> AND text AS String GIVING Int.
+    IF length(tokens) IS EQUAL TO 0 OR strLength(text) IS EQUAL TO 0 THEN
+        GIVE 0.
+    OTHERWISE
+        GIVE rerankPrefixHitsLoop(tokens, text, 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION rerankBigramMatch TAKING tokens AS List<String> AND text AS String GIVING Bool.
+    CONSIDER tokens
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(a, rest)
+            CONSIDER rest
+                WHEN Cons(b, r2)
+                    IF rerankFindSub(text, a JOINED WITH " " JOINED WITH b, 0) IS AT LEAST 0 THEN
+                        GIVE TRUE.
+                    OTHERWISE
+                        GIVE rerankBigramMatch(rest, text).
+                    END IF.
+                WHEN []
+                    GIVE FALSE.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION rerankJoinTokensLoop TAKING tokens AS List<String> AND acc AS String GIVING String.
+    CONSIDER tokens
+        WHEN []
+            GIVE acc.
+        WHEN Cons(t, rest)
+            GIVE rerankJoinTokensLoop(rest, IF strLength(acc) IS EQUAL TO 0 THEN t OTHERWISE acc
+                JOINED WITH " " JOINED WITH t END IF).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION rerankJoinTokens TAKING tokens AS List<String> GIVING String.
+    GIVE rerankJoinTokensLoop(tokens, "").
+END FUNCTION.
+
+DEFINE FUNCTION rerankHasExcerpt TAKING text AS String GIVING Bool.
+    IF strLength(text) IS AT LEAST 800 THEN
+        GIVE TRUE.
+    OTHERWISE
+    IF strLength(text) IS AT LEAST 300 AND (strContains(text, "\"") OR strContains(text, "-") OR
+        strContains(text, "fragment") OR strContains(text, "akapit") OR strContains(text, "tekst"))
+        THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION rerankMaxRank TAKING rows AS List<RerankRow> GIVING Float.
+    GIVE rerankMaxRankLoop(rows, 0.0).
+END FUNCTION.
+
+DEFINE FUNCTION rerankMaxRankLoop TAKING rows AS List<RerankRow> AND acc AS Float GIVING Float.
+    CONSIDER rows
+        WHEN []
+            GIVE acc.
+        WHEN Cons(r, rest)
+            GIVE rerankMaxRankLoop(rest, IF rank OF r IS GREATER THAN acc THEN rank OF r OTHERWISE
+                acc END IF).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION rerankScoreRow TAKING r AS RerankRow AND tokens AS List<String> AND maxRank AS
+    Float GIVING (Float, List<(String, Float)>).
+    LET n BE intToFloat(length(tokens)).
+    LET text BE text_norm OF r.
+    LET meta BE meta_norm OF r.
+    LET coverage BE intToFloat(rerankPrefixHits(tokens, text)) DIVIDED BY n.
+    LET metaCov BE intToFloat(rerankPrefixHits(tokens, meta)) DIVIDED BY n.
+    LET phrase BE rerankJoinTokens(tokens).
+    LET hasPhrase BE IF rerankFindSub(text, phrase, 0) IS AT LEAST 0 THEN 1.0 OTHERWISE IF
+        length(tokens) IS AT LEAST 2 AND rerankBigramMatch(tokens, text) THEN 0.5 OTHERWISE 0.0
+        END IF END IF.
+    LET excerptFlag BE IF rerankHasExcerpt(text) THEN 1.0 OTHERWISE 0.0 END IF.
+    LET lengthPenalty BE IF excerptFlag IS GREATER THAN 0.0 THEN 1.0 OTHERWISE 1.0 DIVIDED BY (1.0
+        PLUS intToFloat(strLength(text)) DIVIDED BY 2000.0) END IF.
+    LET qualityFlag BE IF quality OF r THEN 1.0 OTHERWISE 0.0 END IF.
+    LET maxR BE IF maxRank IS EQUAL TO 0.0 THEN 1.0 OTHERWISE maxRank END IF.
+    LET cBase BE rerankWeight("base") TIMES (rank OF r DIVIDED BY maxR).
+    LET cCov BE rerankWeight("coverage") TIMES coverage.
+    LET cAnchor BE 0.0.
+    LET cMeta BE rerankWeight("meta") TIMES metaCov.
+    LET cPhrase BE rerankWeight("phrase") TIMES hasPhrase.
+    LET cLength BE rerankWeight("length") TIMES lengthPenalty.
+    LET cQuality BE rerankWeight("quality") TIMES qualityFlag.
+    LET cExcerpt BE rerankWeight("excerpt") TIMES excerptFlag.
+    LET total BE cBase PLUS cCov PLUS cAnchor PLUS cMeta PLUS cPhrase PLUS cLength PLUS cQuality
+        PLUS cExcerpt.
+    LET contribs BE [("base", cBase), ("coverage", cCov), ("anchor", cAnchor), ("meta", cMeta),
+        ("phrase", cPhrase), ("length", cLength), ("quality", cQuality), ("excerpt", cExcerpt)].
+    GIVE (total, contribs).
+END FUNCTION.
+
+DEFINE RECORD RerankScored WITH
+    row AS RerankRow,
+    total AS Float,
+    contributions AS List<(String, Float)>
+END RECORD.
+
+DEFINE FUNCTION rerankScoreLoop TAKING rows AS List<RerankRow> AND tokens AS List<String> AND
+    maxRank AS Float AND acc AS List<RerankScored> GIVING List<RerankScored>.
+    CONSIDER rows
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(r, rest)
+            CONSIDER rerankScoreRow(r, tokens, maxRank)
+                WHEN (total, contribs)
+                    LET item BE RerankScored WITH row AS r, total AS total, contributions AS
+                        contribs END WITH.
+                    GIVE rerankScoreLoop(rest, tokens, maxRank, Cons(item, acc)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION rerankInsertScored TAKING item AS RerankScored AND sorted AS List<RerankScored>
+    GIVING List<RerankScored>.
+    CONSIDER sorted
+        WHEN []
+            GIVE [item].
+        WHEN Cons(s, rest)
+            IF total OF item IS GREATER THAN total OF s THEN
+                GIVE Cons(item, sorted).
+            OTHERWISE
+                GIVE Cons(s, rerankInsertScored(item, rest)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION rerankSortLoop TAKING scored AS List<RerankScored> AND acc AS List<RerankScored>
+    GIVING List<RerankScored>.
+    CONSIDER scored
+        WHEN []
+            GIVE acc.
+        WHEN Cons(s, rest)
+            GIVE rerankSortLoop(rest, rerankInsertScored(s, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION rerankTakeScored TAKING n AS Int AND xs AS List<RerankScored> GIVING
+    List<RerankScored>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, rerankTakeScored(n MINUS 1, rest)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION rerankScoredRows TAKING rows AS List<RerankRow> AND tokens AS List<String> AND
+    limit AS Int GIVING List<RerankScored>.
+    IF length(rows) IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+    IF length(tokens) IS EQUAL TO 0 THEN
+        LET zeroScored BE map(WITH r AS RerankRow GIVE RerankScored WITH row AS r, total AS 0.0,
+            contributions AS Nil END WITH, rows).
+        GIVE rerankTakeScored(limit, zeroScored).
+    OTHERWISE
+        LET maxRank BE rerankMaxRank(rows).
+        LET scored BE rerankScoreLoop(rows, tokens, maxRank, Nil).
+        GIVE rerankTakeScored(limit, rerankSortLoop(scored, Nil)).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION rerankRows TAKING rows AS List<RerankRow> AND tokens AS List<String> AND limit AS
+    Int GIVING List<RerankRow>.
+    GIVE map(WITH s AS RerankScored GIVE row OF s, rerankScoredRows(rows, tokens, limit)).
+END FUNCTION.
