@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// colorsys - RGB, HLS, HSV, and YIQ color-space conversions in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. colorsys.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION colorMod1 TAKING x AS Float GIVING Float.
+    IF x IS LESS THAN 0.0 THEN
+        GIVE colorMod1(x PLUS 1.0).
+    OTHERWISE
+    IF x IS AT LEAST 1.0 THEN
+        GIVE colorMod1(x MINUS 1.0).
+    OTHERWISE
+        GIVE x.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION colorMax2 TAKING a AS Float AND b AS Float GIVING Float.
+    IF a IS GREATER THAN b THEN
+        GIVE a.
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION colorMin2 TAKING a AS Float AND b AS Float GIVING Float.
+    IF a IS LESS THAN b THEN
+        GIVE a.
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION colorMax3 TAKING a AS Float AND b AS Float AND c AS Float GIVING Float.
+    GIVE colorMax2(colorMax2(a, b), c).
+END FUNCTION.
+
+DEFINE FUNCTION colorMin3 TAKING a AS Float AND b AS Float AND c AS Float GIVING Float.
+    GIVE colorMin2(colorMin2(a, b), c).
+END FUNCTION.
+
+DEFINE FUNCTION colorHue TAKING r AS Float AND g AS Float AND b AS Float AND maxc AS Float AND
+    rangec AS Float GIVING Float.
+    LET rc BE (maxc MINUS r) DIVIDED BY rangec.
+    LET gc BE (maxc MINUS g) DIVIDED BY rangec.
+    LET bc BE (maxc MINUS b) DIVIDED BY rangec.
+    LET h0 BE IF r IS EQUAL TO maxc THEN bc MINUS gc OTHERWISE IF g IS EQUAL TO maxc THEN 2.0
+        PLUS rc MINUS bc OTHERWISE 4.0 PLUS gc MINUS rc END IF END IF.
+    GIVE colorMod1(h0 DIVIDED BY 6.0).
+END FUNCTION.
+
+DEFINE FUNCTION rgbToHls TAKING r AS Float AND g AS Float AND b AS Float GIVING (Float, Float,
+    Float).
+    LET maxc BE colorMax3(r, g, b).
+    LET minc BE colorMin3(r, g, b).
+    LET sumc BE maxc PLUS minc.
+    LET rangec BE maxc MINUS minc.
+    LET l BE sumc DIVIDED BY 2.0.
+    IF rangec IS EQUAL TO 0.0 THEN
+        GIVE (0.0, l, 0.0).
+    OTHERWISE
+        LET s BE IF l IS AT MOST 0.5 THEN rangec DIVIDED BY sumc OTHERWISE rangec DIVIDED BY (2.0
+            MINUS sumc) END IF.
+        LET h BE colorHue(r, g, b, maxc, rangec).
+        GIVE (h, l, s).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION colorHlsV TAKING m1 AS Float AND m2 AS Float AND hue AS Float GIVING Float.
+    LET h BE colorMod1(hue).
+    IF h IS LESS THAN (1.0 DIVIDED BY 6.0) THEN
+        GIVE m1 PLUS (m2 MINUS m1) TIMES h TIMES 6.0.
+    OTHERWISE
+    IF h IS LESS THAN (1.0 DIVIDED BY 2.0) THEN
+        GIVE m2.
+    OTHERWISE
+    IF h IS LESS THAN (2.0 DIVIDED BY 3.0) THEN
+        GIVE m1 PLUS (m2 MINUS m1) TIMES ((2.0 DIVIDED BY 3.0) MINUS h) TIMES 6.0.
+    OTHERWISE
+        GIVE m1.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hlsToRgb TAKING h AS Float AND l AS Float AND s AS Float GIVING (Float, Float,
+    Float).
+    IF s IS EQUAL TO 0.0 THEN
+        GIVE (l, l, l).
+    OTHERWISE
+        LET m2 BE IF l IS AT MOST 0.5 THEN l TIMES (1.0 PLUS s) OTHERWISE l PLUS s MINUS l TIMES s
+            END IF.
+        LET m1 BE 2.0 TIMES l MINUS m2.
+        GIVE (colorHlsV(m1, m2, h PLUS (1.0 DIVIDED BY 3.0)), colorHlsV(m1, m2, h), colorHlsV(m1,
+            m2, h MINUS (1.0 DIVIDED BY 3.0))).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION rgbToHsv TAKING r AS Float AND g AS Float AND b AS Float GIVING (Float, Float,
+    Float).
+    LET maxc BE colorMax3(r, g, b).
+    LET minc BE colorMin3(r, g, b).
+    LET rangec BE maxc MINUS minc.
+    LET v BE maxc.
+    IF rangec IS EQUAL TO 0.0 THEN
+        GIVE (0.0, 0.0, v).
+    OTHERWISE
+        LET s BE IF maxc IS EQUAL TO 0.0 THEN 0.0 OTHERWISE rangec DIVIDED BY maxc END IF.
+        LET h BE colorHue(r, g, b, maxc, rangec).
+        GIVE (h, s, v).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hsvToRgb TAKING h AS Float AND s AS Float AND v AS Float GIVING (Float, Float,
+    Float).
+    IF s IS EQUAL TO 0.0 THEN
+        GIVE (v, v, v).
+    OTHERWISE
+        LET hh BE colorMod1(h) TIMES 6.0.
+        LET i BE floatToInt(hh).
+        LET f BE hh MINUS intToFloat(i).
+        LET p BE v TIMES (1.0 MINUS s).
+        LET q BE v TIMES (1.0 MINUS s TIMES f).
+        LET t BE v TIMES (1.0 MINUS s TIMES (1.0 MINUS f)).
+        IF i IS EQUAL TO 0 THEN
+            GIVE (v, t, p).
+        OTHERWISE
+        IF i IS EQUAL TO 1 THEN
+            GIVE (q, v, p).
+        OTHERWISE
+        IF i IS EQUAL TO 2 THEN
+            GIVE (p, v, t).
+        OTHERWISE
+        IF i IS EQUAL TO 3 THEN
+            GIVE (p, q, v).
+        OTHERWISE
+        IF i IS EQUAL TO 4 THEN
+            GIVE (t, p, v).
+        OTHERWISE
+            GIVE (v, p, q).
+        END IF.
+        END IF.
+        END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION colorClamp01 TAKING x AS Float GIVING Float.
+    IF x IS LESS THAN 0.0 THEN
+        GIVE 0.0.
+    OTHERWISE
+    IF x IS GREATER THAN 1.0 THEN
+        GIVE 1.0.
+    OTHERWISE
+        GIVE x.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION rgbToYiq TAKING r AS Float AND g AS Float AND b AS Float GIVING (Float, Float,
+    Float).
+    LET y BE 0.30 TIMES r PLUS 0.59 TIMES g PLUS 0.11 TIMES b.
+    LET i BE 0.60 TIMES r MINUS 0.28 TIMES g MINUS 0.32 TIMES b.
+    LET q BE 0.21 TIMES r MINUS 0.52 TIMES g PLUS 0.31 TIMES b.
+    GIVE (y, i, q).
+END FUNCTION.
+
+DEFINE FUNCTION yiqToRgb TAKING y AS Float AND i AS Float AND q AS Float GIVING (Float, Float,
+    Float).
+    LET r BE colorClamp01(y PLUS 0.948262 TIMES i PLUS 0.624013 TIMES q).
+    LET g BE colorClamp01(y MINUS 0.276066 TIMES i MINUS 0.639810 TIMES q).
+    LET b BE colorClamp01(y MINUS 1.105450 TIMES i PLUS 1.729860 TIMES q).
+    GIVE (r, g, b).
+END FUNCTION.
+
+DEFINE FUNCTION colorHexVal TAKING c AS String GIVING Int.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+        GIVE n MINUS 48.
+    OTHERWISE
+    IF n IS AT LEAST 65 AND n IS AT MOST 70 THEN
+        GIVE n MINUS 55.
+    OTHERWISE
+    IF n IS AT LEAST 97 AND n IS AT MOST 102 THEN
+        GIVE n MINUS 87.
+    OTHERWISE
+        GIVE NEGATIVE 1.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION colorHexByte TAKING s AS String AND i AS Int GIVING Int.
+    LET hi BE colorHexVal(strSlice(s, i, i PLUS 1)).
+    LET lo BE colorHexVal(strSlice(s, i PLUS 1, i PLUS 2)).
+    GIVE hi TIMES 16 PLUS lo.
+END FUNCTION.
+
+DEFINE FUNCTION colorHexToRgbInt TAKING raw AS String GIVING Option<(Int, Int, Int)>.
+    LET s BE IF strStartsWith(raw, "#") THEN strSlice(raw, 1, strLength(raw)) OTHERWISE raw END IF.
+    IF strLength(s) IS EQUAL TO 3 THEN
+        LET r0 BE colorHexVal(strSlice(s, 0, 1)).
+        LET g0 BE colorHexVal(strSlice(s, 1, 2)).
+        LET b0 BE colorHexVal(strSlice(s, 2, 3)).
+        IF r0 IS LESS THAN 0 OR g0 IS LESS THAN 0 OR b0 IS LESS THAN 0 THEN
+            GIVE None.
+        OTHERWISE
+            GIVE Some((r0 TIMES 17, g0 TIMES 17, b0 TIMES 17)).
+        END IF.
+    OTHERWISE
+    IF strLength(s) IS EQUAL TO 6 THEN
+        LET r0 BE colorHexByte(s, 0).
+        LET g0 BE colorHexByte(s, 2).
+        LET b0 BE colorHexByte(s, 4).
+        IF r0 IS LESS THAN 0 OR g0 IS LESS THAN 0 OR b0 IS LESS THAN 0 THEN
+            GIVE None.
+        OTHERWISE
+            GIVE Some((r0, g0, b0)).
+        END IF.
+    OTHERWISE
+        GIVE None.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION colorHexToRgb TAKING raw AS String GIVING Option<(Float, Float, Float)>.
+    CONSIDER colorHexToRgbInt(raw)
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (r, g, b)
+                    GIVE Some((intToFloat(r) DIVIDED BY 255.0, intToFloat(g) DIVIDED BY 255.0,
+                        intToFloat(b) DIVIDED BY 255.0)).
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION colorHexDigit TAKING n AS Int GIVING String.
+    GIVE strSlice("0123456789abcdef", n, n PLUS 1).
+END FUNCTION.
+
+DEFINE FUNCTION colorByteHex TAKING n AS Int GIVING String.
+    LET v BE colorClampInt(n, 0, 255).
+    GIVE colorHexDigit(v DIVIDED BY 16) JOINED WITH colorHexDigit(v MODULO 16).
+END FUNCTION.
+
+DEFINE FUNCTION colorClampInt TAKING n AS Int AND lo AS Int AND hi AS Int GIVING Int.
+    IF n IS LESS THAN lo THEN
+        GIVE lo.
+    OTHERWISE
+    IF n IS GREATER THAN hi THEN
+        GIVE hi.
+    OTHERWISE
+        GIVE n.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION colorRgbIntToHex TAKING r AS Int AND g AS Int AND b AS Int GIVING String.
+    GIVE "#" JOINED WITH colorByteHex(r) JOINED WITH colorByteHex(g) JOINED WITH colorByteHex(b).
+END FUNCTION.
+
+DEFINE FUNCTION colorRgbToHex TAKING r AS Float AND g AS Float AND b AS Float GIVING String.
+    LET ri BE floatToInt(colorClamp01(r) TIMES 255.0 PLUS 0.5).
+    LET gi BE floatToInt(colorClamp01(g) TIMES 255.0 PLUS 0.5).
+    LET bi BE floatToInt(colorClamp01(b) TIMES 255.0 PLUS 0.5).
+    GIVE colorRgbIntToHex(ri, gi, bi).
+END FUNCTION.

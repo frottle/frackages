@@ -89,3 +89,4 @@ copied from them:
 - argparse: inspired by Python argparse (PSF-2.0) and declarative CLI parsing
 - email: inspired by Python email (PSF-2.0) and RFC 5322 address conventions
 - calendar: inspired by Python calendar (PSF-2.0) and calendar grid conventions
+- colorsys: inspired by Python colorsys (PSF-2.0) and color-space conversion formulas

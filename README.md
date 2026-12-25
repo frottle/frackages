@@ -91,6 +91,7 @@ Container tooling:
 - `argparse` - declarative CLI option/flag/positional parsing with defaults and validation errors
 - `email` - email validation, normalization, splitting, redaction, and address-list parsing
 - `calendar` - month names/abbreviations, weekdays, leap years, month days, quarters, and Monday-first month grids
+- `colorsys` - RGB/HLS/HSV/YIQ color-space conversions and hex color helpers
 
 ## Install
 

@@ -1,0 +1,5 @@
+name: colorsys
+license: AGPL-3.0-or-later
+entry: colorsys.fr
+sources: colorsys.fr
+description: RGB/HLS/HSV/YIQ color-space conversions and hex color helpers
