@@ -1,0 +1,5 @@
+name: decimal
+license: AGPL-3.0-or-later
+entry: decimal.fr
+sources: decimal.fr
+description: fixed-point decimal arithmetic with parsing, rendering, rounding, and comparisons

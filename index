@@ -45,3 +45,4 @@ deque
 itertools
 glob
 configparser
+decimal

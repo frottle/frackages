@@ -72,3 +72,4 @@ copied from them:
   (MIT/Apache-2.0)
 - glob: inspired by Python fnmatch (PSF-2.0) and POSIX shell glob patterns
 - configparser: inspired by Python configparser (PSF-2.0) and INI configuration files
+- decimal: inspired by Python decimal (PSF-2.0) and fixed-point decimal arithmetic

@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// decimal - fixed-point decimal arithmetic written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. decimal.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD Dec WITH
+    units AS Int,
+    scale AS Int
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION decPow10 TAKING n AS Int GIVING Int.
+    IF n IS LESS THAN 0 OR n IS GREATER THAN 18 THEN
+        GIVE error("decimal: scale must be 0..18").
+    OTHERWISE
+    IF n IS EQUAL TO 0 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE 10 TIMES decPow10(n MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decNew TAKING units AS Int AND scale AS Int GIVING Dec.
+    IF scale IS LESS THAN 0 OR scale IS GREATER THAN 18 THEN
+        GIVE error("decimal: scale must be 0..18").
+    OTHERWISE
+        GIVE Dec WITH units AS units, scale AS scale END WITH.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decZero GIVING Dec.
+    GIVE Dec WITH units AS 0, scale AS 0 END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION decOne GIVING Dec.
+    GIVE Dec WITH units AS 1, scale AS 0 END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION decFromInt TAKING n AS Int GIVING Dec.
+    GIVE Dec WITH units AS n, scale AS 0 END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION decTrimLeftFrom TAKING s AS String AND i AS Int GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n" THEN
+            GIVE decTrimLeftFrom(s, i PLUS 1).
+        OTHERWISE
+            GIVE strSlice(s, i, strLength(s)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decTrimRightFrom TAKING s AS String AND n AS Int GIVING String.
+    LET limit BE IF n IS GREATER THAN strLength(s) THEN strLength(s) OTHERWISE n END IF.
+    IF limit IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, limit MINUS 1, limit).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n" THEN
+            GIVE decTrimRightFrom(s, limit MINUS 1).
+        OTHERWISE
+            GIVE strSlice(s, 0, limit).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decTrim TAKING s AS String GIVING String.
+    LET left BE decTrimLeftFrom(s, 0).
+    GIVE decTrimRightFrom(left, strLength(left)).
+END FUNCTION.
+
+DEFINE FUNCTION decAllDigitsFrom TAKING s AS String AND i AS Int GIVING Bool.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE TRUE.
+    OTHERWISE
+        LET n BE charCode(strSlice(s, i, i PLUS 1)).
+        IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+            GIVE decAllDigitsFrom(s, i PLUS 1).
+        OTHERWISE
+            GIVE FALSE.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decDigitLoop TAKING s AS String AND i AS Int AND end AS Int AND acc AS Int GIVING
+    Int.
+    IF i IS AT LEAST end THEN
+        GIVE acc.
+    OTHERWISE
+        LET d BE charCode(strSlice(s, i, i PLUS 1)) MINUS 48.
+        GIVE decDigitLoop(s, i PLUS 1, end, acc TIMES 10 PLUS d).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decDotIndex TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+        IF strSlice(s, i, i PLUS 1) IS EQUAL TO "." THEN
+            GIVE i.
+        OTHERWISE
+            GIVE decDotIndex(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decParse TAKING raw AS String GIVING Dec.
+    LET s BE decTrim(raw).
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE error("decimal: empty input").
+    OTHERWISE
+        LET first BE strSlice(s, 0, 1).
+        LET sign BE IF first IS EQUAL TO "-" THEN NEGATIVE 1 OTHERWISE 1 END IF.
+        LET start BE IF first IS EQUAL TO "-" OR first IS EQUAL TO "+" THEN 1 OTHERWISE 0 END IF.
+        LET restLen BE strLength(s) MINUS start.
+        IF restLen IS AT MOST 0 THEN
+            GIVE error("decimal: invalid number").
+        OTHERWISE
+            LET body BE strSlice(s, start, strLength(s)).
+            LET dot BE decDotIndex(body, 0).
+            IF dot IS LESS THAN 0 THEN
+                IF NOT decAllDigitsFrom(body, 0) THEN
+                    GIVE error("decimal: invalid number").
+                OTHERWISE
+                    GIVE Dec WITH units AS sign TIMES decDigitLoop(body, 0, strLength(body), 0),
+                        scale AS 0 END WITH.
+                END IF.
+            OTHERWISE
+                LET intPart BE strSlice(body, 0, dot).
+                LET fracPart BE strSlice(body, dot PLUS 1, strLength(body)).
+                IF decDotIndex(fracPart, 0) IS AT LEAST 0 THEN
+                    GIVE error("decimal: invalid number").
+                OTHERWISE
+                IF (strLength(intPart) IS EQUAL TO 0 AND strLength(fracPart) IS EQUAL TO 0) OR NOT
+                    decAllDigitsFrom(intPart, 0) OR NOT decAllDigitsFrom(fracPart, 0) THEN
+                    GIVE error("decimal: invalid number").
+                OTHERWISE
+                    LET scale BE strLength(fracPart).
+                    LET intVal BE decDigitLoop(intPart, 0, strLength(intPart), 0).
+                    LET fracVal BE decDigitLoop(fracPart, 0, strLength(fracPart), 0).
+                    LET units BE sign TIMES (intVal TIMES decPow10(scale) PLUS fracVal).
+                    GIVE Dec WITH units AS units, scale AS scale END WITH.
+                END IF.
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decPadLeft TAKING s AS String AND width AS Int GIVING String.
+    IF strLength(s) IS AT LEAST width THEN
+        GIVE s.
+    OTHERWISE
+        GIVE "0" JOINED WITH decPadLeft(s, width MINUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decAbsInt TAKING n AS Int GIVING Int.
+    IF n IS LESS THAN 0 THEN
+        GIVE 0 MINUS n.
+    OTHERWISE
+        GIVE n.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decRender TAKING d AS Dec GIVING String.
+    LET units BE units OF d.
+    LET scale BE scale OF d.
+    LET neg BE units IS LESS THAN 0.
+    LET mag BE decAbsInt(units).
+    LET p BE decPow10(scale).
+    LET whole BE mag DIVIDED BY p.
+    LET frac BE mag MODULO p.
+    LET signText BE IF neg THEN "-" OTHERWISE "" END IF.
+    IF scale IS EQUAL TO 0 THEN
+        GIVE signText JOINED WITH intToStr(whole).
+    OTHERWISE
+        LET fracText BE decPadLeft(intToStr(frac), scale).
+        GIVE signText JOINED WITH intToStr(whole) JOINED WITH "." JOINED WITH fracText.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decScaleUp TAKING d AS Dec AND targetScale AS Int GIVING Dec.
+    IF targetScale IS AT MOST scale OF d THEN
+        GIVE d.
+    OTHERWISE
+        LET diff BE targetScale MINUS scale OF d.
+        GIVE Dec WITH units AS units OF d TIMES decPow10(diff), scale AS targetScale END WITH.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decAlign TAKING a AS Dec AND b AS Dec GIVING (Dec, Dec).
+    LET maxScale BE max(scale OF a, scale OF b).
+    GIVE (decScaleUp(a, maxScale), decScaleUp(b, maxScale)).
+END FUNCTION.
+
+DEFINE FUNCTION decAdd TAKING a AS Dec AND b AS Dec GIVING Dec.
+    CONSIDER decAlign(a, b)
+        WHEN (x, y)
+            GIVE Dec WITH units AS units OF x PLUS units OF y, scale AS scale OF x END WITH.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION decSub TAKING a AS Dec AND b AS Dec GIVING Dec.
+    CONSIDER decAlign(a, b)
+        WHEN (x, y)
+            GIVE Dec WITH units AS units OF x MINUS units OF y, scale AS scale OF x END WITH.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION decNeg TAKING a AS Dec GIVING Dec.
+    GIVE Dec WITH units AS 0 MINUS units OF a, scale AS scale OF a END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION decAbs TAKING a AS Dec GIVING Dec.
+    GIVE Dec WITH units AS decAbsInt(units OF a), scale AS scale OF a END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION decMul TAKING a AS Dec AND b AS Dec GIVING Dec.
+    GIVE Dec WITH units AS units OF a TIMES units OF b, scale AS scale OF a PLUS scale OF b
+        END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION decDivRoundUnits TAKING num AS Int AND den AS Int GIVING Int.
+    IF den IS EQUAL TO 0 THEN
+        GIVE error("decimal: division by zero").
+    OTHERWISE
+        LET neg BE (num IS LESS THAN 0) IS NOT EQUAL TO (den IS LESS THAN 0).
+        LET an BE decAbsInt(num).
+        LET ad BE decAbsInt(den).
+        LET q BE an DIVIDED BY ad.
+        LET r BE an MODULO ad.
+        LET rounded BE IF r TIMES 2 IS AT LEAST ad THEN q PLUS 1 OTHERWISE q END IF.
+        GIVE IF neg THEN 0 MINUS rounded OTHERWISE rounded END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decDiv TAKING a AS Dec AND b AS Dec AND targetScale AS Int GIVING Dec.
+    IF scale OF a IS GREATER THAN scale OF b PLUS targetScale THEN
+        LET den BE units OF b TIMES decPow10(scale OF a MINUS scale OF b MINUS targetScale).
+        GIVE Dec WITH units AS decDivRoundUnits(units OF a, den), scale AS targetScale END WITH.
+    OTHERWISE
+        LET num BE units OF a TIMES decPow10(scale OF b PLUS targetScale MINUS scale OF a).
+        GIVE Dec WITH units AS decDivRoundUnits(num, units OF b), scale AS targetScale END WITH.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decRound TAKING d AS Dec AND targetScale AS Int GIVING Dec.
+    IF targetScale IS AT LEAST scale OF d THEN
+        GIVE decScaleUp(d, targetScale).
+    OTHERWISE
+        LET den BE decPow10(scale OF d MINUS targetScale).
+        GIVE Dec WITH units AS decDivRoundUnits(units OF d, den), scale AS targetScale END WITH.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decCompare TAKING a AS Dec AND b AS Dec GIVING Int.
+    CONSIDER decAlign(a, b)
+        WHEN (x, y)
+            IF units OF x IS LESS THAN units OF y THEN
+                GIVE NEGATIVE 1.
+            OTHERWISE
+            IF units OF x IS GREATER THAN units OF y THEN
+                GIVE 1.
+            OTHERWISE
+                GIVE 0.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION decEq TAKING a AS Dec AND b AS Dec GIVING Bool.
+    GIVE decCompare(a, b) IS EQUAL TO 0.
+END FUNCTION.
+
+DEFINE FUNCTION decLt TAKING a AS Dec AND b AS Dec GIVING Bool.
+    GIVE decCompare(a, b) IS LESS THAN 0.
+END FUNCTION.
+
+DEFINE FUNCTION decLte TAKING a AS Dec AND b AS Dec GIVING Bool.
+    GIVE decCompare(a, b) IS AT MOST 0.
+END FUNCTION.
+
+DEFINE FUNCTION decGt TAKING a AS Dec AND b AS Dec GIVING Bool.
+    GIVE decCompare(a, b) IS GREATER THAN 0.
+END FUNCTION.
+
+DEFINE FUNCTION decGte TAKING a AS Dec AND b AS Dec GIVING Bool.
+    GIVE decCompare(a, b) IS AT LEAST 0.
+END FUNCTION.
+
+DEFINE FUNCTION decToFloat TAKING d AS Dec GIVING Float.
+    GIVE intToFloat(units OF d) DIVIDED BY intToFloat(decPow10(scale OF d)).
+END FUNCTION.
+
+DEFINE FUNCTION decNormalize TAKING d AS Dec GIVING Dec.
+    IF scale OF d IS EQUAL TO 0 THEN
+        GIVE d.
+    OTHERWISE
+    IF units OF d MODULO 10 IS NOT EQUAL TO 0 THEN
+        GIVE d.
+    OTHERWISE
+        GIVE decNormalize(Dec WITH units AS units OF d DIVIDED BY 10, scale AS scale OF d MINUS 1
+            END WITH).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION decFormatFixed TAKING d AS Dec AND scale AS Int GIVING String.
+    GIVE decRender(decRound(d, scale)).
+END FUNCTION.
