@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// hashlib - SHA-256 hashing for ASCII strings in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. hashlib.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "bits".
+
+DEFINE RECORD ShaState WITH
+    a AS Int,
+    b AS Int,
+    c AS Int,
+    d AS Int,
+    e AS Int,
+    f AS Int,
+    g AS Int,
+    h AS Int
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION hashlibPow2 TAKING n AS Int GIVING Int.
+    IF n IS AT MOST 0 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE 2 TIMES hashlibPow2(n MINUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibGet TAKING xs AS List<Int> AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE error("hashlib: negative list index").
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE error("hashlib: list index out of range").
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE x.
+                OTHERWISE
+                    GIVE hashlibGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibZeros TAKING n AS Int GIVING List<Int>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(0, hashlibZeros(n MINUS 1)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibRoR TAKING x AS Int AND n AS Int GIVING Int.
+    GIVE bitXor(shiftRight(x, n), (x TIMES hashlibPow2(32 MINUS n)) MODULO 4294967296).
+END FUNCTION.
+
+DEFINE FUNCTION hashlibWord4 TAKING b0 AS Int AND b1 AS Int AND b2 AS Int AND b3 AS Int GIVING
+    Int.
+    GIVE ((b0 TIMES 256 PLUS b1) TIMES 256 PLUS b2) TIMES 256 PLUS b3.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibWordAt TAKING block AS List<Int> AND i AS Int GIVING Int.
+    LET o BE i TIMES 4.
+    GIVE hashlibWord4(hashlibGet(block, o), hashlibGet(block, o PLUS 1), hashlibGet(block,
+        o PLUS 2), hashlibGet(block, o PLUS 3)).
+END FUNCTION.
+
+DEFINE FUNCTION hashlibBlockWordsLoop TAKING block AS List<Int> AND i AS Int AND acc AS
+    List<Int> GIVING List<Int>.
+    IF i IS AT LEAST 16 THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        GIVE hashlibBlockWordsLoop(block, i PLUS 1, Cons(hashlibWordAt(block, i), acc)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibBlockWords TAKING block AS List<Int> GIVING List<Int>.
+    GIVE hashlibBlockWordsLoop(block, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION hashlibFillLoop TAKING arr AS Array<Int> AND xs AS List<Int> AND i AS Int GIVING
+    Array<Int>.
+    CONSIDER xs
+        WHEN []
+            GIVE arr.
+        WHEN Cons(x, rest)
+            GIVE hashlibFillLoop(arraySet(arr, i, x), rest, i PLUS 1).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibExtendLoop TAKING w AS Array<Int> AND i AS Int GIVING Array<Int>.
+    IF i IS AT LEAST 64 THEN
+        GIVE w.
+    OTHERWISE
+        LET x15 BE arrayGet(w, i MINUS 15).
+        LET x2 BE arrayGet(w, i MINUS 2).
+        LET s0 BE bitXor(bitXor(hashlibRoR(x15, 7), hashlibRoR(x15, 18)), shiftRight(x15, 3)).
+        LET s1 BE bitXor(bitXor(hashlibRoR(x2, 17), hashlibRoR(x2, 19)), shiftRight(x2, 10)).
+        LET sum BE arrayGet(w, i MINUS 16) PLUS s0 PLUS arrayGet(w, i MINUS 7) PLUS s1.
+        LET wi BE sum MODULO 4294967296.
+        GIVE hashlibExtendLoop(arraySet(w, i, wi), i PLUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibRound TAKING st AS ShaState AND w AS Array<Int> AND k AS Array<Int> AND
+    i AS Int GIVING ShaState.
+    LET va BE a OF st.
+    LET vb BE b OF st.
+    LET vc BE c OF st.
+    LET vd BE d OF st.
+    LET ve BE e OF st.
+    LET vf BE f OF st.
+    LET vg BE g OF st.
+    LET vh BE h OF st.
+    LET s1 BE bitXor(bitXor(hashlibRoR(ve, 6), hashlibRoR(ve, 11)), hashlibRoR(ve, 25)).
+    LET ch BE bitXor(bitAnd(ve, vf), bitAnd(bitXor(ve, 4294967295), vg)).
+    LET t1 BE (vh PLUS s1 PLUS ch PLUS arrayGet(k, i) PLUS arrayGet(w, i)) MODULO 4294967296.
+    LET s0 BE bitXor(bitXor(hashlibRoR(va, 2), hashlibRoR(va, 13)), hashlibRoR(va, 22)).
+    LET maj BE bitXor(bitXor(bitAnd(va, vb), bitAnd(va, vc)), bitAnd(vb, vc)).
+    LET t2 BE (s0 PLUS maj) MODULO 4294967296.
+    GIVE ShaState WITH a AS (t1 PLUS t2) MODULO 4294967296, b AS va, c AS vb, d AS vc,
+        e AS (vd PLUS t1) MODULO 4294967296, f AS ve, g AS vf, h AS vg END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibRoundsLoop TAKING st AS ShaState AND w AS Array<Int> AND k AS Array<Int>
+    AND i AS Int GIVING ShaState.
+    IF i IS AT LEAST 64 THEN
+        GIVE st.
+    OTHERWISE
+        GIVE hashlibRoundsLoop(hashlibRound(st, w, k, i), w, k, i PLUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibAddWord TAKING x AS Int AND y AS Int GIVING Int.
+    GIVE (x PLUS y) MODULO 4294967296.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibAddState TAKING before AS ShaState AND after AS ShaState GIVING ShaState.
+    GIVE ShaState WITH a AS hashlibAddWord(a OF before, a OF after), b AS hashlibAddWord(b OF
+        before, b OF after), c AS hashlibAddWord(c OF before, c OF after), d AS hashlibAddWord(d OF
+        before, d OF after), e AS hashlibAddWord(e OF before, e OF after), f AS hashlibAddWord(f OF
+        before, f OF after), g AS hashlibAddWord(g OF before, g OF after), h AS hashlibAddWord(h OF
+        before, h OF after) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibCompressBlock TAKING st AS ShaState AND block AS List<Int> AND k AS
+    Array<Int> GIVING ShaState.
+    LET words BE hashlibBlockWords(block).
+    LET w0 BE hashlibFillLoop(arrayNew(hashlibZeros(64)), words, 0).
+    LET w BE hashlibExtendLoop(w0, 16).
+    LET after BE hashlibRoundsLoop(st, w, k, 0).
+    GIVE hashlibAddState(st, after).
+END FUNCTION.
+
+DEFINE FUNCTION hashlibTakeN TAKING n AS Int AND xs AS List<Int> AND acc AS List<Int> GIVING
+    (List<Int>, List<Int>).
+    IF n IS AT MOST 0 THEN
+        GIVE (reverse(acc), xs).
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE (reverse(acc), Nil).
+            WHEN Cons(x, rest)
+                GIVE hashlibTakeN(n MINUS 1, rest, Cons(x, acc)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibBlocksLoop TAKING padded AS List<Int> AND st AS ShaState AND k AS
+    Array<Int> GIVING ShaState.
+    CONSIDER padded
+        WHEN []
+            GIVE st.
+        WHEN ANY
+            CONSIDER hashlibTakeN(64, padded, Nil)
+                WHEN (block, rest)
+                    IF length(block) IS LESS THAN 64 THEN
+                        GIVE st.
+                    OTHERWISE
+                        GIVE hashlibBlocksLoop(rest, hashlibCompressBlock(st, block, k), k).
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibLenByte TAKING n AS Int AND shift AS Int GIVING Int.
+    GIVE (n DIVIDED BY hashlibPow2(shift)) MODULO 256.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibPad TAKING bytes AS List<Int> GIVING List<Int>.
+    LET n BE length(bytes).
+    LET total BE ((n PLUS 9 PLUS 63) DIVIDED BY 64) TIMES 64.
+    LET zeroCount BE total MINUS n MINUS 9.
+    LET withMarker BE append(bytes, [128]).
+    LET withZeros BE append(withMarker, hashlibZeros(zeroCount)).
+    LET bitLen BE n TIMES 8.
+    LET lenBytes BE [hashlibLenByte(bitLen, 56), hashlibLenByte(bitLen, 48),
+        hashlibLenByte(bitLen, 40), hashlibLenByte(bitLen, 32), hashlibLenByte(bitLen, 24),
+        hashlibLenByte(bitLen, 16), hashlibLenByte(bitLen, 8), hashlibLenByte(bitLen, 0)].
+    GIVE append(withZeros, lenBytes).
+END FUNCTION.
+
+DEFINE FUNCTION hashlibConstants GIVING List<Int>.
+    GIVE [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748,
+        2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206,
+        2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983,
+        1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671,
+        3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372,
+        1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411,
+        3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734,
+        506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+        1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479,
+        3329325298].
+END FUNCTION.
+
+DEFINE FUNCTION hashlibInitial GIVING ShaState.
+    GIVE ShaState WITH a AS 1779033703, b AS 3144134277, c AS 1013904242, d AS 2773480762,
+        e AS 1359893119, f AS 2600822924, g AS 528734635, h AS 1541459225 END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibSha256State TAKING s AS String GIVING ShaState.
+    IF NOT strIsAscii(s) THEN
+        GIVE error("hashlib: sha256 expects an ASCII string").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET bytes BE map(WITH c AS String GIVE charCode(c), strChars(s)).
+    LET padded BE hashlibPad(bytes).
+    LET k BE arrayNew(hashlibConstants()).
+    GIVE hashlibBlocksLoop(padded, hashlibInitial(), k).
+END FUNCTION.
+
+DEFINE FUNCTION hashlibWordBytes TAKING w AS Int GIVING List<Int>.
+    GIVE [w DIVIDED BY 16777216, (w DIVIDED BY 65536) MODULO 256, (w DIVIDED BY 256) MODULO
+        256, w MODULO 256].
+END FUNCTION.
+
+DEFINE FUNCTION hashlibStateWords TAKING st AS ShaState GIVING List<Int>.
+    GIVE [a OF st, b OF st, c OF st, d OF st, e OF st, f OF st, g OF st, h OF st].
+END FUNCTION.
+
+DEFINE FUNCTION hashlibWordsToBytes TAKING ws AS List<Int> AND acc AS List<Int> GIVING List<Int>.
+    CONSIDER ws
+        WHEN []
+            GIVE acc.
+        WHEN Cons(w, rest)
+            GIVE hashlibWordsToBytes(rest, append(acc, hashlibWordBytes(w))).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibSha256Bytes TAKING s AS String GIVING List<Int>.
+    GIVE hashlibWordsToBytes(hashlibStateWords(hashlibSha256State(s)), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION hashlibBytesToStringLoop TAKING bytes AS List<Int> AND acc AS String GIVING
+    String.
+    CONSIDER bytes
+        WHEN []
+            GIVE acc.
+        WHEN Cons(b, rest)
+            GIVE hashlibBytesToStringLoop(rest, acc JOINED WITH charFromCode(b)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibSha256 TAKING s AS String GIVING String.
+    GIVE hashlibBytesToStringLoop(hashlibSha256Bytes(s), "").
+END FUNCTION.
+
+DEFINE FUNCTION hashlibHexDigit TAKING n AS Int GIVING String.
+    GIVE strSlice("0123456789abcdef", n, n PLUS 1).
+END FUNCTION.
+
+DEFINE FUNCTION hashlibHexLoop TAKING bytes AS List<Int> AND acc AS String GIVING String.
+    CONSIDER bytes
+        WHEN []
+            GIVE acc.
+        WHEN Cons(b, rest)
+            LET hi BE hashlibHexDigit(b DIVIDED BY 16).
+            LET lo BE hashlibHexDigit(b MODULO 16).
+            GIVE hashlibHexLoop(rest, acc JOINED WITH hi JOINED WITH lo).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION hashlibSha256Hex TAKING s AS String GIVING String.
+    GIVE hashlibHexLoop(hashlibSha256Bytes(s), "").
+END FUNCTION.

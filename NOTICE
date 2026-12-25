@@ -95,3 +95,4 @@ copied from them:
 - queue: inspired by Python queue (PSF-2.0) and persistent FIFO/LIFO data structures
 - ipaddress: inspired by Python ipaddress (PSF-2.0) and IPv4/CIDR conventions
 - binascii: inspired by Python binascii/zlib (PSF-2.0) and standard CRC-32/Adler-32 checksums
+- hashlib: inspired by Python hashlib (PSF-2.0) and the FIPS 180-4 SHA-256 specification

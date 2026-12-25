@@ -1,0 +1,6 @@
+name: hashlib
+license: AGPL-3.0-or-later
+entry: hashlib.fr
+sources: hashlib.fr
+deps: bits
+description: SHA-256 digest bytes, binary digests, and hex digests for ASCII strings
