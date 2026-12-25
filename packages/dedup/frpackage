@@ -1,0 +1,6 @@
+name: dedup
+license: AGPL-3.0-or-later
+entry: dedup.fr
+sources: dedup.fr
+deps: normalize, hashlib
+description: detect re-hosted corpus papers by shared normalized question text

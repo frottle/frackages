@@ -123,6 +123,7 @@ Container tooling:
 - `ai_format` - tidy AI solver solutions: pipeline-note cleanup, bold section labels, price escaping, and plain-text maths to TeX
 - `taxonomy` - hierarchical ltree taxonomy path generation, subject topic mappings, and Polish slug labels
 - `sitemap` - static sitemap XML serialization with image entries, static pages, and sitemap indexes
+- `dedup` - duplicate paper detection from shared normalized question-text hashes with containment, variant, and vocational-bank guards
 
 ## Install
 

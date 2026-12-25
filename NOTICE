@@ -124,3 +124,4 @@ copied from them:
 - ai_format: port of matura.lol/search_matugen AI solution note cleanup, labels, and maths-to-TeX conversion (AGPL-3.0-or-later)
 - taxonomy: port of matura.lol/search_matugen hierarchical ltree taxonomy and slugify rules (AGPL-3.0-or-later)
 - sitemap: port of matura.lol/search_matugen sitemap XML urlset and index rules (AGPL-3.0-or-later)
+- dedup: port of matura.lol/search_matugen duplicate paper detection rules (AGPL-3.0-or-later)

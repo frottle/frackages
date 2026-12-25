@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// dedup - detect re-hosted corpus papers by shared normalized question text.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. dedup.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "normalize".
+IMPORT "hashlib".
+
+DEFINE RECORD DedupPaper WITH
+    id AS String,
+    subject AS Option<String>,
+    category AS Option<String>,
+    year AS Int,
+    month AS Option<String>,
+    level AS Option<String>,
+    variant AS Option<String>
+END RECORD.
+
+DEFINE RECORD DedupPairCount WITH
+    a AS String,
+    b AS String,
+    count AS Int
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION dedupStrLessLoop TAKING a AS List<String> AND b AS List<String> GIVING Bool.
+    CONSIDER a
+        WHEN []
+            GIVE NOT (length(b) IS EQUAL TO 0).
+        WHEN Cons(x, xs)
+            GIVE dedupStrLessRest(x, xs, b).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupStrLessRest TAKING x AS String AND xs AS List<String> AND b AS List<String>
+    GIVING Bool.
+    CONSIDER b
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(y, ys)
+            IF charCode(x) IS LESS THAN charCode(y) THEN
+                GIVE TRUE.
+            OTHERWISE
+            IF charCode(x) IS GREATER THAN charCode(y) THEN
+                GIVE FALSE.
+            OTHERWISE
+                GIVE dedupStrLessLoop(xs, ys).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupStrLess TAKING a AS String AND b AS String GIVING Bool.
+    GIVE dedupStrLessLoop(strChars(a), strChars(b)).
+END FUNCTION.
+
+DEFINE FUNCTION dedupInsertId TAKING ids AS List<String> AND id AS String GIVING List<String>.
+    CONSIDER ids
+        WHEN []
+            GIVE [id].
+        WHEN Cons(x, rest)
+            IF dedupStrLess(id, x) THEN
+                GIVE Cons(id, ids).
+            OTHERWISE
+                GIVE Cons(x, dedupInsertId(rest, id)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupSortIdsLoop TAKING ids AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER ids
+        WHEN []
+            GIVE acc.
+        WHEN Cons(id, rest)
+            GIVE dedupSortIdsLoop(rest, dedupInsertId(acc, id)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupSortIds TAKING ids AS List<String> GIVING List<String>.
+    GIVE dedupSortIdsLoop(ids, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION dedupIsWhitespace TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS EQUAL TO 32 OR n IS EQUAL TO 9 OR n IS EQUAL TO 10 OR n IS EQUAL TO 11 OR n IS
+        EQUAL TO 12 OR n IS EQUAL TO 13.
+END FUNCTION.
+
+DEFINE FUNCTION dedupIsAsciiLower TAKING text AS String GIVING Bool.
+    GIVE dedupAsciiLowerLoop(strChars(text), FALSE, FALSE).
+END FUNCTION.
+
+DEFINE FUNCTION dedupAsciiLowerLoop TAKING cs AS List<String> AND hasLower AS Bool AND hasUpper AS
+    Bool GIVING Bool.
+    CONSIDER cs
+        WHEN []
+            GIVE hasLower AND NOT hasUpper.
+        WHEN Cons(c, rest)
+            LET n BE charCode(c).
+            IF n IS AT LEAST 128 THEN
+                GIVE FALSE.
+            OTHERWISE
+            IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+                GIVE dedupAsciiLowerLoop(rest, hasLower, TRUE).
+            OTHERWISE
+            IF n IS AT LEAST 97 AND n IS AT MOST 122 THEN
+                GIVE dedupAsciiLowerLoop(rest, TRUE, hasUpper).
+            OTHERWISE
+                GIVE dedupAsciiLowerLoop(rest, hasLower, hasUpper).
+            END IF.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupCollapseWhitespaceLoop TAKING s AS String AND i AS Int AND started AS Bool AND
+    pendingSpace AS Bool AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF dedupIsWhitespace(c) THEN
+            IF started THEN
+                GIVE dedupCollapseWhitespaceLoop(s, i PLUS 1, TRUE, TRUE, acc).
+            OTHERWISE
+                GIVE dedupCollapseWhitespaceLoop(s, i PLUS 1, FALSE, FALSE, acc).
+            END IF.
+        OTHERWISE
+            IF pendingSpace THEN
+                GIVE dedupCollapseWhitespaceLoop(s, i PLUS 1, TRUE, FALSE, acc JOINED WITH " "
+                    JOINED WITH c).
+            OTHERWISE
+                GIVE dedupCollapseWhitespaceLoop(s, i PLUS 1, TRUE, FALSE, acc JOINED WITH c).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION dedupCollapseWhitespace TAKING s AS String GIVING String.
+    GIVE dedupCollapseWhitespaceLoop(s, 0, FALSE, FALSE, "").
+END FUNCTION.
+
+DEFINE FUNCTION dedupTextHash TAKING text AS String GIVING Option<String>.
+    LET norm0 BE IF dedupIsAsciiLower(text) THEN text OTHERWISE normalizeSearchText(text) END IF.
+    LET norm BE dedupCollapseWhitespace(norm0).
+    IF strLength(norm) IS GREATER THAN 40 THEN
+        GIVE Some(hashlibSha256Hex(norm)).
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION dedupTextHashesLoop TAKING texts AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER texts
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(text, rest)
+            CONSIDER dedupTextHash(text)
+                WHEN Some(h)
+                    IF elem(h, acc) THEN
+                        GIVE dedupTextHashesLoop(rest, acc).
+                    OTHERWISE
+                        GIVE dedupTextHashesLoop(rest, Cons(h, acc)).
+                    END IF.
+                WHEN None
+                    GIVE dedupTextHashesLoop(rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupTextHashes TAKING texts AS List<String> GIVING List<String>.
+    GIVE dedupTextHashesLoop(texts, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION dedupBaseTextsLookup TAKING pairs AS List<(String, List<String>)> AND id AS String
+    GIVING List<String>.
+    CONSIDER pairs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((key, texts), rest)
+            IF key IS EQUAL TO id THEN
+                GIVE texts.
+            OTHERWISE
+                GIVE dedupBaseTextsLookup(rest, id).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupBuildHashesLoop TAKING ids AS List<String> AND baseTexts AS
+    List<(String, List<String>)> AND acc AS List<(String, List<String>)> GIVING
+    List<(String, List<String>)>.
+    CONSIDER ids
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(id, rest)
+            LET texts BE dedupBaseTextsLookup(baseTexts, id).
+            LET hashes BE dedupTextHashes(texts).
+            GIVE dedupBuildHashesLoop(rest, baseTexts, Cons((id, hashes), acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupHashFor TAKING id AS String AND hashes AS List<(String, List<String>)> GIVING
+    List<String>.
+    CONSIDER hashes
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((key, hs), rest)
+            IF key IS EQUAL TO id THEN
+                GIVE hs.
+            OTHERWISE
+                GIVE dedupHashFor(id, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupPostingAdd TAKING postings AS List<(String, List<String>)> AND h AS String AND
+    id AS String GIVING List<(String, List<String>)>.
+    CONSIDER postings
+        WHEN []
+            GIVE [(h, [id])].
+        WHEN Cons((key, ids), rest)
+            IF key IS EQUAL TO h THEN
+                GIVE Cons((key, append(ids, [id])), rest).
+            OTHERWISE
+                GIVE Cons((key, ids), dedupPostingAdd(rest, h, id)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupBuildIndexLoop TAKING hashes AS List<(String, List<String>)> AND postings AS
+    List<(String, List<String>)> GIVING List<(String, List<String>)>.
+    CONSIDER hashes
+        WHEN []
+            GIVE postings.
+        WHEN Cons((id, hs), rest)
+            GIVE dedupBuildIndexLoop(rest, dedupAddHashesForPaper(hs, id, postings)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupAddHashesForPaper TAKING hs AS List<String> AND id AS String AND postings AS
+    List<(String, List<String>)> GIVING List<(String, List<String>)>.
+    CONSIDER hs
+        WHEN []
+            GIVE postings.
+        WHEN Cons(h, rest)
+            GIVE dedupAddHashesForPaper(rest, id, dedupPostingAdd(postings, h, id)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupPairBump TAKING counts AS List<DedupPairCount> AND a AS String AND b AS String
+    GIVING List<DedupPairCount>.
+    CONSIDER counts
+        WHEN []
+            GIVE [DedupPairCount WITH a AS a, b AS b, count AS 1 END WITH].
+        WHEN Cons(p, rest)
+            IF a OF p IS EQUAL TO a AND b OF p IS EQUAL TO b THEN
+                GIVE Cons(DedupPairCount WITH a AS a, b AS b, count AS count OF p PLUS 1 END WITH,
+                    rest).
+            OTHERWISE
+                GIVE Cons(p, dedupPairBump(rest, a, b)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupPairsWithFirst TAKING first AS String AND rest AS List<String> AND counts AS
+    List<DedupPairCount> GIVING List<DedupPairCount>.
+    CONSIDER rest
+        WHEN []
+            GIVE counts.
+        WHEN Cons(other, tail)
+            GIVE dedupPairsWithFirst(first, tail, dedupPairBump(counts, first, other)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupPairsForPosting TAKING pids AS List<String> AND counts AS
+    List<DedupPairCount> GIVING List<DedupPairCount>.
+    CONSIDER pids
+        WHEN []
+            GIVE counts.
+        WHEN Cons(first, rest)
+            GIVE dedupPairsForPosting(rest, dedupPairsWithFirst(first, rest, counts)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupCountPairsLoop TAKING postings AS List<(String, List<String>)> AND counts AS
+    List<DedupPairCount> GIVING List<DedupPairCount>.
+    CONSIDER postings
+        WHEN []
+            GIVE counts.
+        WHEN Cons((h, pids), rest)
+            IF length(pids) IS LESS THAN 2 THEN
+                GIVE dedupCountPairsLoop(rest, counts).
+            OTHERWISE
+                GIVE dedupCountPairsLoop(rest, dedupPairsForPosting(pids, counts)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupPairLess TAKING p AS DedupPairCount AND q AS DedupPairCount GIVING Bool.
+    IF a OF p IS NOT EQUAL TO a OF q THEN
+        GIVE dedupStrLess(a OF p, a OF q).
+    OTHERWISE
+        GIVE dedupStrLess(b OF p, b OF q).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION dedupInsertPair TAKING acc AS List<DedupPairCount> AND item AS DedupPairCount
+    GIVING List<DedupPairCount>.
+    CONSIDER acc
+        WHEN []
+            GIVE [item].
+        WHEN Cons(x, rest)
+            IF dedupPairLess(item, x) THEN
+                GIVE Cons(item, acc).
+            OTHERWISE
+                GIVE Cons(x, dedupInsertPair(rest, item)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupSortPairsLoop TAKING pairs AS List<DedupPairCount> AND acc AS
+    List<DedupPairCount> GIVING List<DedupPairCount>.
+    CONSIDER pairs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(p, rest)
+            GIVE dedupSortPairsLoop(rest, dedupInsertPair(acc, p)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupFilterCandidates TAKING pairs AS List<DedupPairCount> AND acc AS
+    List<DedupPairCount> GIVING List<DedupPairCount>.
+    CONSIDER pairs
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(p, rest)
+            IF count OF p IS AT LEAST 5 THEN
+                GIVE dedupFilterCandidates(rest, Cons(p, acc)).
+            OTHERWISE
+                GIVE dedupFilterCandidates(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupPaperDefault TAKING id AS String GIVING DedupPaper.
+    GIVE DedupPaper WITH id AS id, subject AS None, category AS None, year AS 0, month AS None,
+        level AS None, variant AS None END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION dedupPaperFor TAKING id AS String AND papers AS List<DedupPaper> GIVING DedupPaper.
+    CONSIDER papers
+        WHEN []
+            GIVE dedupPaperDefault(id).
+        WHEN Cons(p, rest)
+            IF id OF p IS EQUAL TO id THEN
+                GIVE p.
+            OTHERWISE
+                GIVE dedupPaperFor(id, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupIsLegit TAKING a AS DedupPaper AND b AS DedupPaper GIVING Bool.
+    IF NOT (variant OF a IS EQUAL TO variant OF b) THEN
+        GIVE TRUE.
+    OTHERWISE
+        LET prefix BE "informator-egzamin-zawodowy".
+        IF strStartsWith(id OF a, prefix) AND strStartsWith(id OF b, prefix) THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE subject OF a IS EQUAL TO subject OF b AND category OF a IS EQUAL TO category OF b
+                AND year OF a IS EQUAL TO year OF b AND month OF a IS EQUAL TO month OF b AND
+                level OF a IS EQUAL TO level OF b.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION dedupRankLess TAKING a AS DedupPaper AND b AS DedupPaper GIVING Bool.
+    LET catA BE IF category OF a IS EQUAL TO Some("matura") THEN 1 OTHERWISE 0 END IF.
+    LET catB BE IF category OF b IS EQUAL TO Some("matura") THEN 1 OTHERWISE 0 END IF.
+    IF catA IS NOT EQUAL TO catB THEN
+        GIVE catA IS LESS THAN catB.
+    OTHERWISE
+    IF year OF a IS NOT EQUAL TO year OF b THEN
+        GIVE year OF a IS LESS THAN year OF b.
+    OTHERWISE
+        GIVE strLength(id OF a) IS GREATER THAN strLength(id OF b).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION dedupParentLookup TAKING parent AS List<(String, String)> AND x AS String GIVING
+    String.
+    CONSIDER parent
+        WHEN []
+            GIVE x.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO x THEN
+                GIVE v.
+            OTHERWISE
+                GIVE dedupParentLookup(rest, x).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupFindRoot TAKING parent AS List<(String, String)> AND x AS String GIVING
+    String.
+    LET p BE dedupParentLookup(parent, x).
+    IF p IS EQUAL TO x THEN
+        GIVE x.
+    OTHERWISE
+        GIVE dedupFindRoot(parent, p).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION dedupSetParent TAKING parent AS List<(String, String)> AND child AS String AND root
+    AS String GIVING List<(String, String)>.
+    CONSIDER parent
+        WHEN []
+            GIVE [(child, root)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO child THEN
+                GIVE Cons((k, root), rest).
+            OTHERWISE
+                GIVE Cons((k, v), dedupSetParent(rest, child, root)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupMinSize TAKING a AS List<String> AND b AS List<String> GIVING Int.
+    GIVE min(length(a), length(b)).
+END FUNCTION.
+
+DEFINE FUNCTION dedupProcessPairs TAKING candidates AS List<DedupPairCount> AND hashes AS
+    List<(String, List<String>)> AND papers AS List<DedupPaper> AND parent AS
+    List<(String, String)> GIVING List<(String, String)>.
+    CONSIDER candidates
+        WHEN []
+            GIVE parent.
+        WHEN Cons(c, rest)
+            LET a BE a OF c.
+            LET b BE b OF c.
+            LET setA BE dedupHashFor(a, hashes).
+            LET setB BE dedupHashFor(b, hashes).
+            LET minSize BE dedupMinSize(setA, setB).
+            LET containment BE IF minSize IS EQUAL TO 0 THEN 1.0 OTHERWISE intToFloat(count OF c)
+                DIVIDED BY intToFloat(minSize) END IF.
+            IF containment IS LESS THAN 0.6 THEN
+                GIVE dedupProcessPairs(rest, hashes, papers, parent).
+            OTHERWISE
+                LET metaA BE dedupPaperFor(a, papers).
+                LET metaB BE dedupPaperFor(b, papers).
+                IF dedupIsLegit(metaA, metaB) THEN
+                    GIVE dedupProcessPairs(rest, hashes, papers, parent).
+                OTHERWISE
+                    LET rootA BE dedupFindRoot(parent, a).
+                    LET rootB BE dedupFindRoot(parent, b).
+                    IF rootA IS EQUAL TO rootB THEN
+                        GIVE dedupProcessPairs(rest, hashes, papers, parent).
+                    OTHERWISE
+                        LET metaRA BE dedupPaperFor(rootA, papers).
+                        LET metaRB BE dedupPaperFor(rootB, papers).
+                        IF dedupRankLess(metaRA, metaRB) THEN
+                            GIVE dedupProcessPairs(rest, hashes, papers, dedupSetParent(parent,
+                                rootA, rootB)).
+                        OTHERWISE
+                            GIVE dedupProcessPairs(rest, hashes, papers, dedupSetParent(parent,
+                                rootB, rootA)).
+                        END IF.
+                    END IF.
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupOutputLoop TAKING ids AS List<String> AND parent AS List<(String, String)> AND
+    acc AS List<(String, String)> GIVING List<(String, String)>.
+    CONSIDER ids
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(id, rest)
+            LET root BE dedupFindRoot(parent, id).
+            IF root IS EQUAL TO id THEN
+                GIVE dedupOutputLoop(rest, parent, acc).
+            OTHERWISE
+                GIVE dedupOutputLoop(rest, parent, Cons((id, root), acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION dedupDuplicateMap TAKING papers AS List<DedupPaper> AND baseTexts AS
+    List<(String, List<String>)> GIVING List<(String, String)>.
+    LET ids BE dedupSortIds(map(WITH p AS (String, List<String>) GIVE ITEM 0 OF p, baseTexts)).
+    LET hashes BE dedupBuildHashesLoop(ids, baseTexts, Nil).
+    LET parent0 BE map(WITH id AS String GIVE (id, id), ids).
+    LET postings BE dedupBuildIndexLoop(hashes, Nil).
+    LET pairCounts BE dedupCountPairsLoop(postings, Nil).
+    LET candidates BE dedupSortPairsLoop(dedupFilterCandidates(pairCounts, Nil), Nil).
+    LET parentFinal BE dedupProcessPairs(candidates, hashes, papers, parent0).
+    GIVE dedupOutputLoop(ids, parentFinal, Nil).
+END FUNCTION.
