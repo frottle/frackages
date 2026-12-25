@@ -1,0 +1,6 @@
+name: pytania_import
+license: AGPL-3.0-or-later
+entry: pytania_import.fr
+sources: pytania_import.fr
+deps: json, normalize
+description: map pytania-maturalne search hits onto corpus papers and topics

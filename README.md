@@ -136,6 +136,7 @@ Container tooling:
 - `szybkiekorepetycje_import` - task number parsing, whitespace cleanup, description/pseudocode text assembly, and enrichment entry construction
 - `maturaonline_import` - arkusz slug parsing and matching, MDX/HTML solution flattening, short-answer extraction, and enrichment entry construction
 - `matematykaorg_import` - arkusz slug-to-paper mapping, answer letter routing, paper metadata/categories, and task URLs
+- `pytania_import` - pytania-maturalne subject/level/year/month resolution, topic extraction, ambiguity handling, and enrichment mapping
 
 ## Install
 

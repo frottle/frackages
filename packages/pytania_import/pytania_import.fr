@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// pytania_import - map pytania-maturalne search hits onto corpus papers and topics.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. pytania_import.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "normalize".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION pytaniaLevels GIVING List<(String, String)>.
+    GIVE [("basic", "podstawowa"), ("podstawowy", "podstawowa"), ("podstawowa", "podstawowa"),
+        ("advanced", "rozszerzona"), ("rozszerzony", "rozszerzona"), ("rozszerzona",
+        "rozszerzona")].
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaMonths GIVING List<String>.
+    GIVE ["styczen", "luty", "marzec", "kwiecien", "czerwiec", "lipiec", "sierpien", "wrzesien",
+        "pazdziernik", "listopad", "grudzien", "maj"].
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaSubjects GIVING List<String>.
+    GIVE ["matematyka", "fizyka", "biologia", "geografia", "chemia"].
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaScalarText TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN JInt(n)
+            GIVE intToStr(n).
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN JBool(b)
+            GIVE IF b THEN "True" OTHERWISE "False" END IF.
+        WHEN JNull
+            GIVE "".
+        WHEN ANY
+            GIVE renderJson(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaFieldText TAKING task AS JValue AND key AS String GIVING String.
+    CONSIDER getField(task, key)
+        WHEN Some(v)
+            GIVE pytaniaScalarText(v).
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaFold TAKING value AS String GIVING String.
+    GIVE normalizeSearchText(value).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaSubject TAKING task AS JValue GIVING Option<String>.
+    LET subject BE pytaniaFold(pytaniaFieldText(task, "subject")).
+    IF elem(subject, pytaniaSubjects()) THEN
+        GIVE Some(subject).
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaLevel TAKING task AS JValue GIVING Option<String>.
+    LET level BE pytaniaFold(pytaniaFieldText(task, "level")).
+    CONSIDER lookup(level, pytaniaLevels())
+        WHEN Some(mapped)
+            GIVE Some(mapped).
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaAllDigits TAKING s AS String GIVING Bool.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE charCode(c) IS AT LEAST 48 AND charCode(c) IS AT MOST 57,
+            strChars(s)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaYearAt TAKING s AS String AND i AS Int GIVING Int.
+    IF i PLUS 4 IS GREATER THAN strLength(s) THEN
+        GIVE 0.
+    OTHERWISE
+        LET c0 BE charCode(strSlice(s, i, i PLUS 1)).
+        LET c1 BE charCode(strSlice(s, i PLUS 1, i PLUS 2)).
+        LET c2 BE charCode(strSlice(s, i PLUS 2, i PLUS 3)).
+        LET c3 BE charCode(strSlice(s, i PLUS 3, i PLUS 4)).
+        IF c0 IS AT LEAST 48 AND c0 IS AT MOST 57 AND c1 IS AT LEAST 48 AND c1 IS AT MOST 57 AND
+            c2 IS AT LEAST 48 AND c2 IS AT MOST 57 AND c3 IS AT LEAST 48 AND c3 IS AT MOST 57 THEN
+            LET y BE (c0 MINUS 48) TIMES 1000 PLUS (c1 MINUS 48) TIMES 100 PLUS (c2 MINUS 48) TIMES
+                10 PLUS (c3 MINUS 48).
+            IF y IS AT LEAST 1900 AND y IS AT MOST 2099 THEN
+                GIVE y.
+            OTHERWISE
+                GIVE pytaniaYearAt(s, i PLUS 1).
+            END IF.
+        OTHERWISE
+            GIVE pytaniaYearAt(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTaskBlob TAKING task AS JValue GIVING String.
+    GIVE pytaniaFieldText(task, "provider") JOINED WITH " " JOINED WITH pytaniaFieldText(task,
+        "pdf_url") JOINED WITH " " JOINED WITH pytaniaFieldText(task, "source_url").
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaYear TAKING task AS JValue GIVING Int.
+    LET value BE pytaniaFieldText(task, "year").
+    IF pytaniaAllDigits(value) THEN
+        GIVE strToInt(value).
+    OTHERWISE
+        GIVE pytaniaYearAt(pytaniaTaskBlob(task), 0).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTrimTrailingDots TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS GREATER THAN 0 AND strSlice(s, n MINUS 1, n) IS EQUAL TO "." THEN
+        GIVE pytaniaTrimTrailingDots(strSlice(s, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaNumber TAKING task AS JValue GIVING Option<String>.
+    LET raw BE pytaniaTrim(normalizeTrim(pytaniaFieldText(task, "task_number"))).
+    LET cleaned BE pytaniaTrimTrailingDots(raw).
+    IF strLength(cleaned) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(cleaned).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTrim TAKING s AS String GIVING String.
+    GIVE normalizeTrim(s).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaMonth TAKING task AS JValue GIVING Option<String>.
+    LET blob BE pytaniaFold(pytaniaTaskBlob(task)).
+    CONSIDER pytaniaMonths()
+        WHEN []
+            GIVE None.
+        WHEN Cons(month, rest)
+            IF strContains(blob, month) THEN
+                GIVE Some(month).
+            OTHERWISE
+                GIVE pytaniaMonthRest(blob, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaMonthRest TAKING blob AS String AND months AS List<String> GIVING
+    Option<String>.
+    CONSIDER months
+        WHEN []
+            GIVE None.
+        WHEN Cons(month, rest)
+            IF strContains(blob, month) THEN
+                GIVE Some(month).
+            OTHERWISE
+                GIVE pytaniaMonthRest(blob, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTopicsListLoop TAKING items AS List<JValue> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER items
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(item, rest)
+            LET t BE pytaniaTrim(pytaniaScalarText(item)).
+            IF strLength(t) IS GREATER THAN 0 THEN
+                GIVE pytaniaTopicsListLoop(rest, Cons(t, acc)).
+            OTHERWISE
+                GIVE pytaniaTopicsListLoop(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTopics TAKING task AS JValue GIVING Option<String>.
+    CONSIDER getField(task, "topics")
+        WHEN Some(JArr(items))
+            LET vals BE pytaniaTopicsListLoop(items, Nil).
+            IF length(vals) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some(pytaniaJoinComma(vals)).
+            END IF.
+        WHEN Some(v)
+            LET text BE pytaniaTrim(pytaniaScalarText(v)).
+            IF strLength(text) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some(text).
+            END IF.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaJoinComma TAKING xs AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND x AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN x
+        OTHERWISE acc JOINED WITH ", " JOINED WITH x END IF, "", arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPaperMonth TAKING paper AS JValue GIVING String.
+    LET month BE pytaniaFold(pytaniaFieldText(paper, "month")).
+    IF strLength(month) IS GREATER THAN 0 THEN
+        GIVE month.
+    OTHERWISE
+        LET id BE pytaniaFieldText(paper, "id").
+        GIVE pytaniaPaperMonthId(id, pytaniaMonths()).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPaperMonthId TAKING id AS String AND months AS List<String> GIVING String.
+    CONSIDER months
+        WHEN []
+            GIVE "".
+        WHEN Cons(month, rest)
+            IF strContains(id, "-" JOINED WITH month JOINED WITH "-") THEN
+                GIVE month.
+            OTHERWISE
+                GIVE pytaniaPaperMonthId(id, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaIsVariant TAKING paper AS JValue GIVING Bool.
+    CONSIDER getField(paper, "variant")
+        WHEN Some(JStr(s))
+            GIVE strLength(s) IS GREATER THAN 0.
+        WHEN Some(JNull)
+            GIVE FALSE.
+        WHEN None
+            GIVE FALSE.
+        WHEN ANY
+            GIVE TRUE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPaperYear TAKING paper AS JValue GIVING Int.
+    CONSIDER getField(paper, "year")
+        WHEN Some(JInt(n))
+            GIVE n.
+        WHEN Some(JNum(f))
+            GIVE floatToInt(f).
+        WHEN ANY
+            GIVE 0.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPaperMatches TAKING paper AS JValue AND subject AS String AND level AS
+    String AND year AS Int GIVING Bool.
+    GIVE NOT pytaniaIsVariant(paper) AND pytaniaFieldText(paper, "subject") IS EQUAL TO subject AND
+        pytaniaFieldText(paper, "level") IS EQUAL TO level AND pytaniaPaperYear(paper) IS EQUAL TO
+        year.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaCandidates TAKING papers AS List<JValue> AND subject AS String AND level AS
+    String AND year AS Int GIVING List<JValue>.
+    GIVE filter(WITH p AS JValue GIVE pytaniaPaperMatches(p, subject, level, year), papers).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaNarrowMonth TAKING candidates AS List<JValue> AND month AS String GIVING
+    List<JValue>.
+    GIVE filter(WITH p AS JValue GIVE pytaniaPaperMonth(p) IS EQUAL TO month, candidates).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaResolve TAKING task AS JValue AND papers AS List<JValue> GIVING
+    (Option<String>, Option<String>).
+    CONSIDER pytaniaSubject(task)
+        WHEN None
+            GIVE (None, Some("subject")).
+        WHEN Some(subject)
+            CONSIDER pytaniaLevel(task)
+                WHEN None
+                    GIVE (None, Some("subject")).
+                WHEN Some(level)
+                    LET candidates0 BE pytaniaCandidates(papers, subject, level, pytaniaYear(task)).
+                    IF length(candidates0) IS EQUAL TO 0 THEN
+                        GIVE (None, Some("no_paper")).
+                    OTHERWISE
+                        CONSIDER pytaniaMonth(task)
+                            WHEN Some(month)
+                                LET narrowed BE pytaniaNarrowMonth(candidates0, month).
+                                IF length(narrowed) IS GREATER THAN 0 THEN
+                                    GIVE pytaniaResolveOne(narrowed).
+                                OTHERWISE
+                                    GIVE pytaniaResolveOne(candidates0).
+                                END IF.
+                            WHEN None
+                                GIVE pytaniaResolveOne(candidates0).
+                        END CONSIDER.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaResolveOne TAKING candidates AS List<JValue> GIVING
+    (Option<String>, Option<String>).
+    CONSIDER candidates
+        WHEN Cons(paper, rest)
+            IF length(rest) IS EQUAL TO 0 THEN
+                GIVE (Some(pytaniaFieldText(paper, "id")), None).
+            OTHERWISE
+                GIVE (None, Some("ambiguous")).
+            END IF.
+        WHEN []
+            GIVE (None, Some("no_paper")).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaCountBump TAKING counts AS List<(String, Int)> AND key AS String GIVING
+    List<(String, Int)>.
+    CONSIDER counts
+        WHEN []
+            GIVE [(key, 1)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, v PLUS 1), rest).
+            OTHERWISE
+                GIVE Cons((k, v), pytaniaCountBump(rest, key)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaReasonOr TAKING reason AS Option<String> GIVING String.
+    CONSIDER reason
+        WHEN Some(r)
+            GIVE r.
+        WHEN None
+            GIVE "no_paper".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaBuildLoop TAKING tasks AS List<JValue> AND papers AS List<JValue> AND known
+    AS List<String> AND enrich AS List<(String, JValue)> AND unmapped AS List<(String, Int)> GIVING
+    (List<(String, JValue)>, List<(String, Int)>).
+    CONSIDER tasks
+        WHEN []
+            GIVE (enrich, unmapped).
+        WHEN Cons(task, rest)
+            CONSIDER pytaniaResolve(task, papers)
+                WHEN (paperOpt, reasonOpt)
+                    CONSIDER paperOpt
+                        WHEN None
+                            LET r BE pytaniaReasonOr(reasonOpt).
+                            GIVE pytaniaBuildLoop(rest, papers, known, enrich, pytaniaCountBump(
+                                unmapped, r)).
+                        WHEN Some(paperId)
+                            CONSIDER pytaniaNumber(task)
+                                WHEN None
+                                    GIVE pytaniaBuildLoop(rest, papers, known, enrich,
+                                        pytaniaCountBump(unmapped, "no_number")).
+                                WHEN Some(number)
+                                    LET qid BE paperId JOINED WITH "/zad/" JOINED WITH number.
+                                    IF NOT elem(qid, known) THEN
+                                        GIVE pytaniaBuildLoop(rest, papers, known, enrich,
+                                            pytaniaCountBump(unmapped, "unknown_question")).
+                                    OTHERWISE
+                                        CONSIDER pytaniaTopics(task)
+                                            WHEN None
+                                                GIVE pytaniaBuildLoop(rest, papers, known, enrich,
+                                                    pytaniaCountBump(unmapped, "no_topics")).
+                                            WHEN Some(topics)
+                                                LET enrich2 BE pytaniaAddEnrich(enrich, qid,
+                                                    topics).
+                                                GIVE pytaniaBuildLoop(rest, papers, known,
+                                                    enrich2, unmapped).
+                                        END CONSIDER.
+                                    END IF.
+                            END CONSIDER.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaAddEnrich TAKING enrich AS List<(String, JValue)> AND qid AS String AND
+    topics AS String GIVING List<(String, JValue)>.
+    IF any(WITH p AS (String, JValue) GIVE ITEM 0 OF p IS EQUAL TO qid, enrich) THEN
+        GIVE enrich.
+    OTHERWISE
+        GIVE append(enrich, [(qid, JObj([("topics", JStr(topics))]))]).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaBuild TAKING tasks AS List<JValue> AND papers AS List<JValue> AND known AS
+    List<String> GIVING JValue.
+    CONSIDER pytaniaBuildLoop(tasks, papers, known, Nil, Nil)
+        WHEN (enrich, unmapped)
+            GIVE JObj([("enrich", JObj(enrich)), ("unmapped", JObj(map(WITH p AS (String, Int) GIVE
+                (ITEM 0 OF p, JInt(ITEM 1 OF p)), unmapped)))]).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaBuildJson TAKING tasksJson AS JValue AND papersJson AS JValue AND known AS
+    List<String> GIVING JValue.
+    CONSIDER tasksJson
+        WHEN JArr(tasks)
+            CONSIDER papersJson
+                WHEN JArr(papers)
+                    GIVE pytaniaBuild(tasks, papers, known).
+                WHEN ANY
+                    GIVE error("papers must be an array").
+            END CONSIDER.
+        WHEN ANY
+            GIVE error("tasks must be an array").
+    END CONSIDER.
+END FUNCTION.

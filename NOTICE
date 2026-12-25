@@ -137,3 +137,4 @@ copied from them:
 - szybkiekorepetycje_import: port of matura.lol/search_matugen szybkiekorepetycje task number, text cleanup, and entry rules (AGPL-3.0-or-later)
 - maturaonline_import: port of matura.lol/search_matugen matura-online arkusz matching, MDX flattening, and entry rules (AGPL-3.0-or-later)
 - matematykaorg_import: port of matura.lol/search_matugen matematyka.org.pl slug mapping, answer routing, and paper metadata rules (AGPL-3.0-or-later)
+- pytania_import: port of matura.lol/search_matugen pytania-maturalne paper resolution and topic mapping rules (AGPL-3.0-or-later)
