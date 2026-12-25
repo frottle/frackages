@@ -2921,6 +2921,7 @@ DEFINE UNCONFINED FUNCTION pgProcessQuery TAKING fd AS Int AND dbSpace AS Space<
     OTHERWISE
         LET c2 BE pgExecStatementsLoop(fd, dbSpace, conn, stmts).
         PERFORM pgSendReady(fd, status OF c2).
+        PERFORM pgMaybePersist(dbSpace).
         GIVE c2.
     END IF.
 END FUNCTION.
@@ -2944,6 +2945,7 @@ DEFINE UNCONFINED FUNCTION pgConnLoop TAKING fd AS Int AND dbSpace AS Space<PgDb
                         END CONSIDER.
                     OTHERWISE
                         LET c2 BE pgHandleExtended(fd, dbSpace, conn, t, payload).
+                        PERFORM pgPersistIfExecute(dbSpace, t).
                         GIVE pgConnLoop(fd, dbSpace, c2).
                     END IF.
                     END IF.
@@ -2994,6 +2996,127 @@ DEFINE UNCONFINED FUNCTION pgHandleClient TAKING fd AS Int AND dbSpace AS Space<
     END CONSIDER.
 END FUNCTION.
 
+DEFINE FUNCTION pgJsonArray TAKING v AS JValue GIVING List<JValue>.
+    CONSIDER v
+        WHEN JArr(xs)
+            GIVE xs.
+        WHEN ANY
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgOptToJson TAKING v AS Option<String> GIVING JValue.
+    CONSIDER v
+        WHEN None
+            GIVE JNull.
+        WHEN Some(s)
+            GIVE JStr(s).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgJsonToOpt TAKING v AS JValue GIVING Option<String>.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE Some(s).
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgColumnToJson TAKING c AS PgColumn GIVING JValue.
+    GIVE JObj([("name", JStr(name OF c)), ("type_name", JStr(type_name OF c)), ("type_oid", JInt(
+        type_oid OF c)), ("type_size", JInt(type_size OF c))]).
+END FUNCTION.
+
+DEFINE FUNCTION pgFieldStr TAKING v AS JValue AND key AS String AND fallback AS String GIVING
+    String.
+    CONSIDER getField(v, key)
+        WHEN Some(JStr(s))
+            GIVE s.
+        WHEN ANY
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgFieldInt TAKING v AS JValue AND key AS String AND fallback AS Int GIVING Int.
+    CONSIDER getField(v, key)
+        WHEN Some(JInt(n))
+            GIVE n.
+        WHEN ANY
+            GIVE fallback.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgJsonToColumn TAKING v AS JValue GIVING PgColumn.
+    GIVE PgColumn WITH name AS pgFieldStr(v, "name", ""), type_name AS pgFieldStr(v, "type_name",
+        "text"), type_oid AS pgFieldInt(v, "type_oid", 25), type_size AS pgFieldInt(v, "type_size",
+        NEGATIVE 1) END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION pgRowToJson TAKING row AS List<Option<String>> GIVING JValue.
+    GIVE JArr(map(pgOptToJson, row)).
+END FUNCTION.
+
+DEFINE FUNCTION pgJsonToRow TAKING v AS JValue GIVING List<Option<String>>.
+    GIVE map(pgJsonToOpt, pgJsonArray(v)).
+END FUNCTION.
+
+DEFINE FUNCTION pgTableToJson TAKING t AS PgTable GIVING JValue.
+    LET cols BE map(pgColumnToJson, columns OF t).
+    LET rs BE map(pgRowToJson, rows OF t).
+    GIVE JObj([("name", JStr(name OF t)), ("columns", JArr(cols)), ("rows", JArr(rs))]).
+END FUNCTION.
+
+DEFINE FUNCTION pgJsonToTable TAKING v AS JValue GIVING PgTable.
+    LET cols BE CONSIDER getField(v, "columns") WHEN Some(x) GIVE map(pgJsonToColumn,
+        pgJsonArray(x)) WHEN None GIVE Nil END CONSIDER.
+    LET rs BE CONSIDER getField(v, "rows") WHEN Some(x) GIVE map(pgJsonToRow, pgJsonArray(x))
+        WHEN None GIVE Nil END CONSIDER.
+    GIVE PgTable WITH name AS pgFieldStr(v, "name", ""), columns AS cols, rows AS rs END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION pgDbToJson TAKING db AS PgDb GIVING JValue.
+    GIVE JObj([("tables", JArr(map(pgTableToJson, tables OF db)))]).
+END FUNCTION.
+
+DEFINE FUNCTION pgJsonToDb TAKING v AS JValue GIVING PgDb.
+    LET ts BE CONSIDER getField(v, "tables") WHEN Some(x) GIVE map(pgJsonToTable, pgJsonArray(x))
+        WHEN None GIVE Nil END CONSIDER.
+    GIVE PgDb WITH tables AS ts END WITH.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION pgLoadDbFromPath TAKING path AS String GIVING PgDb.
+    IF strLength(path) IS EQUAL TO 0 OR NOT pathExists(path) THEN
+        GIVE pgDbNew().
+    OTHERWISE
+        CONSIDER tryParseJson(readFile(path))
+            WHEN Some(v)
+                GIVE pgJsonToDb(v).
+            WHEN None
+                GIVE pgDbNew().
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION pgMaybePersist TAKING dbSpace AS Space<PgDb> GIVING Unit.
+    LET path BE envVar("POSTGRES_DATA").
+    IF strLength(path) IS EQUAL TO 0 THEN
+        GIVE().
+    OTHERWISE
+        PERFORM writeFile(path, renderJson(pgDbToJson(spaceRead(dbSpace)))).
+        GIVE().
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION pgPersistIfExecute TAKING dbSpace AS Space<PgDb> AND t AS Int GIVING
+    Unit.
+    IF t IS EQUAL TO 69 OR t IS EQUAL TO 83 THEN
+        GIVE pgMaybePersist(dbSpace).
+    OTHERWISE
+        GIVE().
+    END IF.
+END FUNCTION.
+
 DEFINE UNCONFINED FUNCTION pgServerRun TAKING port AS Int AND dbSpace AS Space<PgDb> GIVING Unit.
     LET listener BE tcpListen(port).
     PERFORM println("postgres (Frottle pgrust wire) listening on 127.0.0.1:" JOINED WITH
@@ -3007,7 +3130,9 @@ DEFINE UNCONFINED FUNCTION pgServerRun TAKING port AS Int AND dbSpace AS Space<P
 END FUNCTION.
 
 DEFINE UNCONFINED FUNCTION pgServe TAKING port AS Int GIVING Unit.
-    GIVE pgServerRun(port, spaceNew(pgDbNew())).
+    LET path BE envVar("POSTGRES_DATA").
+    LET db BE pgLoadDbFromPath(path).
+    GIVE pgServerRun(port, spaceNew(db)).
 END FUNCTION.
 
 DEFINE FUNCTION pgFindStatement TAKING stmts AS List<(String, String)> AND name AS String GIVING
