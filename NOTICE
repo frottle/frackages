@@ -82,3 +82,4 @@ copied from them:
 - tempfile: inspired by Python tempfile (PSF-2.0) and temporary path conventions
 - shlex: inspired by Python shlex (PSF-2.0) and POSIX shell quoting rules
 - textwrap: inspired by Python textwrap (PSF-2.0) and word-wrapping conventions
+- secrets: inspired by Python secrets (PSF-2.0) and token-generation conventions
