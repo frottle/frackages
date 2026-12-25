@@ -75,3 +75,4 @@ copied from them:
 - decimal: inspired by Python decimal (PSF-2.0) and fixed-point decimal arithmetic
 - uuid: inspired by Python uuid (PSF-2.0) and RFC 4122/9562 UUID formats
 - functools: inspired by Python functools (PSF-2.0) and functional composition idioms
+- bisect: inspired by Python bisect (PSF-2.0) and binary search algorithms

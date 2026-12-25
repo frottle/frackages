@@ -1,0 +1,5 @@
+name: bisect
+license: AGPL-3.0-or-later
+entry: bisect.fr
+sources: bisect.fr
+description: binary search, membership, range counts, and sorted-list insertion/removal

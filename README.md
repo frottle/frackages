@@ -77,6 +77,7 @@ Container tooling:
 - `decimal` - fixed-point decimal arithmetic with parsing/rendering, add/sub/mul/div, rounding, normalization, and comparisons
 - `uuid` - UUID validation/parsing/formatting and deterministic or time-seeded v4 generation
 - `functools` - function combinators (pipe/compose/on/negate/applyN/fixedPoint) and diff-memory memoization cache
+- `bisect` - binary search (`left`/`right`), membership, range counts, sorted insertion/removal
 
 ## Install
 

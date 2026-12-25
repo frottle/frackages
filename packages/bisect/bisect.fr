@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// bisect - binary search and sorted-list insertion written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. bisect.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE UNCONFINED FUNCTION bisectLeftArray TAKING arr AS Array<Int> AND x AS Int GIVING Int.
+    LET lo BE spaceNew(0).
+    LET hi BE spaceNew(arrayLength(arr)).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(lo) IS LESS THAN spaceRead(hi), WITH NOTHING DO
+        LET mid BE (spaceRead(lo) PLUS spaceRead(hi)) DIVIDED BY 2.
+        LET v BE arrayGet(arr, mid).
+        PERFORM IF v IS LESS THAN x THEN DO GIVE spaceUpdate(lo, mid PLUS 1). END DO OTHERWISE DO
+            GIVE spaceUpdate(hi, mid). END DO END IF.
+        GIVE().
+        END WITH).
+    GIVE spaceRead(lo).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bisectRightArray TAKING arr AS Array<Int> AND x AS Int GIVING Int.
+    LET lo BE spaceNew(0).
+    LET hi BE spaceNew(arrayLength(arr)).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(lo) IS LESS THAN spaceRead(hi), WITH NOTHING DO
+        LET mid BE (spaceRead(lo) PLUS spaceRead(hi)) DIVIDED BY 2.
+        LET v BE arrayGet(arr, mid).
+        PERFORM IF v IS AT MOST x THEN DO GIVE spaceUpdate(lo, mid PLUS 1). END DO OTHERWISE DO
+            GIVE spaceUpdate(hi, mid). END DO END IF.
+        GIVE().
+        END WITH).
+    GIVE spaceRead(lo).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bisectLeft TAKING xs AS List<Int> AND x AS Int GIVING Int.
+    GIVE bisectLeftArray(arrayNew(xs), x).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bisectRight TAKING xs AS List<Int> AND x AS Int GIVING Int.
+    GIVE bisectRightArray(arrayNew(xs), x).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bisectFind TAKING xs AS List<Int> AND x AS Int GIVING Option<Int>.
+    LET arr BE arrayNew(xs).
+    LET i BE bisectLeftArray(arr, x).
+    IF i IS AT LEAST arrayLength(arr) THEN
+        GIVE None.
+    OTHERWISE
+        IF arrayGet(arr, i) IS EQUAL TO x THEN
+            GIVE Some(i).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bisectContains TAKING xs AS List<Int> AND x AS Int GIVING Bool.
+    CONSIDER bisectFind(xs, x)
+        WHEN Some(ANY)
+            GIVE TRUE.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION bisectInsertAt TAKING xs AS List<Int> AND idx AS Int AND x AS Int GIVING List<Int>.
+    IF idx IS AT MOST 0 THEN
+        GIVE Cons(x, xs).
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE [x].
+            WHEN Cons(y, rest)
+                GIVE Cons(y, bisectInsertAt(rest, idx MINUS 1, x)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bisectInsertLeft TAKING xs AS List<Int> AND x AS Int GIVING
+    List<Int>.
+    GIVE bisectInsertAt(xs, bisectLeft(xs, x), x).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bisectInsertRight TAKING xs AS List<Int> AND x AS Int GIVING
+    List<Int>.
+    GIVE bisectInsertAt(xs, bisectRight(xs, x), x).
+END FUNCTION.
+
+DEFINE FUNCTION bisectRemoveAt TAKING xs AS List<Int> AND idx AS Int GIVING List<Int>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(y, rest)
+            IF idx IS AT MOST 0 THEN
+                GIVE rest.
+            OTHERWISE
+                GIVE Cons(y, bisectRemoveAt(rest, idx MINUS 1)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bisectRemove TAKING xs AS List<Int> AND x AS Int GIVING List<Int>.
+    CONSIDER bisectFind(xs, x)
+        WHEN Some(i)
+            GIVE bisectRemoveAt(xs, i).
+        WHEN None
+            GIVE xs.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION bisectRangeCount TAKING xs AS List<Int> AND lo AS Int AND hi AS Int
+    GIVING Int.
+    IF lo IS GREATER THAN hi THEN
+        GIVE 0.
+    OTHERWISE
+        GIVE bisectLeft(xs, hi) MINUS bisectLeft(xs, lo).
+    END IF.
+END FUNCTION.
