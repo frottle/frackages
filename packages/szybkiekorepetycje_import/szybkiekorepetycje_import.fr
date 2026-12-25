@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// szybkiekorepetycje_import - task number parsing, text cleanup, and enrichment entries.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. szybkiekorepetycje_import.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION szybkieFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE szybkieFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieIsWhitespace TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS EQUAL TO 32 OR n IS EQUAL TO 9 OR n IS EQUAL TO 10 OR n IS EQUAL TO 11 OR n IS
+        EQUAL TO 12 OR n IS EQUAL TO 13.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieIsDigit TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieSkipWhitespace TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF szybkieIsWhitespace(strSlice(s, i, i PLUS 1)) THEN
+        GIVE szybkieSkipWhitespace(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieSkipDigits TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF szybkieIsDigit(strSlice(s, i, i PLUS 1)) THEN
+        GIVE szybkieSkipDigits(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieNumberAt TAKING s AS String AND pos AS Int GIVING Option<String>.
+    LET start BE szybkieSkipWhitespace(s, pos).
+    IF start IS AT LEAST strLength(s) OR NOT szybkieIsDigit(strSlice(s, start, start PLUS 1)) THEN
+        GIVE None.
+    OTHERWISE
+        LET end0 BE szybkieSkipDigits(s, start).
+        LET end BE szybkieMaybeDecimal(s, end0).
+        GIVE Some(strSlice(s, start, end)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieMaybeDecimal TAKING s AS String AND end0 AS Int GIVING Int.
+    IF end0 IS LESS THAN strLength(s) AND strSlice(s, end0, end0 PLUS 1) IS EQUAL TO "." THEN
+        LET after BE szybkieSkipDigits(s, end0 PLUS 1).
+        IF after IS GREATER THAN end0 PLUS 1 THEN
+            GIVE after.
+        OTHERWISE
+            GIVE end0.
+        END IF.
+    OTHERWISE
+        GIVE end0.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieNumberLoop TAKING s AS String AND from AS Int GIVING Option<String>.
+    LET idx BE szybkieFindSub(s, "zadanie", from).
+    IF idx IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER szybkieNumberAt(s, idx PLUS 7)
+            WHEN Some(n)
+                GIVE Some(n).
+            WHEN None
+                GIVE szybkieNumberLoop(s, idx PLUS 7).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieNumber TAKING zrodlo AS Option<String> GIVING Option<String>.
+    CONSIDER zrodlo
+        WHEN None
+            GIVE None.
+        WHEN Some(s)
+            GIVE szybkieNumberLoop(s, 0).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieCollapseWhitespaceLoop TAKING s AS String AND i AS Int AND pendingSpace AS
+    Bool AND started AS Bool AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF szybkieIsWhitespace(c) THEN
+            IF started THEN
+                GIVE szybkieCollapseWhitespaceLoop(s, i PLUS 1, TRUE, TRUE, acc).
+            OTHERWISE
+                GIVE szybkieCollapseWhitespaceLoop(s, i PLUS 1, FALSE, FALSE, acc).
+            END IF.
+        OTHERWISE
+            IF pendingSpace THEN
+                GIVE szybkieCollapseWhitespaceLoop(s, i PLUS 1, FALSE, TRUE, acc JOINED WITH " "
+                    JOINED WITH c).
+            OTHERWISE
+                GIVE szybkieCollapseWhitespaceLoop(s, i PLUS 1, FALSE, TRUE, acc JOINED WITH c).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieCleanStr TAKING s AS String GIVING Option<String>.
+    LET out BE szybkieCollapseWhitespaceLoop(s, 0, FALSE, FALSE, "").
+    IF strLength(out) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(out).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieClean TAKING value AS Option<String> GIVING Option<String>.
+    CONSIDER value
+        WHEN None
+            GIVE None.
+        WHEN Some(s)
+            GIVE szybkieCleanStr(s).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieScalarText TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN JInt(n)
+            GIVE intToStr(n).
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN JBool(b)
+            GIVE IF b THEN "true" OTHERWISE "false" END IF.
+        WHEN ANY
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieFieldClean TAKING row AS JValue AND key AS String GIVING Option<String>.
+    CONSIDER getField(row, key)
+        WHEN Some(v)
+            GIVE szybkieCleanStr(szybkieScalarText(v)).
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieTaskPartsLoop TAKING keys AS List<String> AND row AS JValue AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER keys
+        WHEN []
+            GIVE acc.
+        WHEN Cons(key, rest)
+            CONSIDER szybkieFieldClean(row, key)
+                WHEN Some(v)
+                    GIVE szybkieTaskPartsLoop(rest, row, append(acc, [v])).
+                WHEN None
+                    GIVE szybkieTaskPartsLoop(rest, row, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieTaskText TAKING row AS JValue GIVING Option<String>.
+    LET parts0 BE szybkieTaskPartsLoop(["description", "code", "hint"], row, Nil).
+    LET parts BE szybkieTaskTemplatePart(row, parts0).
+    IF length(parts) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(szybkieJoinDoubleNewline(parts)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieTaskTemplatePart TAKING row AS JValue AND parts AS List<String> GIVING
+    List<String>.
+    CONSIDER getField(row, "data")
+        WHEN Some(JObj(fields))
+            CONSIDER lookup("template", fields)
+                WHEN Some(JStr(template))
+                    CONSIDER szybkieCleanStr(template)
+                        WHEN Some(v)
+                            GIVE append(parts, [v]).
+                        WHEN None
+                            GIVE parts.
+                    END CONSIDER.
+                WHEN ANY
+                    GIVE parts.
+            END CONSIDER.
+        WHEN ANY
+            GIVE parts.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieJoinDoubleNewline TAKING parts AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN p
+        OTHERWISE acc JOINED WITH "\n\n" JOINED WITH p END IF, "", arrayNew(parts)).
+END FUNCTION.
+
+DEFINE FUNCTION szybkieRowKindIsMc TAKING row AS JValue GIVING Bool.
+    CONSIDER getField(row, "kind")
+        WHEN Some(JStr(kind))
+            GIVE kind IS EQUAL TO "mc".
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieSourceUrl TAKING row AS JValue GIVING Option<String>.
+    CONSIDER getField(row, "url")
+        WHEN Some(JStr(url))
+            IF strStartsWith(url, "/") THEN
+                GIVE Some("https://szybkiekorepetycje.com" JOINED WITH url).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieBuildEntry TAKING row AS JValue GIVING Option<JValue>.
+    LET fields0 BE szybkieEntryAnswer(row, Nil).
+    LET fields1 BE szybkieEntryText(row, fields0).
+    LET fields2 BE szybkieEntryUrl(row, fields1).
+    IF length(fields2) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(JObj(fields2)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieEntryAppendClean TAKING row AS JValue AND rowKey AS String AND outKey AS
+    String AND fields AS List<(String, JValue)> GIVING List<(String, JValue)>.
+    CONSIDER szybkieFieldClean(row, rowKey)
+        WHEN Some(v)
+            GIVE append(fields, [(outKey, JStr(v))]).
+        WHEN None
+            GIVE fields.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieEntryAnswer TAKING row AS JValue AND fields AS List<(String, JValue)> GIVING
+    List<(String, JValue)>.
+    LET f1 BE szybkieEntryAppendClean(row, "answer", "answer", fields).
+    GIVE szybkieEntryAppendClean(row, "explanation", "answer_text", f1).
+END FUNCTION.
+
+DEFINE FUNCTION szybkieEntryText TAKING row AS JValue AND fields AS List<(String, JValue)> GIVING
+    List<(String, JValue)>.
+    IF szybkieRowKindIsMc(row) THEN
+        GIVE fields.
+    OTHERWISE
+        CONSIDER szybkieTaskText(row)
+            WHEN Some(t)
+                GIVE append(fields, [("text", JStr(t))]).
+            WHEN None
+                GIVE fields.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION szybkieEntryUrl TAKING row AS JValue AND fields AS List<(String, JValue)> GIVING
+    List<(String, JValue)>.
+    CONSIDER szybkieSourceUrl(row)
+        WHEN Some(url)
+            GIVE append(fields, [("source_url", JStr(url))]).
+        WHEN None
+            GIVE fields.
+    END CONSIDER.
+END FUNCTION.
+

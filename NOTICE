@@ -134,3 +134,4 @@ copied from them:
 - biologhelp_import: port of matura.lol/search_matugen biologhelp.pl link-only importer rules (AGPL-3.0-or-later)
 - cloudflare: port of matura.lol/search_matugen Cloudflare analytics token, fallback data, and stats parsing rules (AGPL-3.0-or-later)
 - sprawnamatura_import: port of matura.lol/search_matugen sprawnamatura metadata, entry, and leftover matching rules (AGPL-3.0-or-later)
+- szybkiekorepetycje_import: port of matura.lol/search_matugen szybkiekorepetycje task number, text cleanup, and entry rules (AGPL-3.0-or-later)

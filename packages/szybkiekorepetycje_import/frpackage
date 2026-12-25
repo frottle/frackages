@@ -1,0 +1,6 @@
+name: szybkiekorepetycje_import
+license: AGPL-3.0-or-later
+entry: szybkiekorepetycje_import.fr
+sources: szybkiekorepetycje_import.fr
+deps: json
+description: task number parsing, text cleanup, and enrichment entries for szybkiekorepetycje tasks

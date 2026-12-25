@@ -133,6 +133,7 @@ Container tooling:
 - `biologhelp_import` - link corpus questions and subpoints to biologhelp.pl task pages without copying content
 - `cloudflare` - Cloudflare analytics token resolution, fallback hourly traffic data, count formatting, and GraphQL stats parsing
 - `sprawnamatura_import` - source-label metadata, answer entry construction, and text-similarity leftover matching for sprawnamatura tasks
+- `szybkiekorepetycje_import` - task number parsing, whitespace cleanup, description/pseudocode text assembly, and enrichment entry construction
 
 ## Install
 
