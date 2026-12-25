@@ -67,3 +67,4 @@ http
 enum
 queue
 ipaddress
+binascii

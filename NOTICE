@@ -94,3 +94,4 @@ copied from them:
 - enum: inspired by Python enum (PSF-2.0) and named integer enumeration patterns
 - queue: inspired by Python queue (PSF-2.0) and persistent FIFO/LIFO data structures
 - ipaddress: inspired by Python ipaddress (PSF-2.0) and IPv4/CIDR conventions
+- binascii: inspired by Python binascii/zlib (PSF-2.0) and standard CRC-32/Adler-32 checksums

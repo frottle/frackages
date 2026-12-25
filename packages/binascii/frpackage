@@ -1,0 +1,6 @@
+name: binascii
+license: AGPL-3.0-or-later
+entry: binascii.fr
+sources: binascii.fr
+deps: bits
+description: hex encoding/decoding, CRC-32, and Adler-32 checksums for ASCII strings

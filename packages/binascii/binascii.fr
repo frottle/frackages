@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// binascii - hex conversion, CRC-32, and Adler-32 checksums in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. binascii.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "bits".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION binasciiHexDigit TAKING n AS Int GIVING String.
+    GIVE strSlice("0123456789abcdef", n, n PLUS 1).
+END FUNCTION.
+
+DEFINE FUNCTION binasciiByteHex TAKING n AS Int GIVING String.
+    GIVE binasciiHexDigit(n DIVIDED BY 16) JOINED WITH binasciiHexDigit(n MODULO 16).
+END FUNCTION.
+
+DEFINE FUNCTION binasciiHexlify TAKING s AS String GIVING String.
+    IF NOT strIsAscii(s) THEN
+        GIVE error("binascii: hexlify expects an ASCII string").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH
+        binasciiByteHex(charCode(c)), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION binasciiHexVal TAKING c AS String GIVING Int.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 48 AND n IS AT MOST 57 THEN
+        GIVE n MINUS 48.
+    OTHERWISE
+    IF n IS AT LEAST 65 AND n IS AT MOST 70 THEN
+        GIVE n MINUS 55.
+    OTHERWISE
+    IF n IS AT LEAST 97 AND n IS AT MOST 102 THEN
+        GIVE n MINUS 87.
+    OTHERWISE
+        GIVE NEGATIVE 1.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION binasciiIsHex TAKING s AS String GIVING Bool.
+    GIVE all(WITH c AS String GIVE binasciiHexVal(c) IS AT LEAST 0, strChars(s)).
+END FUNCTION.
+
+DEFINE FUNCTION binasciiUnhexPairs TAKING cs AS List<String> AND acc AS String GIVING
+    Option<String>.
+    CONSIDER cs
+        WHEN []
+            GIVE Some(acc).
+        WHEN Cons(c0, rest0)
+            CONSIDER rest0
+                WHEN []
+                    GIVE None.
+                WHEN Cons(c1, rest1)
+                    LET hi BE binasciiHexVal(c0).
+                    LET lo BE binasciiHexVal(c1).
+                    IF hi IS LESS THAN 0 OR lo IS LESS THAN 0 THEN
+                        GIVE None.
+                    OTHERWISE
+                        LET ch BE charFromCode(hi TIMES 16 PLUS lo).
+                        GIVE binasciiUnhexPairs(rest1, acc JOINED WITH ch).
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION binasciiTryUnhexlify TAKING s AS String GIVING Option<String>.
+    GIVE binasciiUnhexPairs(strChars(s), "").
+END FUNCTION.
+
+DEFINE FUNCTION binasciiUnhexlify TAKING s AS String GIVING String.
+    CONSIDER binasciiTryUnhexlify(s)
+        WHEN Some(out)
+            GIVE out.
+        WHEN None
+            GIVE error("binascii: invalid hex string").
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION binasciiCrcStep TAKING crc AS Int AND n AS Int GIVING Int.
+    IF n IS AT MOST 0 THEN
+        GIVE crc.
+    OTHERWISE
+        LET next BE IF crc MODULO 2 IS EQUAL TO 1 THEN bitXor(crc DIVIDED BY 2, 3988292384)
+            OTHERWISE crc DIVIDED BY 2 END IF.
+        GIVE binasciiCrcStep(next, n MINUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION binasciiCrc32Loop TAKING cs AS List<String> AND crc AS Int GIVING Int.
+    CONSIDER cs
+        WHEN []
+            GIVE bitXor(crc, 4294967295).
+        WHEN Cons(c, rest)
+            LET mixed BE bitXor(crc, charCode(c)).
+            GIVE binasciiCrc32Loop(rest, binasciiCrcStep(mixed, 8)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION binasciiCrc32 TAKING s AS String GIVING Int.
+    IF NOT strIsAscii(s) THEN
+        GIVE error("binascii: crc32 expects an ASCII string").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE binasciiCrc32Loop(strChars(s), 4294967295).
+END FUNCTION.
+
+DEFINE FUNCTION binasciiAdler32Loop TAKING cs AS List<String> AND a AS Int AND b AS Int GIVING Int.
+    CONSIDER cs
+        WHEN []
+            GIVE b TIMES 65536 PLUS a.
+        WHEN Cons(c, rest)
+            LET na BE (a PLUS charCode(c)) MODULO 65521.
+            LET nb BE (b PLUS na) MODULO 65521.
+            GIVE binasciiAdler32Loop(rest, na, nb).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION binasciiAdler32 TAKING s AS String GIVING Int.
+    IF NOT strIsAscii(s) THEN
+        GIVE error("binascii: adler32 expects an ASCII string").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE binasciiAdler32Loop(strChars(s), 1, 0).
+END FUNCTION.
