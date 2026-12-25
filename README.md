@@ -137,6 +137,7 @@ Container tooling:
 - `maturaonline_import` - arkusz slug parsing and matching, MDX/HTML solution flattening, short-answer extraction, and enrichment entry construction
 - `matematykaorg_import` - arkusz slug-to-paper mapping, answer letter routing, paper metadata/categories, and task URLs
 - `pytania_import` - pytania-maturalne subject/level/year/month resolution, topic extraction, ambiguity handling, and enrichment mapping
+- `pytania_scrape` - facet query payload enumeration, result decoding, canonical hit IDs, and topic-merging task aggregation
 
 ## Install
 

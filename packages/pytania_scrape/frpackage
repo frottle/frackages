@@ -1,0 +1,6 @@
+name: pytania_scrape
+license: AGPL-3.0-or-later
+entry: pytania_scrape.fr
+sources: pytania_scrape.fr
+deps: json, hashlib, codecs, normalize
+description: query payload enumeration, result decoding, and hit merging for pytania-maturalne

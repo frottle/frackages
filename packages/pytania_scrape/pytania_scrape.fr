@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// pytania_scrape - query payload enumeration, result decoding, and hit merging.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. pytania_scrape.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "hashlib".
+IMPORT "codecs".
+IMPORT "normalize".
+
+DEFINE RECORD PytaniaTask WITH
+    id AS String,
+    subject AS JValue,
+    level AS JValue,
+    year AS String,
+    task_number AS String,
+    provider AS JValue,
+    content AS JValue,
+    pdf_url AS JValue,
+    source_url AS JValue,
+    topics AS List<String>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION pytaniaBase GIVING String.
+    GIVE "https://pytania-maturalne.pl".
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaEndpoint GIVING String.
+    GIVE "https://pytania-maturalne.pl/proxy.php?endpoint=search".
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaUserAgent GIVING String.
+    GIVE "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0".
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPage GIVING Int.
+    GIVE 100.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaMaxOffset GIVING Int.
+    GIVE 5000.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPayload TAKING subject AS String AND category AS String AND level AS String
+    AND examType AS String GIVING JValue.
+    LET query BE IF category IS NOT EQUAL TO "All" THEN category OTHERWISE subject END IF.
+    GIVE JObj([("query", JStr(query)), ("subject", JStr(subject)), ("category", JStr(category)),
+        ("level", JStr(level)), ("exam_type", JStr(examType))]).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPayloadCategory TAKING subject AS String AND category AS String GIVING
+    JValue.
+    GIVE pytaniaPayload(subject, category, "All", "All").
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPayloadLevel TAKING subject AS String AND level AS String GIVING JValue.
+    GIVE pytaniaPayload(subject, "All", level, "All").
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPayloadExam TAKING subject AS String AND examType AS String GIVING JValue.
+    GIVE pytaniaPayload(subject, "All", "All", examType).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPayloadAll TAKING subject AS String GIVING JValue.
+    GIVE pytaniaPayload(subject, "All", "All", "All").
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPayloadsForSubject TAKING subject AS String AND categories AS
+    List<String> GIVING List<JValue>.
+    LET byCategory BE map(WITH c AS String GIVE pytaniaPayloadCategory(subject, c), categories).
+    LET byLevel BE map(WITH l AS String GIVE pytaniaPayloadLevel(subject, l),
+        pytaniaLevelsList()).
+    LET byExam BE map(WITH e AS String GIVE pytaniaPayloadExam(subject, e), pytaniaExamTypes()).
+    GIVE append(append(append(byCategory, byLevel), byExam), [pytaniaPayloadAll(subject)]).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPayloadsLoop TAKING cats AS List<(String, List<String>)> AND acc AS
+    List<JValue> GIVING List<JValue>.
+    CONSIDER cats
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((subject, categories), rest)
+            LET ps BE pytaniaPayloadsForSubject(subject, categories).
+            GIVE pytaniaPayloadsLoop(rest, append(reverse(ps), acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaPayloads GIVING List<JValue>.
+    GIVE pytaniaPayloadsLoop(pytaniaCategories(), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaScalarText TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN JInt(n)
+            GIVE intToStr(n).
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN JBool(b)
+            GIVE IF b THEN "True" OTHERWISE "False" END IF.
+        WHEN JNull
+            GIVE "".
+        WHEN ANY
+            GIVE renderJson(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaFieldText TAKING row AS JValue AND key AS String GIVING String.
+    CONSIDER getField(row, key)
+        WHEN Some(v)
+            GIVE pytaniaScalarText(v).
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaLastSlash TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "/" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE pytaniaLastSlash(s, i MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaCanonical TAKING result AS JValue GIVING String.
+    LET number BE pytaniaFieldText(result, "task_number").
+    LET pdf BE pytaniaFieldText(result, "pdf_url").
+    IF strLength(pdf) IS GREATER THAN 0 THEN
+        LET idx BE pytaniaLastSlash(pdf, strLength(pdf) MINUS 1).
+        LET base BE strSlice(pdf, idx PLUS 1, strLength(pdf)).
+        GIVE base JOINED WITH "#" JOINED WITH number.
+    OTHERWISE
+        LET blob BE pytaniaFieldText(result, "subject") JOINED WITH "|" JOINED WITH
+            pytaniaFieldText(result, "level") JOINED WITH "|" JOINED WITH pytaniaFieldText(result,
+            "year") JOINED WITH "|" JOINED WITH number JOINED WITH "|" JOINED WITH
+            pytaniaFieldText(result, "content").
+        LET hex BE hashlibSha256HexFromBytes(codecsUtf8Encode(blob)).
+        GIVE strSlice(hex, 0, 16).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaDecode TAKING body AS String GIVING Option<JValue>.
+    CONSIDER tryParseJson(body)
+        WHEN None
+            GIVE None.
+        WHEN Some(data)
+            CONSIDER getField(data, "results")
+                WHEN Some(JArr(items))
+                    GIVE Some(data).
+                WHEN ANY
+                    GIVE None.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTaskFindLoop TAKING tasks AS List<PytaniaTask> AND id AS String GIVING
+    Option<Int>.
+    GIVE pytaniaTaskFindIndex(tasks, id, 0).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTaskFindIndex TAKING tasks AS List<PytaniaTask> AND id AS String AND i AS
+    Int GIVING Option<Int>.
+    CONSIDER tasks
+        WHEN []
+            GIVE None.
+        WHEN Cons(t, rest)
+            IF id OF t IS EQUAL TO id THEN
+                GIVE Some(i).
+            OTHERWISE
+                GIVE pytaniaTaskFindIndex(rest, id, i PLUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTaskAt TAKING tasks AS List<PytaniaTask> AND i AS Int GIVING PytaniaTask.
+    CONSIDER tasks
+        WHEN []
+            GIVE error("pytania task index out of range").
+        WHEN Cons(t, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE t.
+            OTHERWISE
+                GIVE pytaniaTaskAt(rest, i MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTaskSet TAKING tasks AS List<PytaniaTask> AND i AS Int AND task AS
+    PytaniaTask GIVING List<PytaniaTask>.
+    CONSIDER tasks
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(t, rest)
+            IF i IS EQUAL TO 0 THEN
+                GIVE Cons(task, rest).
+            OTHERWISE
+                GIVE Cons(t, pytaniaTaskSet(rest, i MINUS 1, task)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTaskNew TAKING row AS JValue AND id AS String GIVING PytaniaTask.
+    LET subject BE CONSIDER getField(row, "subject") WHEN Some(v) GIVE v WHEN None GIVE JNull END
+        CONSIDER.
+    LET level BE CONSIDER getField(row, "level") WHEN Some(v) GIVE v WHEN None GIVE JNull END
+        CONSIDER.
+    LET provider BE CONSIDER getField(row, "provider") WHEN Some(v) GIVE v WHEN None GIVE JNull
+        END CONSIDER.
+    LET content BE CONSIDER getField(row, "content") WHEN Some(v) GIVE v WHEN None GIVE JNull END
+        CONSIDER.
+    LET pdf BE CONSIDER getField(row, "pdf_url") WHEN Some(v) GIVE v WHEN None GIVE JNull END
+        CONSIDER.
+    LET source BE CONSIDER getField(row, "source_url") WHEN Some(v) GIVE v WHEN None GIVE JNull END
+        CONSIDER.
+    GIVE PytaniaTask WITH id AS id, subject AS subject, level AS level, year AS pytaniaFieldText(
+        row, "year"), task_number AS pytaniaFieldText(row, "task_number"), provider AS provider,
+        content AS content, pdf_url AS pdf, source_url AS source, topics AS Nil END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTaskAddTopic TAKING task AS PytaniaTask AND category AS String GIVING
+    PytaniaTask.
+    IF strLength(category) IS EQUAL TO 0 OR elem(category, topics OF task) THEN
+        GIVE task.
+    OTHERWISE
+        GIVE PytaniaTask WITH id AS id OF task, subject AS subject OF task, level AS level OF task,
+            year AS year OF task, task_number AS task_number OF task, provider AS provider OF task,
+            content AS content OF task, pdf_url AS pdf_url OF task, source_url AS
+            source_url OF task, topics AS append(topics OF task, [category]) END WITH.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTrim TAKING s AS String GIVING String.
+    GIVE normalizeTrim(s).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaMergeLoop TAKING rows AS List<JValue> AND tasks AS List<PytaniaTask>
+    GIVING List<PytaniaTask>.
+    CONSIDER rows
+        WHEN []
+            GIVE tasks.
+        WHEN Cons(row, rest)
+            LET tid BE pytaniaCanonical(row).
+            LET category BE pytaniaTrim(pytaniaFieldText(row, "category")).
+            CONSIDER pytaniaTaskFindLoop(tasks, tid)
+                WHEN Some(idx)
+                    LET task BE pytaniaTaskAt(tasks, idx).
+                    GIVE pytaniaMergeLoop(rest, pytaniaTaskSet(tasks, idx, pytaniaTaskAddTopic(task,
+                        category))).
+                WHEN None
+                    LET task BE pytaniaTaskAddTopic(pytaniaTaskNew(row, tid), category).
+                    GIVE pytaniaMergeLoop(rest, append(tasks, [task])).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaJoinComma TAKING xs AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND x AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN x
+        OTHERWISE acc JOINED WITH ", " JOINED WITH x END IF, "", arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTaskJson TAKING task AS PytaniaTask GIVING JValue.
+    GIVE JObj([("id", JStr(id OF task)), ("subject", subject OF task), ("level", level OF task),
+        ("year", JStr(year OF task)), ("task_number", JStr(task_number OF task)), ("provider",
+        provider OF task), ("content", content OF task), ("pdf_url", pdf_url OF task),
+        ("source_url", source_url OF task), ("topics", JStr(pytaniaJoinComma(topics OF task)))]).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaStrLessLoop TAKING a AS List<String> AND b AS List<String> GIVING Bool.
+    CONSIDER a
+        WHEN []
+            GIVE NOT (length(b) IS EQUAL TO 0).
+        WHEN Cons(x, xs)
+            CONSIDER b
+                WHEN []
+                    GIVE FALSE.
+                WHEN Cons(y, ys)
+                    IF charCode(x) IS LESS THAN charCode(y) THEN
+                        GIVE TRUE.
+                    OTHERWISE
+                    IF charCode(x) IS GREATER THAN charCode(y) THEN
+                        GIVE FALSE.
+                    OTHERWISE
+                        GIVE pytaniaStrLessLoop(xs, ys).
+                    END IF.
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaStrLess TAKING a AS String AND b AS String GIVING Bool.
+    GIVE pytaniaStrLessLoop(strChars(a), strChars(b)).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaTaskLess TAKING a AS PytaniaTask AND b AS PytaniaTask GIVING Bool.
+    LET sa BE pytaniaScalarText(subject OF a).
+    LET sb BE pytaniaScalarText(subject OF b).
+    IF sa IS NOT EQUAL TO sb THEN
+        GIVE pytaniaStrLess(sa, sb).
+    OTHERWISE
+        GIVE pytaniaStrLess(id OF a, id OF b).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaInsertTask TAKING acc AS List<PytaniaTask> AND task AS PytaniaTask GIVING
+    List<PytaniaTask>.
+    CONSIDER acc
+        WHEN []
+            GIVE [task].
+        WHEN Cons(x, rest)
+            IF pytaniaTaskLess(task, x) THEN
+                GIVE Cons(task, acc).
+            OTHERWISE
+                GIVE Cons(x, pytaniaInsertTask(rest, task)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaSortTasksLoop TAKING tasks AS List<PytaniaTask> AND acc AS
+    List<PytaniaTask> GIVING List<PytaniaTask>.
+    CONSIDER tasks
+        WHEN []
+            GIVE acc.
+        WHEN Cons(t, rest)
+            GIVE pytaniaSortTasksLoop(rest, pytaniaInsertTask(acc, t)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaMerge TAKING rows AS List<JValue> GIVING List<JValue>.
+    LET tasks BE pytaniaSortTasksLoop(pytaniaMergeLoop(rows, Nil), Nil).
+    GIVE map(WITH t AS PytaniaTask GIVE pytaniaTaskJson(t), tasks).
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaCategories GIVING List<(String, List<String>)>.
+    GIVE [
+        ("matematyka",
+            [
+                "Liczby rzeczywiste",
+                "Wyra" JOINED WITH charFromCode(380) JOINED WITH "enia algebraiczne",
+                "R" JOINED WITH charFromCode(243) JOINED WITH "wnania i nier" JOINED WITH
+                    charFromCode(243) JOINED WITH "wno" JOINED WITH
+                    charFromCode(347) JOINED WITH "ci",
+                "Uk" JOINED WITH charFromCode(322) JOINED WITH "ady r" JOINED WITH
+                    charFromCode(243) JOINED WITH "wna" JOINED WITH
+                    charFromCode(324),
+                "Funkcje",
+                "Ci" JOINED WITH charFromCode(261) JOINED WITH "gi",
+                "Trygonometria",
+                "Planimetria",
+                "Geometria analityczna",
+                "Stereometria",
+                "Kombinatoryka, rachunek prawdopodobie" JOINED WITH
+                    charFromCode(324) JOINED WITH "stwa i statystyka",
+                "Optymalizacja i rachunek r" JOINED WITH charFromCode(243) JOINED WITH
+                    charFromCode(380) JOINED WITH "niczkowy"
+            ]),
+        ("geografia",
+            [
+                charFromCode(377) JOINED WITH "r" JOINED WITH charFromCode(243) JOINED WITH
+                    "d" JOINED WITH charFromCode(322) JOINED WITH
+                    "a informacji geograficznej i geoinformacja",
+                "Ziemia we Wszech" JOINED WITH charFromCode(347) JOINED WITH
+                    "wiecie",
+                "Atmosfera",
+                "Hydrosfera",
+                "Litosfera",
+                "Pedosfera i biosfera",
+                "Ludno" JOINED WITH charFromCode(347) JOINED WITH charFromCode(263) JOINED WITH
+                    " i demografia",
+                "Sektory gospodarki",
+                "Rolnictwo",
+                "Przemys" JOINED WITH charFromCode(322),
+                "Budownictwo i zagospodarowanie przestrzenne",
+                "Transport i komunikacja",
+                "Cz" JOINED WITH charFromCode(322) JOINED WITH "owiek i " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodowisko przyrodnicze",
+                charFromCode(346) JOINED WITH "rodowisko przyrodnicze Polski",
+                "Krajobrazy Polski",
+                "Spo" JOINED WITH charFromCode(322) JOINED WITH "ecze" JOINED WITH
+                    charFromCode(324) JOINED WITH "stwo i gospodarka Polski",
+                "Gospodarka Polski",
+                "Geopolityka i powi" JOINED WITH charFromCode(261) JOINED WITH
+                    "zania mi" JOINED WITH charFromCode(281) JOINED WITH
+                    "dzynarodowe"
+            ]),
+        ("fizyka",
+            [
+                "Ruch i si" JOINED WITH charFromCode(322) JOINED WITH "y",
+                "Energia",
+                "Mechanika bry" JOINED WITH charFromCode(322) JOINED WITH
+                    "y sztywnej",
+                "Ruch drgaj" JOINED WITH charFromCode(261) JOINED WITH "cy i fale",
+                "Grawitacja i elementy astronomii",
+                "Termodynamika",
+                "Elektrostatyka",
+                "Pr" JOINED WITH charFromCode(261) JOINED WITH "d elektryczny",
+                "Magnetyzm",
+                "Optyka",
+                "Fizyka atomowa",
+                "Fizyka j" JOINED WITH charFromCode(261) JOINED WITH "drowa",
+                "Fizyka relatywistyczna"
+            ]),
+        ("biologia",
+            [
+                "Metodyka bada" JOINED WITH charFromCode(324) JOINED WITH
+                    " biologicznych",
+                "Chemiczne podstawy " JOINED WITH charFromCode(380) JOINED WITH
+                    "ycia",
+                "Kom" JOINED WITH charFromCode(243) JOINED WITH "rka",
+                "Metabolizm",
+                "R" JOINED WITH charFromCode(243) JOINED WITH charFromCode(380) JOINED WITH
+                    "norodno" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH
+                    ": Wirusy, Bakterie, Protisty i Grzyby",
+                "R" JOINED WITH charFromCode(243) JOINED WITH charFromCode(380) JOINED WITH
+                    "norodno" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " i fizjologia ro" JOINED WITH
+                    charFromCode(347) JOINED WITH "lin",
+                "R" JOINED WITH charFromCode(243) JOINED WITH charFromCode(380) JOINED WITH
+                    "norodno" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " i fizjologia zwierz" JOINED WITH
+                    charFromCode(261) JOINED WITH "t",
+                "Anatomia i fizjologia cz" JOINED WITH charFromCode(322) JOINED WITH
+                    "owieka",
+                "Genetyka",
+                "Biotechnologia",
+                "Ewolucja",
+                "Ekologia i ochrona " JOINED WITH charFromCode(347) JOINED WITH
+                    "rodowiska"
+            ]),
+        ("chemia",
+            [
+                "Budowa atomu i uk" JOINED WITH charFromCode(322) JOINED WITH
+                    "ad okresowy",
+                "Wi" JOINED WITH charFromCode(261) JOINED WITH
+                    "zania chemiczne i hybrydyzacja",
+                "Stechiometria i prawo sta" JOINED WITH charFromCode(322) JOINED WITH
+                    "o" JOINED WITH charFromCode(347) JOINED WITH "ci sk" JOINED WITH
+                    charFromCode(322) JOINED WITH "adu",
+                "Kinetyka i termodynamika chemiczna",
+                "Roztwory i reakcje w roztworach wodnych",
+                "Reakcje utleniania i redukcji (Redoks)",
+                "Charakterystyka pierwiastk" JOINED WITH charFromCode(243) JOINED WITH
+                    "w i zwi" JOINED WITH charFromCode(261) JOINED WITH "zk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w nieorganicznych",
+                "W" JOINED WITH charFromCode(281) JOINED WITH "glowodory",
+                "Jednofunkcyjne pochodne w" JOINED WITH charFromCode(281) JOINED WITH
+                    "glowodor" JOINED WITH charFromCode(243) JOINED WITH "w",
+                "Zwi" JOINED WITH charFromCode(261) JOINED WITH
+                    "zki wielofunkcyjne i biomoleku" JOINED WITH charFromCode(322) JOINED WITH
+                    "y",
+                "Metodyka i projektowanie do" JOINED WITH charFromCode(347) JOINED WITH
+                    "wiadcze" JOINED WITH charFromCode(324)
+            ])
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaLevelsList GIVING List<String>.
+    GIVE ["basic", "advanced"].
+END FUNCTION.
+
+DEFINE FUNCTION pytaniaExamTypes GIVING List<String>.
+    GIVE ["Official", "Mock"].
+END FUNCTION.
