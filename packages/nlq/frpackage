@@ -1,0 +1,5 @@
+name: nlq
+license: AGPL-3.0-or-later
+entry: nlq.fr
+sources: nlq.fr
+description: Polish natural-language query instructions, subject hints, stemming, and synonym expansions

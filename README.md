@@ -117,6 +117,7 @@ Container tooling:
 - `vocational` - vocational qualification symbols/codes, trade taxonomy matching, category lookup, and glued code expansion
 - `informator_topics` - official matura topic fallback labels, informator heading extraction, cleanup, and merge rules
 - `topics_engine` - content-based matura topic classifier with curated keyword rules, TF-IDF vocab mining, and centroid confidence gating
+- `nlq` - Polish natural-language query instructions, subject hints, token stemming, domain-anchor checks, and synonym expansions
 
 ## Install
 

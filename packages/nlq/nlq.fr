@@ -1,0 +1,2757 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// nlq - Polish natural-language query instructions, subject hints, stemming, and synonyms.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. nlq.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION nlqIsInstruction TAKING token AS String GIVING Bool.
+    GIVE elem(token, nlqInstructionWords()).
+END FUNCTION.
+
+DEFINE FUNCTION nlqInstructionWords GIVING List<String>.
+    GIVE [
+        "badanie",
+        "chce",
+        "chcialabym",
+        "chcialbym",
+        "co",
+        "czym",
+        "dac",
+        "daj",
+        "definiowanie",
+        "dlaczego",
+        "dokoncz",
+        "doprowadz",
+        "formulowanie",
+        "gdzie",
+        "ile",
+        "interesuja",
+        "interesuje",
+        "jaka",
+        "jakas",
+        "jaki",
+        "jakie",
+        "jakiejs",
+        "jakim",
+        "jakis",
+        "kiedy",
+        "ktora",
+        "ktore",
+        "ktorego",
+        "ktorej",
+        "ktory",
+        "narysowanie",
+        "narysuj",
+        "naszkicowanie",
+        "naszkicuj",
+        "oblicz",
+        "obliczanie",
+        "obliczenia",
+        "obliczenie",
+        "obliczyc",
+        "ocen",
+        "odpowiadanie",
+        "odpowiedz",
+        "okresl",
+        "okreslanie",
+        "okreslenie",
+        "omow",
+        "podaj",
+        "poda" JOINED WITH charFromCode(263),
+        "pokaz",
+        "pokazac",
+        "pokazcie",
+        "pokazesz",
+        "poprosze",
+        "porownaj",
+        "porownanie",
+        "porownywanie",
+        "prosze",
+        "przedstaw",
+        "przedstawianie",
+        "przedstawienie",
+        "przeliczania",
+        "przeliczanie",
+        "przeliczenie",
+        "rozwiaz",
+        "rozwiazac",
+        "rozwiazania",
+        "rozwiazanie",
+        "rozwiazywanie",
+        "rysowanie",
+        "scharakteryzuj",
+        "sformulowanie",
+        "sformuluj",
+        "sprawdz",
+        "sprawdzanie",
+        "sprawdzenie",
+        "szkicowanie",
+        "szukac",
+        "szukam",
+        "udowadnianie",
+        "udowodnienie",
+        "udowodnij",
+        "ustal",
+        "ustalanie",
+        "ustalenie",
+        "uzasadnianie",
+        "uzasadnienie",
+        "uzasadnij",
+        "uzupelnij",
+        "wskaz",
+        "wskazac",
+        "wskazanie",
+        "wskazywanie",
+        "wszystkich",
+        "wszystkie",
+        "wybierz",
+        "wyjasnianie",
+        "wyjasnic",
+        "wyjasnienie",
+        "wyjasnij",
+        "wykaz",
+        "wykazac",
+        "wykazesz",
+        "wykonaj",
+        "wymien",
+        "wymieniac",
+        "wypisz",
+        "wyznacz",
+        "wyznaczanie",
+        "wyznaczenie",
+        "wyznaczyc",
+        "zapisac",
+        "zapisanie",
+        "zapisywanie",
+        "zapisz",
+        "zaznacz",
+        "zbadaj",
+        "zbadanie",
+        "zdefiniowanie",
+        "zdefiniuj",
+        "znajdz",
+        "znajdziesz"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION nlqKeywords GIVING List<(String, String, Int)>.
+    GIVE [
+        ("logarytm", "matematyka", 0),
+        ("funkcj", "matematyka", 1),
+        ("trojkat", "matematyka", 2),
+        ("prawdopodob", "matematyka", 3),
+        ("ciag", "matematyka", 4),
+        ("pochodn", "matematyka", 5),
+        ("calk", "matematyka", 6),
+        ("rownan", "matematyka", 7),
+        ("nierownosc", "matematyka", 8),
+        ("geometr", "matematyka", 9),
+        ("stereometr", "matematyka", 10),
+        ("trygonometr", "matematyka", 11),
+        ("poteg", "matematyka", 12),
+        ("ulamek", "matematyka", 13),
+        ("procent", "matematyka", 14),
+        ("wektor", "matematyka", 15),
+        ("macierz", "matematyka", 16),
+        ("granic", "matematyka", 17),
+        ("szereg", "matematyka", 18),
+        ("wielomian", "matematyka", 19),
+        ("kwadrat", "matematyka", 20),
+        ("okrag", "matematyka", 21),
+        ("trapez", "matematyka", 22),
+        ("szescian", "matematyka", 23),
+        ("objetosc", "matematyka", 24),
+        ("pole", "matematyka", 25),
+        ("obwod", "matematyka", 26),
+        ("sinus", "matematyka", 27),
+        ("cosinus", "matematyka", 28),
+        ("tangens", "matematyka", 29),
+        ("styczn", "matematyka", 30),
+        ("przekatn", "matematyka", 31),
+        ("pierwiastek", "matematyka", 32),
+        ("kongruencj", "matematyka", 33),
+        ("podzieln", "matematyka", 34),
+        ("prawdopodobienstw", "matematyka", 35),
+        ("silnia", "matematyka", 36),
+        ("zbior", "matematyka", 37),
+        ("viete", "matematyka", 38),
+        ("pitagoras", "matematyka", 39),
+        ("bernoull", "matematyka", 40),
+        ("bezout", "matematyka", 41),
+        ("cauchy", "matematyka", 42),
+        ("fermat", "matematyka", 43),
+        ("leibniz", "matematyka", 44),
+        ("tales", "matematyka", 45),
+        ("euler", "matematyka", 46),
+        ("gauss", "matematyka", 47),
+        ("hospital", "matematyka", 48),
+        ("arytmetyczn", "matematyka", 49),
+        ("geometryczn", "matematyka", 50),
+        ("nieskonczon", "matematyka", 51),
+        ("nieoznaczon", "matematyka", 52),
+        ("hopital", "matematyka", 53),
+        ("lopital", "matematyka", 54),
+        ("wyraz", "matematyka", 55),
+        ("przedzial", "matematyka", 56),
+        ("domkniet", "matematyka", 57),
+        ("optymalizac", "matematyka", 58),
+        ("ekstrem", "matematyka", 59),
+        ("monotoniczn", "matematyka", 60),
+        ("rozniczkow", "matematyka", 61),
+        ("asymptot", "matematyka", 62),
+        ("prostopadloscian", "matematyka", 63),
+        ("prostopadl", "matematyka", 64),
+        ("prostokat", "matematyka", 65),
+        ("rownoleglobok", "matematyka", 66),
+        ("rownolegl", "matematyka", 67),
+        ("analityczn", "matematyka", 68),
+        ("kierunkow", "matematyka", 69),
+        ("wspolczynnik", "matematyka", 70),
+        ("ostroslup", "matematyka", 71),
+        ("graniastoslup", "matematyka", 72),
+        ("walec", "matematyka", 73),
+        ("stozek", "matematyka", 74),
+        ("kula", "matematyka", 75),
+        ("romb", "matematyka", 76),
+        ("cieciw", "matematyka", 77),
+        ("jednokladn", "matematyka", 78),
+        ("symetraln", "matematyka", 79),
+        ("dwusieczn", "matematyka", 80),
+        ("prost", "matematyka", 81),
+        ("odleglosc", "matematyka", 82),
+        ("wspolrzedn", "matematyka", 83),
+        ("bayes", "matematyka", 84),
+        ("bayesa", "matematyka", 85),
+        ("kombinatoryk", "matematyka", 86),
+        ("wariacj", "matematyka", 87),
+        ("kombinacj", "matematyka", 88),
+        ("permutacj", "matematyka", 89),
+        ("dwumianow", "matematyka", 90),
+        ("dwumian", "matematyka", 91),
+        ("sukces", "matematyka", 92),
+        ("porazk", "matematyka", 93),
+        ("wartosc", "matematyka", 94),
+        ("oczekiwan", "matematyka", 95),
+        ("zmienn", "matematyka", 96),
+        ("losow", "matematyka", 97),
+        ("rozklad", "matematyka", 98),
+        ("calkowit", "matematyka", 99),
+        ("warunkow", "matematyka", 100),
+        ("schemat", "matematyka", 101),
+        ("statystyk", "matematyka", 102),
+        ("wariancj", "matematyka", 103),
+        ("odchyleni", "matematyka", 104),
+        ("sredni", "matematyka", 105),
+        ("median", "matematyka", 106),
+        ("korelacja", "matematyka", 107),
+        ("regresj", "matematyka", 108),
+        ("kombinacje", "matematyka", 109),
+        ("wariacje", "matematyka", 110),
+        ("permutacje", "matematyka", 111),
+        ("powtorzen", "matematyka", 112),
+        ("fotosyntez", "biologia", 113),
+        ("komork", "biologia", 114),
+        ("enzym", "biologia", 115),
+        ("genetyk", "biologia", 116),
+        ("dna", "biologia", 117),
+        ("rna", "biologia", 118),
+        ("bialk", "biologia", 119),
+        ("organizm", "biologia", 120),
+        ("ekosystem", "biologia", 121),
+        ("populacj", "biologia", 122),
+        ("ewolucj", "biologia", 123),
+        ("membran", "biologia", 124),
+        ("mitochondr", "biologia", 125),
+        ("chloroplast", "biologia", 126),
+        ("rozmnaz", "biologia", 127),
+        ("hormon", "biologia", 128),
+        ("antygen", "biologia", 129),
+        ("genom", "biologia", 130),
+        ("bakteri", "biologia", 131),
+        ("immunolog", "biologia", 132),
+        ("metaboliz", "biologia", 133),
+        ("oddychani", "biologia", 134),
+        ("krazeni", "biologia", 135),
+        ("elektroforez", "biologia", 136),
+        ("mendel", "biologia", 137),
+        ("darwin", "biologia", 138),
+        ("linneusz", "biologia", 139),
+        ("bakter", "biologia", 140),
+        ("bakteryjn", "biologia", 141),
+        ("transkrypcj", "biologia", 142),
+        ("translacj", "biologia", 143),
+        ("kodon", "biologia", 144),
+        ("antykodon", "biologia", 145),
+        ("rybosom", "biologia", 146),
+        ("replikacj", "biologia", 147),
+        ("biosyntez", "biologia", 148),
+        ("mutacj", "biologia", 149),
+        ("promotor", "biologia", 150),
+        ("ekson", "biologia", 151),
+        ("intron", "biologia", 152),
+        ("splicing", "biologia", 153),
+        ("okazaki", "biologia", 154),
+        ("pcr", "biologia", 155),
+        ("polimeraz", "biologia", 156),
+        ("termocykl", "biologia", 157),
+        ("denaturacj", "biologia", 158),
+        ("annealing", "biologia", 159),
+        ("starter", "biologia", 160),
+        ("elongacj", "biologia", 161),
+        ("restrykc", "biologia", 162),
+        ("restryktaz", "biologia", 163),
+        ("agaroz", "biologia", 164),
+        ("lepk", "biologia", 165),
+        ("plazmid", "biologia", 166),
+        ("rekombin", "biologia", 167),
+        ("transgen", "biologia", 168),
+        ("kompetentn", "biologia", 169),
+        ("transformacj", "biologia", 170),
+        ("transdukcj", "biologia", 171),
+        ("koniugacj", "biologia", 172),
+        ("klonowan", "biologia", 173),
+        ("ligaz", "biologia", 174),
+        ("helikaz", "biologia", 175),
+        ("prymaz", "biologia", 176),
+        ("sukcesj", "biologia", 177),
+        ("klimaks", "biologia", 178),
+        ("klimaktyczn", "biologia", 179),
+        ("pirofityczn", "biologia", 180),
+        ("biocenoz", "biologia", 181),
+        ("biotop", "biologia", 182),
+        ("piramid", "biologia", 183),
+        ("demograficzn", "biologia", 184),
+        ("przetrwania", "biologia", 185),
+        ("rozrodczos", "biologia", 186),
+        ("smiertelnos", "biologia", 187),
+        ("zageszczen", "biologia", 188),
+        ("azot", "biologia", 189),
+        ("azotow", "biologia", 190),
+        ("amonifikacj", "biologia", 191),
+        ("nitryfikacj", "biologia", 192),
+        ("denitryfikacj", "biologia", 193),
+        ("weglow", "biologia", 194),
+        ("fosfor", "biologia", 195),
+        ("mikoryz", "biologia", 196),
+        ("konkurencj", "biologia", 197),
+        ("wewnatrzgatunkow", "biologia", 198),
+        ("miedzygatunkow", "biologia", 199),
+        ("drapieznictw", "biologia", 200),
+        ("drapiezn", "biologia", 201),
+        ("pasozytnictw", "biologia", 202),
+        ("pasozyt", "biologia", 203),
+        ("mutualizm", "biologia", 204),
+        ("komensalizm", "biologia", 205),
+        ("protokooperacj", "biologia", 206),
+        ("symbioz", "biologia", 207),
+        ("amensalizm", "biologia", 208),
+        ("reakcj", "chemia", 209),
+        ("kwas", "chemia", 210),
+        ("zasad", "chemia", 211),
+        ("utleni", "chemia", 212),
+        ("redukc", "chemia", 213),
+        ("weglowodor", "chemia", 214),
+        ("alkan", "chemia", 215),
+        ("izomer", "chemia", 216),
+        ("stechiometr", "chemia", 217),
+        ("roztwor", "chemia", 218),
+        ("stezen", "chemia", 219),
+        ("elektrolit", "chemia", 220),
+        ("polimer", "chemia", 221),
+        ("molow", "chemia", 222),
+        ("wiazan", "chemia", 223),
+        ("kataliz", "chemia", 224),
+        ("wodorotlen", "chemia", 225),
+        ("sole", "chemia", 226),
+        ("clapeyron", "chemia", 227),
+        ("le chatelier", "chemia", 228),
+        ("arrhenius", "chemia", 229),
+        ("bronsted", "chemia", 230),
+        ("hess", "chemia", 231),
+        ("mendelejew", "chemia", 232),
+        ("avogadro", "chemia", 233),
+        ("haber", "chemia", 234),
+        ("termodynamik", "chemia", 235),
+        ("entalpi", "chemia", 236),
+        ("entropij", "chemia", 237),
+        ("kinetyk", "chemia", 238),
+        ("szybkosc", "chemia", 239),
+        ("aktywacj", "chemia", 240),
+        ("rownowag", "chemia", 241),
+        ("chatelier", "chemia", 242),
+        ("braun", "chemia", 243),
+        ("fenoloftalein", "chemia", 244),
+        ("wskaznik", "chemia", 245),
+        ("miareczkowan", "chemia", 246),
+        ("estryfikacj", "chemia", 247),
+        ("estr", "chemia", 248),
+        ("hydroliz", "chemia", 249),
+        ("substytucj", "chemia", 250),
+        ("addycj", "chemia", 251),
+        ("eliminacj", "chemia", 252),
+        ("polimeryzacj", "chemia", 253),
+        ("kondensacj", "chemia", 254),
+        ("dysocjacj", "chemia", 255),
+        ("neutralizacj", "chemia", 256),
+        ("alken", "chemia", 257),
+        ("alkin", "chemia", 258),
+        ("alkohol", "chemia", 259),
+        ("fenol", "chemia", 260),
+        ("aldehyd", "chemia", 261),
+        ("keton", "chemia", 262),
+        ("karboksylow", "chemia", 263),
+        ("aminokwas", "chemia", 264),
+        ("peptyd", "chemia", 265),
+        ("cukr", "chemia", 266),
+        ("glukoz", "chemia", 267),
+        ("fruktoz", "chemia", 268),
+        ("sacharoz", "chemia", 269),
+        ("skrobi", "chemia", 270),
+        ("celuloz", "chemia", 271),
+        ("tluszcz", "chemia", 272),
+        ("mydl", "chemia", 273),
+        ("acetylosalicylow", "chemia", 274),
+        ("salicyl", "chemia", 275),
+        ("aspiryn", "chemia", 276),
+        ("benzen", "chemia", 277),
+        ("toluen", "chemia", 278),
+        ("anilin", "chemia", 279),
+        ("bezwodnik", "chemia", 280),
+        ("chlorek-kwasow", "chemia", 281),
+        ("tollens", "chemia", 282),
+        ("trommer", "chemia", 283),
+        ("biuret", "chemia", 284),
+        ("amoniak", "chemia", 285),
+        ("azotan", "chemia", 286),
+        ("siarczan", "chemia", 287),
+        ("weglan", "chemia", 288),
+        ("fosforan", "chemia", 289),
+        ("bufor", "chemia", 290),
+        ("elektrofilow", "chemia", 291),
+        ("nukleofilow", "chemia", 292),
+        ("rodnikow", "chemia", 293),
+        ("markownikow", "chemia", 294),
+        ("dien", "chemia", 295),
+        ("chiraln", "chemia", 296),
+        ("enancjomer", "chemia", 297),
+        ("enantiom", "chemia", 298),
+        ("cistrans", "chemia", 299),
+        ("podstawien", "chemia", 300),
+        ("chlorowan", "chemia", 301),
+        ("bromowan", "chemia", 302),
+        ("halogenowan", "chemia", 303),
+        ("aktywnos", "chemia", 304),
+        ("amid", "chemia", 305),
+        ("koordynacyjn", "chemia", 306),
+        ("ligand", "chemia", 307),
+        ("kompleks", "chemia", 308),
+        ("centraln", "chemia", 309),
+        ("galwaniczn", "chemia", 310),
+        ("pologniw", "chemia", 311),
+        ("potencjal", "chemia", 312),
+        ("nernst", "chemia", 313),
+        ("standardow", "chemia", 314),
+        ("elektrod", "chemia", 315),
+        ("redoks", "chemia", 316),
+        ("utleniacz", "chemia", 317),
+        ("reduktor", "chemia", 318),
+        ("stopien", "chemia", 319),
+        ("bilans", "chemia", 320),
+        ("elektronow", "chemia", 321),
+        ("amfoteryczn", "chemia", 322),
+        ("rozpuszczan", "chemia", 323),
+        ("osad", "chemia", 324),
+        ("koskoordynacyjn", "chemia", 325),
+        ("predkosc", "fizyka", 326),
+        ("przyspieszeni", "fizyka", 327),
+        ("natezen", "fizyka", 328),
+        ("napieci", "fizyka", 329),
+        ("oporn", "fizyka", 330),
+        ("energi", "fizyka", 331),
+        ("fal", "fizyka", 332),
+        ("optyk", "fizyka", 333),
+        ("soczewk", "fizyka", 334),
+        ("promieniotworcz", "fizyka", 335),
+        ("kwant", "fizyka", 336),
+        ("termodynam", "fizyka", 337),
+        ("cieplo", "fizyka", 338),
+        ("magnetyczn", "fizyka", 339),
+        ("indukcj", "fizyka", 340),
+        ("grawitac", "fizyka", 341),
+        ("prad", "fizyka", 342),
+        ("obwod-elektryczn", "fizyka", 343),
+        ("rozszczepien", "fizyka", 344),
+        ("newton", "fizyka", 345),
+        ("archimedes", "fizyka", 346),
+        ("pascal", "fizyka", 347),
+        ("faraday", "fizyka", 348),
+        ("coulomb", "fizyka", 349),
+        ("kepler", "fizyka", 350),
+        ("lorentz", "fizyka", 351),
+        ("bohr", "fizyka", 352),
+        ("joule", "fizyka", 353),
+        ("hertz", "fizyka", 354),
+        ("ampere", "fizyka", 355),
+        ("galileusz", "fizyka", 356),
+        ("rlc", "fizyka", 357),
+        ("rezonans", "fizyka", 358),
+        ("przemienn", "fizyka", 359),
+        ("zawad", "fizyka", 360),
+        ("impedancj", "fizyka", 361),
+        ("reaktancj", "fizyka", 362),
+        ("pojemnosciow", "fizyka", 363),
+        ("indukcyjn", "fizyka", 364),
+        ("zwojnic", "fizyka", 365),
+        ("kondensator", "fizyka", 366),
+        ("amperomierz", "fizyka", 367),
+        ("woltomierz", "fizyka", 368),
+        ("thomson", "fizyka", 369),
+        ("cyklotron", "fizyka", 370),
+        ("dosrodkow", "fizyka", 371),
+        ("elektromagnetyczn", "fizyka", 372),
+        ("strumien", "fizyka", 373),
+        ("transformator", "fizyka", 374),
+        ("tesl", "fizyka", 375),
+        ("snellius", "fizyka", 376),
+        ("lenz", "fizyka", 377),
+        ("elektrodynamiczn", "fizyka", 378),
+        ("przekladni", "fizyka", 379),
+        ("strat", "fizyka", 380),
+        ("ladunk", "fizyka", 381),
+        ("dyfrakc", "fizyka", 382),
+        ("interferenc", "fizyka", 383),
+        ("ugiec", "fizyka", 384),
+        ("widm", "fizyka", 385),
+        ("prazek", "fizyka", 386),
+        ("skupiajac", "fizyka", 387),
+        ("rozpraszajac", "fizyka", 388),
+        ("zwierciadl", "fizyka", 389),
+        ("ogniskow", "fizyka", 390),
+        ("zalamani", "fizyka", 391),
+        ("polaryzacj", "fizyka", 392),
+        ("falow", "fizyka", 393),
+        ("pozorn", "fizyka", 394),
+        ("rzeczywist", "fizyka", 395),
+        ("foton", "fizyka", 396),
+        ("fotoelektryczn", "fizyka", 397),
+        ("fotoefekt", "fizyka", 398),
+        ("czestotliwos", "fizyka", 399),
+        ("czestotliw", "fizyka", 400),
+        ("graniczn", "fizyka", 401),
+        ("wyjsci", "fizyka", 402),
+        ("einstein", "fizyka", 403),
+        ("postulat", "fizyka", 404),
+        ("atom", "fizyka", 405),
+        ("wodor", "fizyka", 406),
+        ("poziom", "fizyka", 407),
+        ("energetyczn", "fizyka", 408),
+        ("skok", "fizyka", 409),
+        ("kwantow", "fizyka", 410),
+        ("ped", "fizyka", 411),
+        ("broglie", "fizyka", 412),
+        ("materii", "fizyka", 413),
+        ("szczelin", "fizyka", 414),
+        ("young", "fizyka", 415),
+        ("jong", "fizyka", 416),
+        ("relatywistyczn", "fizyka", 417),
+        ("relatywistyk", "fizyka", 418),
+        ("wzglednosci", "fizyka", 419),
+        ("planck", "fizyka", 420),
+        ("compton", "fizyka", 421),
+        ("izotermiczn", "fizyka", 422),
+        ("izobaryczn", "fizyka", 423),
+        ("izochoryczn", "fizyka", 424),
+        ("adiabatyczn", "fizyka", 425),
+        ("izoterma", "fizyka", 426),
+        ("izobara", "fizyka", 427),
+        ("izochora", "fizyka", 428),
+        ("adiabata", "fizyka", 429),
+        ("boyle", "fizyka", 430),
+        ("mariotte", "fizyka", 431),
+        ("lussac", "fizyka", 432),
+        ("charles", "fizyka", 433),
+        ("doskonal", "fizyka", 434),
+        ("kinetyczn", "fizyka", 435),
+        ("czasteczk", "fizyka", 436),
+        ("absolutn", "fizyka", 437),
+        ("kelwin", "fizyka", 438),
+        ("wewnetrzn", "fizyka", 439),
+        ("izolowan", "fizyka", 440),
+        ("hydrostatyk", "fizyka", 441),
+        ("wypor", "fizyka", 442),
+        ("zanurzon", "fizyka", 443),
+        ("hydrostatyczn", "fizyka", 444),
+        ("klimat", "geografia", 445),
+        ("demografi", "geografia", 446),
+        ("gospodark", "geografia", 447),
+        ("region", "geografia", 448),
+        ("panstw", "geografia", 449),
+        ("osadnictw", "geografia", 450),
+        ("ludnosc", "geografia", 451),
+        ("gleb", "geografia", 452),
+        ("hydrograf", "geografia", 453),
+        ("atmosfer", "geografia", 454),
+        ("litosfer", "geografia", 455),
+        ("kras", "geografia", 456),
+        ("krasow", "geografia", 457),
+        ("lodowiec", "geografia", 458),
+        ("moren", "geografia", 459),
+        ("tektonik", "geografia", 460),
+        ("wulkan", "geografia", 461),
+        ("sejsm", "geografia", 462),
+        ("izobar", "geografia", 463),
+        ("izoterm", "geografia", 464),
+        ("monsun", "geografia", 465),
+        ("cyklon", "geografia", 466),
+        ("slonc", "geografia", 467),
+        ("sloneczn", "geografia", 468),
+        ("gorowan", "geografia", 469),
+        ("goruj", "geografia", 470),
+        ("kulminacj", "geografia", 471),
+        ("przesilen", "geografia", 472),
+        ("rownonoc", "geografia", 473),
+        ("zenit", "geografia", 474),
+        ("insolacj", "geografia", 475),
+        ("uslonecznien", "geografia", 476),
+        ("podbiegunow", "geografia", 477),
+        ("polkul", "geografia", 478),
+        ("azymut", "geografia", 479),
+        ("horyzont", "geografia", 480),
+        ("astronomiczn", "geografia", 481),
+        ("obiegow", "geografia", 482),
+        ("obrotow", "geografia", 483),
+        ("zwrotnik", "geografia", 484),
+        ("rownik", "geografia", 485),
+        ("poludnik", "geografia", 486),
+        ("rownoleznik", "geografia", 487),
+        ("szerokosc", "geografia", 488),
+        ("dlugosc", "geografia", 489),
+        ("kartograf", "geografia", 490),
+        ("hipsometr", "geografia", 491),
+        ("poziomic", "geografia", 492),
+        ("urbanizacj", "geografia", 493),
+        ("aglomeracj", "geografia", 494),
+        ("konurbacj", "geografia", 495),
+        ("megalopolis", "geografia", 496),
+        ("slums", "geografia", 497),
+        ("slumsy", "geografia", 498),
+        ("suburbanizacj", "geografia", 499),
+        ("deurbanizacj", "geografia", 500),
+        ("reurbanizacj", "geografia", 501),
+        ("gentryfikacj", "geografia", 502),
+        ("globalizacj", "geografia", 503),
+        ("globalizac", "geografia", 504),
+        ("migracj", "geografia", 505),
+        ("emigracj", "geografia", 506),
+        ("imigracj", "geografia", 507),
+        ("dzietnosc", "geografia", 508),
+        ("dzietnosci", "geografia", 509),
+        ("starzen", "geografia", 510),
+        ("przyrost", "geografia", 511),
+        ("dorzecze", "geografia", 512),
+        ("dorzec", "geografia", 513),
+        ("odplyw", "geografia", 514),
+        ("parowani", "geografia", 515),
+        ("opad", "geografia", 516),
+        ("rzek", "geografia", 517),
+        ("wodn", "geografia", 518),
+        ("hydrologi", "geografia", 519),
+        ("zlewisk", "geografia", 520),
+        ("retencj", "geografia", 521),
+        ("prady", "geografia", 522),
+        ("morsk", "geografia", 523),
+        ("golfstrom", "geografia", 524),
+        ("gholfstrom", "geografia", 525),
+        ("zatokow", "geografia", 526),
+        ("cyrkulacj", "geografia", 527),
+        ("front", "geografia", 528),
+        ("frontow", "geografia", 529),
+        ("okluzj", "geografia", 530),
+        ("wyz", "geografia", 531),
+        ("niz", "geografia", 532),
+        ("baryczn", "geografia", 533),
+        ("baricn", "geografia", 534),
+        ("gradient", "geografia", 535),
+        ("pasat", "geografia", 536),
+        ("bryz", "geografia", 537),
+        ("fen", "geografia", 538),
+        ("haln", "geografia", 539),
+        ("wiatr", "geografia", 540),
+        ("powietrz", "geografia", 541),
+        ("albedo", "geografia", 542),
+        ("promieniowani", "geografia", 543),
+        ("deszcz", "geografia", 544),
+        ("powstanie", "historia", 545),
+        ("wojn", "historia", 546),
+        ("traktat", "historia", 547),
+        ("rewolucj", "historia", 548),
+        ("dynasti", "historia", 549),
+        ("zabory", "historia", 550),
+        ("sejm", "historia", 551),
+        ("konstytucj", "historia", 552),
+        ("okupacj", "historia", 553),
+        ("sredniowiecz", "historia", 554),
+        ("starozytn", "historia", 555),
+        ("kampani", "historia", 556),
+        ("grunwald", "historia", 557),
+        ("zawisz", "historia", 558),
+        ("krzyzak", "historia", 559),
+        ("jagiel", "historia", 560),
+        ("kazimierz", "historia", 561),
+        ("chrobry", "historia", 562),
+        ("mieszko", "historia", 563),
+        ("batory", "historia", 564),
+        ("sobiesk", "historia", 565),
+        ("kosciuszk", "historia", 566),
+        ("poniatowsk", "historia", 567),
+        ("pilsudsk", "historia", 568),
+        ("dmowsk", "historia", 569),
+        ("rozbior", "historia", 570),
+        ("unia", "historia", 571),
+        ("lubelsk", "historia", 572),
+        ("krewsk", "historia", 573),
+        ("hold", "historia", 574),
+        ("pruski", "historia", 575),
+        ("listopadow", "historia", 576),
+        ("styczniow", "historia", 577),
+        ("lambert", "historia", 578),
+        ("czartorysk", "historia", 579),
+        ("chlopick", "historia", 580),
+        ("skrzyneck", "historia", 581),
+        ("langiewicz", "historia", 582),
+        ("traugutt", "historia", 583),
+        ("paskiewicz", "historia", 584),
+        ("towiansk", "historia", 585),
+        ("mesjaniz", "historia", 586),
+        ("kosynierz", "historia", 587),
+        ("kosynier", "historia", 588),
+        ("dyktator", "historia", 589),
+        ("autonomi", "historia", 590),
+        ("wianski", "historia", 591),
+        ("wiensk", "historia", 592),
+        ("wiedensk", "historia", 593),
+        ("zabor", "historia", 594),
+        ("krolestw", "historia", 595),
+        ("romantyzm", "historia", 596),
+        ("romantyczn", "historia", 597),
+        ("ostrolec", "historia", 598),
+        ("grochow", "historia", 599),
+        ("rzemiosl", "historia", 600),
+        ("sanacj", "historia", 601),
+        ("przewrot", "historia", 602),
+        ("zamach", "historia", 603),
+        ("nowel", "historia", 604),
+        ("sierpniow", "historia", 605),
+        ("bezpartyjn", "historia", 606),
+        ("bbwr", "historia", 607),
+        ("centrolew", "historia", 608),
+        ("brzesk", "historia", 609),
+        ("bereza", "historia", 610),
+        ("kartusk", "historia", 611),
+        ("witos", "historia", 612),
+        ("grabsk", "historia", 613),
+        ("kwietniow", "historia", 614),
+        ("marcow", "historia", 615),
+        ("narutowicz", "historia", 616),
+        ("moscick", "historia", 617),
+        ("endecj", "historia", 618),
+        ("endeck", "historia", 619),
+        ("bolszewik", "historia", 620),
+        ("bolszewick", "historia", 621),
+        ("katyn", "historia", 622),
+        ("katynsk", "historia", 623),
+        ("londynsk", "historia", 624),
+        ("sikorsk", "historia", 625),
+        ("mikolajczyk", "historia", 626),
+        ("zsrr", "historia", 627),
+        ("zssr", "historia", 628),
+        ("radzieck", "historia", 629),
+        ("sowieck", "historia", 630),
+        ("ribbentrop", "historia", 631),
+        ("molotow", "historia", 632),
+        ("wrzesniow", "historia", 633),
+        ("gubernatorstw", "historia", 634),
+        ("zosk", "historia", 635),
+        ("parasol", "historia", 636),
+        ("kedyw", "historia", 637),
+        ("szareszereg", "historia", 638),
+        ("armiakrajow", "historia", 639),
+        ("batalion", "historia", 640),
+        ("armia", "historia", 641),
+        ("krajow", "historia", 642),
+        ("mokotow", "historia", 643),
+        ("auschwitz", "historia", 644),
+        ("oswiecim", "historia", 645),
+        ("treblink", "historia", 646),
+        ("majdanek", "historia", 647),
+        ("holokaust", "historia", 648),
+        ("szoa", "historia", 649),
+        ("getto", "historia", 650),
+        ("zegot", "historia", 651),
+        ("anders", "historia", 652),
+        ("berling", "historia", 653),
+        ("jalta", "historia", 654),
+        ("teheran", "historia", 655),
+        ("poczdam", "historia", 656),
+        ("ak", "historia", 657),
+        ("proces-szesnastu", "historia", 658),
+        ("prl", "historia", 659),
+        ("pzpr", "historia", 660),
+        ("ppr", "historia", 661),
+        ("bierut", "historia", 662),
+        ("gomulk", "historia", 663),
+        ("gierek", "historia", 664),
+        ("jaruzelsk", "historia", 665),
+        ("bezpiek", "historia", 666),
+        ("ubeck", "historia", 667),
+        ("sbeck", "historia", 668),
+        ("ub", "historia", 669),
+        ("sb", "historia", 670),
+        ("zomo", "historia", 671),
+        ("ormo", "historia", 672),
+        ("odwilz", "historia", 673),
+        ("ursus", "historia", 674),
+        ("radom", "historia", 675),
+        ("robotnik", "historia", 676),
+        ("robotnicz", "historia", 677),
+        ("kor", "historia", 678),
+        ("ropco", "historia", 679),
+        ("kpn", "historia", 680),
+        ("solidarnosc", "historia", 681),
+        ("wales", "historia", 682),
+        ("walentynowicz", "historia", 683),
+        ("kuron", "historia", 684),
+        ("modzelewsk", "historia", 685),
+        ("michnik", "historia", 686),
+        ("mazowieck", "historia", 687),
+        ("internowan", "historia", 688),
+        ("popieluszk", "historia", 689),
+        ("okragl", "historia", 690),
+        ("czerwcow", "historia", 691),
+        ("kontraktow", "historia", 692),
+        ("balcerowicz", "historia", 693),
+        ("wyklec", "historia", 694),
+        ("niezlomn", "historia", 695),
+        ("dyplomatyczn", "historia", 696),
+        ("word-formation", "jezyk-angielski", 697),
+        ("word", "jezyk-angielski", 698),
+        ("formation", "jezyk-angielski", 699),
+        ("reported", "jezyk-angielski", 700),
+        ("speech", "jezyk-angielski", 701),
+        ("conditional", "jezyk-angielski", 702),
+        ("passive", "jezyk-angielski", 703),
+        ("voice", "jezyk-angielski", 704),
+        ("phrasal", "jezyk-angielski", 705),
+        ("verb", "jezyk-angielski", 706),
+        ("cloze", "jezyk-angielski", 707),
+        ("reading", "jezyk-angielski", 708),
+        ("listening", "jezyk-angielski", 709),
+        ("writing", "jezyk-angielski", 710),
+        ("grammar", "jezyk-angielski", 711),
+        ("vocabulary", "jezyk-angielski", 712),
+        ("english", "jezyk-angielski", 713),
+        ("angielsk", "jezyk-angielski", 714),
+        ("lektur", "jezyk-polski", 715),
+        ("bohater", "jezyk-polski", 716),
+        ("wiersz", "jezyk-polski", 717),
+        ("epoka", "jezyk-polski", 718),
+        ("streszcz", "jezyk-polski", 719),
+        ("interpretacj", "jezyk-polski", 720),
+        ("motyw", "jezyk-polski", 721),
+        ("gatunek", "jezyk-polski", 722),
+        ("narracj", "jezyk-polski", 723),
+        ("tren", "jezyk-polski", 724),
+        ("dziad", "jezyk-polski", 725),
+        ("lalk", "jezyk-polski", 726),
+        ("wesel", "jezyk-polski", 727),
+        ("rzeck", "jezyk-polski", 728),
+        ("wokulsk", "jezyk-polski", 729),
+        ("subiekt", "jezyk-polski", 730),
+        ("izabel", "jezyk-polski", 731),
+        ("leck", "jezyk-polski", 732),
+        ("ochock", "jezyk-polski", 733),
+        ("stawska", "jezyk-polski", 734),
+        ("prus", "jezyk-polski", 735),
+        ("chochol", "jezyk-polski", 736),
+        ("wyspians", "jezyk-polski", 737),
+        ("mickiewicz", "jezyk-polski", 738),
+        ("slowack", "jezyk-polski", 739),
+        ("krasick", "jezyk-polski", 740),
+        ("krasins", "jezyk-polski", 741),
+        ("kochanowsk", "jezyk-polski", 742),
+        ("zeromsk", "jezyk-polski", 743),
+        ("sienkiewicz", "jezyk-polski", 744),
+        ("gombrowicz", "jezyk-polski", 745),
+        ("ferdidurk", "jezyk-polski", 746),
+        ("kordian", "jezyk-polski", 747),
+        ("balladyn", "jezyk-polski", 748),
+        ("antygon", "jezyk-polski", 749),
+        ("sofokles", "jezyk-polski", 750),
+        ("kreon", "jezyk-polski", 751),
+        ("makbet", "jezyk-polski", 752),
+        ("szekspir", "jezyk-polski", 753),
+        ("hamlet", "jezyk-polski", 754),
+        ("raskolnikow", "jezyk-polski", 755),
+        ("baryk", "jezyk-polski", 756),
+        ("przedwiosn", "jezyk-polski", 757),
+        ("boryn", "jezyk-polski", 758),
+        ("reymont", "jezyk-polski", 759),
+        ("kmici", "jezyk-polski", 760),
+        ("potop", "jezyk-polski", 761),
+        ("skrzetusk", "jezyk-polski", 762),
+        ("wolodyjowsk", "jezyk-polski", 763),
+        ("zaglob", "jezyk-polski", 764),
+        ("pamietnik", "jezyk-polski", 765),
+        ("powiesc", "jezyk-polski", 766),
+        ("opowiadani", "jezyk-polski", 767),
+        ("dramat", "jezyk-polski", 768),
+        ("tragedi", "jezyk-polski", 769),
+        ("komedi", "jezyk-polski", 770),
+        ("liryka", "jezyk-polski", 771),
+        ("epika", "jezyk-polski", 772),
+        ("wypracowani", "jezyk-polski", 773),
+        ("rozprawk", "jezyk-polski", 774),
+        ("oniryzm", "jezyk-polski", 775),
+        ("demitologizacj", "jezyk-polski", 776),
+        ("mitologizacj", "jezyk-polski", 777),
+        ("pozytywiz", "jezyk-polski", 778),
+        ("romantyz", "jezyk-polski", 779),
+        ("moderniz", "jezyk-polski", 780),
+        ("mlodapolsk", "jezyk-polski", 781),
+        ("oswieceni", "jezyk-polski", 782),
+        ("renesans", "jezyk-polski", 783),
+        ("barok", "jezyk-polski", 784),
+        ("soplic", "jezyk-polski", 785),
+        ("telimen", "jezyk-polski", 786),
+        ("toreszk", "jezyk-polski", 787),
+        ("horeszk", "jezyk-polski", 788),
+        ("konrad", "jezyk-polski", 789),
+        ("gustaw", "jezyk-polski", 790),
+        ("hrabi", "jezyk-polski", 791),
+        ("henryk", "jezyk-polski", 792),
+        ("bosk", "jezyk-polski", 793),
+        ("niebosk", "jezyk-polski", 794),
+        ("pankrac", "jezyk-polski", 795),
+        ("orcio", "jezyk-polski", 796),
+        ("improwizacj", "jezyk-polski", 797),
+        ("widzeni", "jezyk-polski", 798),
+        ("ksiedzapiotr", "jezyk-polski", 799),
+        ("nowosilcow", "jezyk-polski", 800),
+        ("rollison", "jezyk-polski", 801),
+        ("ustep", "jezyk-polski", 802),
+        ("salonwarszawski", "jezyk-polski", 803),
+        ("robak", "jezyk-polski", 804),
+        ("tadeusz", "jezyk-polski", 805),
+        ("skawinsk", "jezyk-polski", 806),
+        ("edelman", "jezyk-polski", 807),
+        ("grudzins", "jezyk-polski", 808),
+        ("borowsk", "jezyk-polski", 809),
+        ("herbert", "jezyk-polski", 810),
+        ("rozewicz", "jezyk-polski", 811),
+        ("szymborsk", "jezyk-polski", 812),
+        ("milosz", "jezyk-polski", 813),
+        ("monolog", "jezyk-polski", 814),
+        ("prometej", "jezyk-polski", 815),
+        ("prometeizm", "jezyk-polski", 816),
+        ("prometeusz", "jezyk-polski", 817),
+        ("mesjanizm", "jezyk-polski", 818),
+        ("mesjanistyczn", "jezyk-polski", 819),
+        ("winkelried", "jezyk-polski", 820),
+        ("winkelriedyzm", "jezyk-polski", 821),
+        ("wallenrod", "jezyk-polski", 822),
+        ("wallenrodyzm", "jezyk-polski", 823),
+        ("deitaryzm", "jezyk-polski", 824),
+        ("deizm", "jezyk-polski", 825),
+        ("profetyzm", "jezyk-polski", 826),
+        ("profetyczn", "jezyk-polski", 827),
+        ("martyrologi", "jezyk-polski", 828),
+        ("tyrtejsk", "jezyk-polski", 829),
+        ("tyrteizm", "jezyk-polski", 830),
+        ("prowidencjalizm", "jezyk-polski", 831),
+        ("arkadi", "jezyk-polski", 832),
+        ("arkadyjsk", "jezyk-polski", 833),
+        ("teodyce", "jezyk-polski", 834),
+        ("lucyferyzm", "jezyk-polski", 835),
+        ("faustyzm", "jezyk-polski", 836),
+        ("faustowsk", "jezyk-polski", 837),
+        ("frenetyzm", "jezyk-polski", 838),
+        ("frenetyczn", "jezyk-polski", 839),
+        ("orientalizm", "jezyk-polski", 840),
+        ("carobojstw", "jezyk-polski", 841),
+        ("montblanc", "jezyk-polski", 842),
+        ("metafor", "jezyk-polski", 843),
+        ("metonimi", "jezyk-polski", 844),
+        ("synekdoch", "jezyk-polski", 845),
+        ("peryfraz", "jezyk-polski", 846),
+        ("oksymoron", "jezyk-polski", 847),
+        ("epit", "jezyk-polski", 848),
+        ("personifikacj", "jezyk-polski", 849),
+        ("animizacj", "jezyk-polski", 850),
+        ("alegori", "jezyk-polski", 851),
+        ("symbol", "jezyk-polski", 852),
+        ("ironi", "jezyk-polski", 853),
+        ("trop", "jezyk-polski", 854),
+        ("poetyck", "jezyk-polski", 855),
+        ("wersyfikacj", "jezyk-polski", 856),
+        ("sredniowk", "jezyk-polski", 857),
+        ("cezura", "jezyk-polski", 858),
+        ("amfibrach", "jezyk-polski", 859),
+        ("trzynastozglosowiec", "jezyk-polski", 860),
+        ("jedenastozglosowiec", "jezyk-polski", 861),
+        ("osmiozglosowiec", "jezyk-polski", 862),
+        ("sylabizm", "jezyk-polski", 863),
+        ("toniczn", "jezyk-polski", 864),
+        ("trochej", "jezyk-polski", 865),
+        ("jamb", "jezyk-polski", 866),
+        ("daktyl", "jezyk-polski", 867),
+        ("anapest", "jezyk-polski", 868),
+        ("rym", "jezyk-polski", 869),
+        ("zensk", "jezyk-polski", 870),
+        ("hybris", "jezyk-polski", 871),
+        ("hubris", "jezyk-polski", 872),
+        ("fatum", "jezyk-polski", 873),
+        ("odkupieni", "jezyk-polski", 874),
+        ("hamarti", "jezyk-polski", 875),
+        ("katarsis", "jezyk-polski", 876),
+        ("tragizm", "jezyk-polski", 877),
+        ("podmiot", "jezyk-polski", 878),
+        ("adresat", "jezyk-polski", 879),
+        ("sytuacj", "jezyk-polski", 880),
+        ("bezposredn", "jezyk-polski", 881),
+        ("wprost", "jezyk-polski", 882),
+        ("algorytm", "informatyka", 883),
+        ("tablic", "informatyka", 884),
+        ("binarn", "informatyka", 885),
+        ("kompresj", "informatyka", 886),
+        ("rekurencj", "informatyka", 887),
+        ("zlozonosc", "informatyka", 888),
+        ("sortowani", "informatyka", 889),
+        ("protokol", "informatyka", 890),
+        ("sterownik", "informatyka", 891),
+        ("baz-danych", "informatyka", 892),
+        ("dijkstra", "informatyka", 893),
+        ("dijkstry", "informatyka", 894),
+        ("djkstry", "informatyka", 895),
+        ("graf", "informatyka", 896),
+        ("krawedz", "informatyka", 897),
+        ("wierzcholek", "informatyka", 898),
+        ("najkrotsz", "informatyka", 899),
+        ("sciezka", "informatyka", 900),
+        ("wag", "informatyka", 901),
+        ("scalanie", "informatyka", 902),
+        ("mergesort", "informatyka", 903),
+        ("obliczeniow", "informatyka", 904),
+        ("drzewo", "informatyka", 905),
+        ("stos", "informatyka", 906),
+        ("kolejka", "informatyka", 907),
+        ("bisekcja", "informatyka", 908),
+        ("obiektow", "informatyka", 909),
+        ("klas", "informatyka", 910),
+        ("dziedzicz", "informatyka", 911),
+        ("polimorfizm", "informatyka", 912),
+        ("enkapsulacj", "informatyka", 913),
+        ("abstrakcj", "informatyka", 914),
+        ("interfejs", "informatyka", 915),
+        ("konstruktor", "informatyka", 916),
+        ("destruktor", "informatyka", 917),
+        ("wezel", "informatyka", 918),
+        ("lisc", "informatyka", 919),
+        ("bfs", "informatyka", 920),
+        ("dfs", "informatyka", 921),
+        ("szerz", "informatyka", 922),
+        ("glab", "informatyka", 923),
+        ("przeszukiwani", "informatyka", 924),
+        ("fifo", "informatyka", 925),
+        ("lifo", "informatyka", 926),
+        ("push", "informatyka", 927),
+        ("pop", "informatyka", 928),
+        ("pamieciow", "informatyka", 929),
+        ("czasow", "informatyka", 930),
+        ("asymptotyczn", "informatyka", 931),
+        ("baza", "informatyka", 932),
+        ("bazy", "informatyka", 933),
+        ("danych", "informatyka", 934),
+        ("sql", "informatyka", 935),
+        ("zapytani", "informatyka", 936),
+        ("grupujac", "informatyka", 937),
+        ("having", "informatyka", 938),
+        ("join", "informatyka", 939),
+        ("zlaczeni", "informatyka", 940),
+        ("tabel", "informatyka", 941),
+        ("klucz", "informatyka", 942),
+        ("relacj", "informatyka", 943),
+        ("relacyjn", "informatyka", 944),
+        ("atrybut", "informatyka", 945),
+        ("arkusz", "informatyka", 946),
+        ("kalkulacyjn", "informatyka", 947),
+        ("jezeli", "informatyka", 948),
+        ("wyszukaj", "informatyka", 949),
+        ("pionowo", "informatyka", 950),
+        ("poziomo", "informatyka", 951),
+        ("vlookup", "informatyka", 952),
+        ("hlookup", "informatyka", 953),
+        ("adresowan", "informatyka", 954),
+        ("python", "informatyka", 955),
+        ("programowani", "informatyka", 956),
+        ("petl", "informatyka", 957),
+        ("samorzad", "wos", 958),
+        ("wybor", "wos", 959),
+        ("parti", "wos", 960),
+        ("obywatel", "wos", 961),
+        ("demokracj", "wos", 962),
+        ("ustroj", "wos", 963),
+        ("trybunal", "wos", 964),
+        ("konstytucyjn", "wos", 965),
+        ("skarg", "wos", 966),
+        ("kasacj", "wos", 967),
+        ("sadownictw", "wos", 968),
+        ("najwyzsz", "wos", 969),
+        ("jurysdykcj", "wos", 970),
+        ("apelacj", "wos", 971),
+        ("rzecznik", "wos", 972),
+        ("rpo", "wos", 973),
+        ("ombudsman", "wos", 974),
+        ("krs", "wos", 975),
+        ("krrit", "wos", 976),
+        ("pkw", "wos", 977),
+        ("rpd", "wos", 978),
+        ("senat", "wos", 979),
+        ("senator", "wos", 980),
+        ("posel", "wos", 981),
+        ("poselsk", "wos", 982),
+        ("marszalek", "wos", 983),
+        ("parlament", "wos", 984),
+        ("parlamentarn", "wos", 985),
+        ("immunitet", "wos", 986),
+        ("kadencj", "wos", 987),
+        ("absolutorium", "wos", 988),
+        ("interpelacj", "wos", 989),
+        ("wotum", "wos", 990),
+        ("inwestytur", "wos", 991),
+        ("strasburg", "wos", 992),
+        ("etpc", "wos", 993),
+        ("etpcz", "wos", 994),
+        ("ordynacj", "wos", 995),
+        ("wyborcz", "wos", 996),
+        ("mandat", "wos", 997),
+        ("dhondt", "wos", 998),
+        ("hondt", "wos", 999),
+        ("pluralizm", "wos", 1000),
+        ("referend", "wos", 1001),
+        ("sejmik", "wos", 1002),
+        ("starost", "wos", 1003),
+        ("wojt", "wos", 1004),
+        ("burmistrz", "wos", 1005),
+        ("socjalizacj", "wos", 1006),
+        ("socjolog", "wos", 1007),
+        ("ruchliwosc", "wos", 1008),
+        ("anomi", "wos", 1009),
+        ("liberalizm", "wos", 1010),
+        ("konserwatyzm", "wos", 1011),
+        ("socjaldemokracj", "wos", 1012),
+        ("chadecj", "wos", 1013),
+        ("miedzynarodow", "wos", 1014),
+        ("onz", "wos", 1015),
+        ("nato", "wos", 1016),
+        ("ue", "wos", 1017),
+        ("unijn", "wos", 1018),
+        ("tsue", "wos", 1019),
+        ("tsu", "wos", 1020),
+        ("obwe", "wos", 1021),
+        ("polnocnoatlantyck", "wos", 1022),
+        ("p" JOINED WITH charFromCode(243) JOINED WITH charFromCode(322) JOINED WITH
+            "nocnoatlantyck", "wos", 1023),
+        ("kolektywn", "wos", 1024),
+        ("bezpieczenstw", "wos", 1025),
+        ("zgromadzen", "wos", 1026),
+        ("veto", "wos", 1027),
+        ("staly", "wos", 1028),
+        ("suwerennos", "wos", 1029),
+        ("integracj", "wos", 1030),
+        ("dyplomacj", "wos", 1031),
+        ("sojusz", "wos", 1032),
+        ("pakt", "wos", 1033),
+        ("konwencj", "wos", 1034),
+        ("powszechn", "wos", 1035),
+        ("deklaracj", "wos", 1036)
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION nlqGenericClassWords GIVING List<String>.
+    GIVE [
+        "blok",
+        "cial",
+        "dlugosc",
+        "energi",
+        "figur",
+        "funkcj",
+        "glebokosc",
+        "glos",
+        "kat",
+        "komork",
+        "kontrol",
+        "kwas",
+        "liczb",
+        "metod",
+        "napieci",
+        "narzad",
+        "natezen",
+        "odleglosc",
+        "organizm",
+        "pierwiast",
+        "prog",
+        "prost",
+        "pytani",
+        "reakcj",
+        "rownan",
+        "roztwor",
+        "ruch",
+        "sil",
+        "sole",
+        "sposob",
+        "spraw",
+        "stol",
+        "szerokosc",
+        "trojkat",
+        "uklad",
+        "wektor",
+        "wiazan",
+        "wiersz",
+        "wniosek",
+        "wykres",
+        "wysokosc",
+        "zasad",
+        "zjawisk",
+        "zwiazk"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION nlqShortEndings GIVING List<String>.
+    GIVE [
+        "",
+        "a",
+        "ach",
+        "ami",
+        "e",
+        "ego",
+        "ej",
+        "em",
+        "emu",
+        "i",
+        "ia",
+        "ich",
+        "ie",
+        "iem",
+        "iu",
+        "o",
+        "om",
+        "ow",
+        "owi",
+        "u",
+        "y",
+        "ych",
+        "ym"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION nlqStemSuffixes GIVING List<String>.
+    GIVE [
+        "iowemu",
+        "iowych",
+        "iowymi",
+        "iowego",
+        "iowej",
+        "iowym",
+        "iowe",
+        "iowa",
+        "iowy",
+        "owemu",
+        "owych",
+        "owami",
+        "owego",
+        "owej",
+        "owym",
+        "owe",
+        "owa",
+        "owy",
+        "skiemu",
+        "skich",
+        "skimi",
+        "skiego",
+        "skiej",
+        "skim",
+        "skie",
+        "ska",
+        "ski",
+        "ckiemu",
+        "ckich",
+        "ckimi",
+        "ckiego",
+        "ckiej",
+        "ckim",
+        "ckie",
+        "cka",
+        "cki",
+        "temu",
+        "tych",
+        "tymi",
+        "tego",
+        "tej",
+        "tym",
+        "te",
+        "ta",
+        "ty",
+        "iego",
+        "iemu",
+        "iemy",
+        "icie",
+        "ajac",
+        "alem",
+        "alam",
+        "emu",
+        "ych",
+        "ich",
+        "ymi",
+        "imi",
+        "ego",
+        "iej",
+        "ej",
+        "ym",
+        "im",
+        "iach",
+        "iami",
+        "iowi",
+        "ami",
+        "ach",
+        "om",
+        "em",
+        "owi",
+        "ow",
+        "ie",
+        "ia",
+        "iu",
+        "io",
+        "a",
+        "e",
+        "o",
+        "y",
+        "u",
+        "i"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION nlqSynonymExpansions GIVING List<(String, List<String>)>.
+    GIVE [
+        ("aspiryn",
+            [
+                "aspiryn",
+                "acetylosalicylow"
+            ]),
+        ("acetylosalicylow",
+            [
+                "acetylosalicylow",
+                "aspiryn"
+            ]),
+        ("ester",
+            [
+                "ester",
+                "estr"
+            ]),
+        ("estr",
+            [
+                "estr",
+                "ester"
+            ]),
+        ("gorowan",
+            [
+                "gorowan",
+                "goruj",
+                "kulminacj"
+            ]),
+        ("goruj",
+            [
+                "goruj",
+                "gorowan",
+                "kulminacj"
+            ]),
+        ("kulminacj",
+            [
+                "kulminacj",
+                "gorowan",
+                "goruj"
+            ]),
+        ("slonc",
+            [
+                "slonc",
+                "sloneczn"
+            ]),
+        ("sloneczn",
+            [
+                "sloneczn",
+                "slonc"
+            ]),
+        ("czerwiec",
+            [
+                "czerwiec",
+                "czerwc"
+            ]),
+        ("czerwc",
+            [
+                "czerwc",
+                "czerwiec"
+            ]),
+        ("marzec",
+            [
+                "marzec",
+                "marc"
+            ]),
+        ("marc",
+            [
+                "marc",
+                "marzec"
+            ]),
+        ("grudzien",
+            [
+                "grudzien",
+                "grudni"
+            ]),
+        ("grudni",
+            [
+                "grudni",
+                "grudzien"
+            ]),
+        ("wrzesien",
+            [
+                "wrzesien",
+                "wrzesn"
+            ]),
+        ("wrzesn",
+            [
+                "wrzesn",
+                "wrzesien"
+            ]),
+        ("kwiecien",
+            [
+                "kwiecien",
+                "kwietn"
+            ]),
+        ("kwietn",
+            [
+                "kwietn",
+                "kwiecien"
+            ]),
+        ("najwieksz",
+            [
+                "najwieksz",
+                "maksymaln"
+            ]),
+        ("maksymaln",
+            [
+                "maksymaln",
+                "najwieksz"
+            ]),
+        ("najmniejsz",
+            [
+                "najmniejsz",
+                "minimaln"
+            ]),
+        ("minimaln",
+            [
+                "minimaln",
+                "najmniejsz"
+            ]),
+        ("optymalizac",
+            [
+                "optymalizac",
+                "optymalizacyjn"
+            ]),
+        ("optymalizacyjn",
+            [
+                "optymalizacyjn",
+                "optymalizac"
+            ]),
+        ("pochodn",
+            [
+                "pochodn",
+                "rozniczkow"
+            ]),
+        ("rozniczkow",
+            [
+                "rozniczkow",
+                "pochodn"
+            ]),
+        ("przechodzac",
+            [
+                "przechodzac",
+                "przechodz"
+            ]),
+        ("przechodz",
+            [
+                "przechodz",
+                "przechodzac"
+            ]),
+        ("prometej",
+            [
+                "prometej",
+                "prometeizm",
+                "prometeusz"
+            ]),
+        ("prometeizm",
+            [
+                "prometeizm",
+                "prometej",
+                "prometeusz"
+            ]),
+        ("prometeusz",
+            [
+                "prometeusz",
+                "prometeizm",
+                "prometej"
+            ]),
+        ("mesjanizm",
+            [
+                "mesjanizm",
+                "mesjanistyczn"
+            ]),
+        ("mesjanistyczn",
+            [
+                "mesjanistyczn",
+                "mesjanizm"
+            ]),
+        ("winkelriedyzm",
+            [
+                "winkelriedyzm",
+                "winkelried"
+            ]),
+        ("winkelried",
+            [
+                "winkelried",
+                "winkelriedyzm"
+            ]),
+        ("wallenrodyzm",
+            [
+                "wallenrodyzm",
+                "wallenrod"
+            ]),
+        ("wallenrod",
+            [
+                "wallenrod",
+                "wallenrodyzm"
+            ]),
+        ("deitaryzm",
+            [
+                "deitaryzm",
+                "deizm"
+            ]),
+        ("deizm",
+            [
+                "deizm",
+                "deitaryzm"
+            ]),
+        ("improwizacj",
+            [
+                "improwizacj",
+                "monolog"
+            ]),
+        ("monolog",
+            [
+                "monolog",
+                "improwizacj"
+            ]),
+        ("iii",
+            [
+                "iii",
+                "3"
+            ]),
+        ("3",
+            [
+                "3",
+                "iii"
+            ]),
+        ("ii",
+            [
+                "ii",
+                "2"
+            ]),
+        ("2",
+            [
+                "2",
+                "ii"
+            ]),
+        ("iv",
+            [
+                "iv",
+                "4"
+            ]),
+        ("4",
+            [
+                "4",
+                "iv"
+            ]),
+        ("zawad",
+            [
+                "zawad",
+                "impedancj"
+            ]),
+        ("impedancj",
+            [
+                "impedancj",
+                "zawad"
+            ]),
+        ("przemienn",
+            [
+                "przemienn",
+                "zmienn"
+            ]),
+        ("zmienn",
+            [
+                "zmienn",
+                "przemienn"
+            ]),
+        ("dyfrakc",
+            [
+                "dyfrakc",
+                "ugiec"
+            ]),
+        ("ugiec",
+            [
+                "ugiec",
+                "dyfrakc"
+            ]),
+        ("soczewk",
+            [
+                "soczewk",
+                "soczewek"
+            ]),
+        ("soczewek",
+            [
+                "soczewek",
+                "soczewk"
+            ]),
+        ("lenz",
+            [
+                "lenz",
+                "lenza",
+                "lensza",
+                "lenca"
+            ]),
+        ("lenza",
+            [
+                "lenza",
+                "lenz",
+                "lensza",
+                "lenca"
+            ]),
+        ("lensza",
+            [
+                "lensza",
+                "lenz",
+                "lenza",
+                "lenca"
+            ]),
+        ("lenca",
+            [
+                "lenca",
+                "lenz",
+                "lenza",
+                "lensza"
+            ]),
+        ("strat",
+            [
+                "strat",
+                "strata",
+                "straty"
+            ]),
+        ("strata",
+            [
+                "strata",
+                "strat",
+                "straty"
+            ]),
+        ("straty",
+            [
+                "straty",
+                "strat",
+                "strata"
+            ]),
+        ("przekladni",
+            [
+                "przekladni",
+                "przekladnia"
+            ]),
+        ("przekladnia",
+            [
+                "przekladnia",
+                "przekladni"
+            ]),
+        ("annealing",
+            [
+                "annealing",
+                "przylaczan",
+                "przylaczani"
+            ]),
+        ("przylaczan",
+            [
+                "przylaczan",
+                "przylaczani",
+                "annealing"
+            ]),
+        ("przylaczani",
+            [
+                "przylaczani",
+                "przylaczan",
+                "annealing"
+            ]),
+        ("restryktaz",
+            [
+                "restryktaz",
+                "restrykc"
+            ]),
+        ("restrykc",
+            [
+                "restrykc",
+                "restryktaz"
+            ]),
+        ("ciec",
+            [
+                "ciec",
+                "trawien"
+            ]),
+        ("trawien",
+            [
+                "trawien",
+                "ciec"
+            ]),
+        ("klimaks",
+            [
+                "klimaks",
+                "klimaktyczn"
+            ]),
+        ("klimaktyczn",
+            [
+                "klimaktyczn",
+                "klimaks"
+            ]),
+        ("drapieznictw",
+            [
+                "drapieznictw",
+                "drapiezn"
+            ]),
+        ("drapiezn",
+            [
+                "drapiezn",
+                "drapieznictw"
+            ]),
+        ("pasozytnictw",
+            [
+                "pasozytnictw",
+                "pasozyt"
+            ]),
+        ("pasozyt",
+            [
+                "pasozyt",
+                "pasozytnictw"
+            ]),
+        ("amonifikacj",
+            [
+                "amonifikacj",
+                "amonifikacja"
+            ]),
+        ("nitryfikacj",
+            [
+                "nitryfikacj",
+                "nitryfikacja"
+            ]),
+        ("denitryfikacj",
+            [
+                "denitryfikacj",
+                "denitryfikacja"
+            ]),
+        ("chatelier",
+            [
+                "chatelier",
+                "lechatelier"
+            ]),
+        ("lechatelier",
+            [
+                "lechatelier",
+                "chatelier"
+            ]),
+        ("entalpi",
+            [
+                "entalpi",
+                "ciepl"
+            ]),
+        ("ciepl",
+            [
+                "ciepl",
+                "entalpi"
+            ]),
+        ("miareczkowan",
+            [
+                "miareczkowan",
+                "analiz"
+            ]),
+        ("fenoloftalein",
+            [
+                "fenoloftalein",
+                "wskaznik"
+            ]),
+        ("wskaznik",
+            [
+                "wskaznik",
+                "fenoloftalein"
+            ]),
+        ("enancjomer",
+            [
+                "enancjomer",
+                "enantiomer"
+            ]),
+        ("enantiomer",
+            [
+                "enantiomer",
+                "enancjomer"
+            ]),
+        ("podstawien",
+            [
+                "podstawien",
+                "substytucj"
+            ]),
+        ("substytucj",
+            [
+                "substytucj",
+                "podstawien"
+            ]),
+        ("markownikow",
+            [
+                "markownikow",
+                "markownikowa"
+            ]),
+        ("markownikowa",
+            [
+                "markownikowa",
+                "markownikow"
+            ]),
+        ("koskoordynacyjn",
+            [
+                "koskoordynacyjn",
+                "koordynacyjn"
+            ]),
+        ("koordynacyjn",
+            [
+                "koordynacyjn",
+                "koskoordynacyjn"
+            ]),
+        ("nernst",
+            [
+                "nernst",
+                "nernsta"
+            ]),
+        ("nernsta",
+            [
+                "nernsta",
+                "nernst"
+            ]),
+        ("pologniw",
+            [
+                "pologniw",
+                "pologniwo"
+            ]),
+        ("pologniwo",
+            [
+                "pologniwo",
+                "pologniw"
+            ]),
+        ("fotoelektryczn",
+            [
+                "fotoelektryczn",
+                "fotoefekt"
+            ]),
+        ("fotoefekt",
+            [
+                "fotoefekt",
+                "fotoelektryczn"
+            ]),
+        ("brogli",
+            [
+                "brogli",
+                "materii"
+            ]),
+        ("materii",
+            [
+                "materii",
+                "brogli"
+            ]),
+        ("kineczna",
+            [
+                "kineczna",
+                "kinetyczn"
+            ]),
+        ("kinetyczn",
+            [
+                "kinetyczn",
+                "kineczna"
+            ]),
+        ("clapeyrona",
+            [
+                "clapeyrona",
+                "clapeyron"
+            ]),
+        ("clapeyron",
+            [
+                "clapeyron",
+                "clapeyrona"
+            ]),
+        ("archimedesa",
+            [
+                "archimedesa",
+                "archimedes"
+            ]),
+        ("archimedes",
+            [
+                "archimedes",
+                "archimedesa"
+            ]),
+        ("pascala",
+            [
+                "pascala",
+                "pascal"
+            ]),
+        ("pascal",
+            [
+                "pascal",
+                "pascala"
+            ]),
+        ("izotermiczn",
+            [
+                "izotermiczn",
+                "izoterma"
+            ]),
+        ("izoterma",
+            [
+                "izoterma",
+                "izotermiczn"
+            ]),
+        ("izobaryczn",
+            [
+                "izobaryczn",
+                "izobara"
+            ]),
+        ("izobara",
+            [
+                "izobara",
+                "izobaryczn"
+            ]),
+        ("izochoryczn",
+            [
+                "izochoryczn",
+                "izochora"
+            ]),
+        ("izochora",
+            [
+                "izochora",
+                "izochoryczn"
+            ]),
+        ("adiabatyczn",
+            [
+                "adiabatyczn",
+                "adiabata"
+            ]),
+        ("adiabata",
+            [
+                "adiabata",
+                "adiabatyczn"
+            ]),
+        ("fen",
+            [
+                "fen",
+                "haln"
+            ]),
+        ("haln",
+            [
+                "haln",
+                "fen"
+            ]),
+        ("zsrr",
+            [
+                "zsrr",
+                "zssr",
+                "radzieck",
+                "sowieck"
+            ]),
+        ("zssr",
+            [
+                "zssr",
+                "zsrr",
+                "radzieck",
+                "sowieck"
+            ]),
+        ("radzieck",
+            [
+                "radzieck",
+                "zsrr",
+                "sowieck"
+            ]),
+        ("sowieck",
+            [
+                "sowieck",
+                "radzieck",
+                "zsrr"
+            ]),
+        ("sierpien",
+            [
+                "sierpien",
+                "sierpn"
+            ]),
+        ("sierpn",
+            [
+                "sierpn",
+                "sierpien"
+            ]),
+        ("bbwr",
+            [
+                "bbwr",
+                "bezpartyjn"
+            ]),
+        ("bezpartyjn",
+            [
+                "bezpartyjn",
+                "bbwr"
+            ]),
+        ("wienski",
+            [
+                "wienski",
+                "wianski",
+                "wiedensk"
+            ]),
+        ("wianski",
+            [
+                "wianski",
+                "wienski",
+                "wiedensk"
+            ]),
+        ("paskiewiczowsk",
+            [
+                "paskiewiczowsk",
+                "paskiewicz"
+            ]),
+        ("kosynierz",
+            [
+                "kosynierz",
+                "kosynier"
+            ]),
+        ("hotel-lambert",
+            [
+                "hotel-lambert",
+                "lambert"
+            ]),
+        ("etpc",
+            [
+                "etpc",
+                "etpcz"
+            ]),
+        ("etpcz",
+            [
+                "etpcz",
+                "etpc"
+            ]),
+        ("rpo",
+            [
+                "rpo",
+                "rzecznik"
+            ]),
+        ("dhondt",
+            [
+                "hondt",
+                "dhondt"
+            ]),
+        ("hondt",
+            [
+                "hondt",
+                "dhondt"
+            ]),
+        ("tsu",
+            [
+                "tsu",
+                "tsue",
+                "trybunal"
+            ]),
+        ("tsue",
+            [
+                "tsue",
+                "tsu",
+                "trybunal"
+            ]),
+        ("plnoatlantyck",
+            [
+                "plnoatlantyck",
+                "polnocnoatlantyck",
+                "p" JOINED WITH charFromCode(243) JOINED WITH charFromCode(322) JOINED WITH
+                    "nocnoatlantyck"
+            ]),
+        ("polnocnoatlantyck",
+            [
+                "polnocnoatlantyck",
+                "p" JOINED WITH charFromCode(243) JOINED WITH charFromCode(322) JOINED WITH
+                    "nocnoatlantyck",
+                "plnoatlantyck"
+            ]),
+        ("p" JOINED WITH charFromCode(243) JOINED WITH charFromCode(322) JOINED WITH
+            "nocnoatlantyck",
+            [
+                "p" JOINED WITH charFromCode(243) JOINED WITH charFromCode(322) JOINED WITH
+                    "nocnoatlantyck",
+                "polnocnoatlantyck",
+                "plnoatlantyck"
+            ]),
+        ("oglne",
+            [
+                "oglne",
+                "ogoln"
+            ]),
+        ("ogoln",
+            [
+                "ogoln",
+                "oglne"
+            ]),
+        ("pnept",
+            [
+                "pnept",
+                "pakt"
+            ]),
+        ("pakt",
+            [
+                "pakt",
+                "pnept"
+            ]),
+        ("dijkstra",
+            [
+                "dijkstra",
+                "dijkstry",
+                "djkstry"
+            ]),
+        ("dijkstry",
+            [
+                "dijkstry",
+                "dijkstra",
+                "djkstry"
+            ]),
+        ("djkstry",
+            [
+                "djkstry",
+                "dijkstra",
+                "dijkstry"
+            ]),
+        ("najkrotsz",
+            [
+                "najkrotsz",
+                "najkrtsz"
+            ]),
+        ("najkrtsz",
+            [
+                "najkrtsz",
+                "najkrotsz"
+            ]),
+        ("scalanie",
+            [
+                "scalanie",
+                "mergesort"
+            ]),
+        ("mergesort",
+            [
+                "mergesort",
+                "scalanie"
+            ]),
+        ("zlaczeni",
+            [
+                "zlaczeni",
+                "join"
+            ]),
+        ("join",
+            [
+                "join",
+                "zlaczeni"
+            ]),
+        ("wyszukaj",
+            [
+                "wyszukaj",
+                "vlookup"
+            ]),
+        ("vlookup",
+            [
+                "vlookup",
+                "wyszukaj"
+            ]),
+        ("jezeli",
+            [
+                "jezeli",
+                "if"
+            ]),
+        ("if",
+            [
+                "if",
+                "jezeli"
+            ]),
+        ("oop",
+            [
+                "oop",
+                "obiektow"
+            ]),
+        ("obiektow",
+            [
+                "obiektow",
+                "oop"
+            ]),
+        ("dfs",
+            [
+                "dfs",
+                "glab"
+            ]),
+        ("glab",
+            [
+                "glab",
+                "dfs"
+            ]),
+        ("bfs",
+            [
+                "bfs",
+                "szerz"
+            ]),
+        ("szerz",
+            [
+                "szerz",
+                "bfs"
+            ]),
+        ("fifo",
+            [
+                "fifo",
+                "kolejka"
+            ]),
+        ("lifo",
+            [
+                "lifo",
+                "stos"
+            ]),
+        ("asymptotyczn",
+            [
+                "asymptotyczn",
+                "zlozonosc"
+            ]),
+        ("bayes",
+            [
+                "bayes",
+                "bayesa"
+            ]),
+        ("bayesa",
+            [
+                "bayesa",
+                "bayes"
+            ]),
+        ("bernoulli",
+            [
+                "bernoulli",
+                "bernoulliego"
+            ]),
+        ("bernoulliego",
+            [
+                "bernoulliego",
+                "bernoulli"
+            ]),
+        ("kombinatoryk",
+            [
+                "kombinatoryk",
+                "kombinacj",
+                "wariacj",
+                "permutacj"
+            ]),
+        ("kombinacj",
+            [
+                "kombinacj",
+                "kombinatoryk"
+            ]),
+        ("wariacj",
+            [
+                "wariacj",
+                "kombinatoryk"
+            ]),
+        ("permutacj",
+            [
+                "permutacj",
+                "kombinatoryk"
+            ]),
+        ("oczekiwan",
+            [
+                "oczekiwan",
+                "wartosc"
+            ]),
+        ("wartosc",
+            [
+                "wartosc",
+                "oczekiwan"
+            ]),
+        ("golfstrom",
+            [
+                "golfstrom",
+                "gholfstrom"
+            ]),
+        ("gholfstrom",
+            [
+                "gholfstrom",
+                "golfstrom"
+            ]),
+        ("dzietnosc",
+            [
+                "dzietnosc",
+                "dzietnosci",
+                "plodnosc"
+            ]),
+        ("dzietnosci",
+            [
+                "dzietnosci",
+                "dzietnosc",
+                "plodnosc"
+            ]),
+        ("dorzecze",
+            [
+                "dorzecze",
+                "dorzec"
+            ]),
+        ("dorzec",
+            [
+                "dorzec",
+                "dorzecze"
+            ]),
+        ("odplyw",
+            [
+                "odplyw",
+                "odplywu"
+            ]),
+        ("odplywu",
+            [
+                "odplywu",
+                "odplyw"
+            ]),
+        ("sredniowk",
+            [
+                "sredniowk",
+                "cezura"
+            ]),
+        ("cezura",
+            [
+                "cezura",
+                "sredniowk"
+            ]),
+        ("hybris",
+            [
+                "hybris",
+                "hubris"
+            ]),
+        ("hubris",
+            [
+                "hubris",
+                "hybris"
+            ]),
+        ("fatum",
+            [
+                "fatum",
+                "przeznaczen"
+            ]),
+        ("przeznaczen",
+            [
+                "przeznaczen",
+                "fatum"
+            ]),
+        ("odkupieni",
+            [
+                "odkupieni",
+                "zbawien"
+            ]),
+        ("zbawien",
+            [
+                "zbawien",
+                "odkupieni"
+            ]),
+        ("metafor",
+            [
+                "metafor",
+                "przenosn"
+            ]),
+        ("przenosn",
+            [
+                "przenosn",
+                "metafor"
+            ]),
+        ("trzynastozglosowiec",
+            [
+                "trzynastozglosowiec",
+                "sylabizm"
+            ]),
+        ("sylabizm",
+            [
+                "sylabizm",
+                "trzynastozglosowiec"
+            ]),
+        ("arytmetyczn",
+            [
+                "arytmetyczn",
+                "arytmetyczny",
+                "arytmetyczna",
+                "arytmetyczne"
+            ]),
+        ("geometryczn",
+            [
+                "geometryczn",
+                "geometryczny",
+                "geometryczna",
+                "geometryczne"
+            ]),
+        ("monotoniczn",
+            [
+                "monotoniczn",
+                "monotonn",
+                "monotonicznosc"
+            ]),
+        ("ekstrem",
+            [
+                "ekstrem",
+                "ekstremum",
+                "ekstrema"
+            ]),
+        ("nieskonczon",
+            [
+                "nieskonczon",
+                "nieskonczonosc"
+            ]),
+        ("nieoznaczon",
+            [
+                "nieoznaczon",
+                "nieoznaczony",
+                "nieoznaczone"
+            ]),
+        ("hospital",
+            [
+                "hospital",
+                "hopital",
+                "lopital",
+                "lhospital",
+                "lhopital"
+            ]),
+        ("przedzial",
+            [
+                "przedzial",
+                "przedzialy"
+            ]),
+        ("domkniet",
+            [
+                "domkniet",
+                "domknietym",
+                "domknieta"
+            ])
+    ].
+END FUNCTION.
+DEFINE FUNCTION nlqEndsWith TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION nlqScoreBump TAKING pairs AS List<(String, Int)> AND key AS String GIVING
+    List<(String, Int)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE [(key, 1)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, v PLUS 1), rest).
+            OTHERWISE
+                GIVE Cons((k, v), nlqScoreBump(rest, key)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqIsCandidate TAKING token AS String AND kw AS String GIVING Bool.
+    IF strStartsWith(token, kw) THEN
+        GIVE TRUE.
+    OTHERWISE
+    IF strLength(token) IS AT LEAST 4 AND strStartsWith(kw, token) AND strLength(kw) IS AT MOST
+        (strLength(token) PLUS 2) THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION nlqTokenSubjectLoop TAKING keywords AS List<(String, String, Int)> AND token AS
+    String AND bestLen AS Int AND best AS Option<String> GIVING Option<String>.
+    CONSIDER keywords
+        WHEN []
+            GIVE best.
+        WHEN Cons((kw, subject, idx), rest)
+            IF nlqIsCandidate(token, kw) THEN
+                IF strLength(kw) IS GREATER THAN bestLen THEN
+                    GIVE nlqTokenSubjectLoop(rest, token, strLength(kw), Some(subject)).
+                OTHERWISE
+                    GIVE nlqTokenSubjectLoop(rest, token, bestLen, best).
+                END IF.
+            OTHERWISE
+                GIVE nlqTokenSubjectLoop(rest, token, bestLen, best).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqTokenSubjectWithKeywords TAKING token AS String AND keywords AS
+    List<(String, String, Int)> GIVING Option<String>.
+    GIVE nlqTokenSubjectLoop(keywords, token, 0, None).
+END FUNCTION.
+
+DEFINE FUNCTION nlqVoteLoop TAKING tokens AS List<String> AND keywords AS
+    List<(String, String, Int)> AND scores AS List<(String, Int)> GIVING List<(String, Int)>.
+    CONSIDER tokens
+        WHEN []
+            GIVE scores.
+        WHEN Cons(token, rest)
+            CONSIDER nlqTokenSubjectWithKeywords(token, keywords)
+                WHEN Some(subject)
+                    GIVE nlqVoteLoop(rest, keywords, nlqScoreBump(scores, subject)).
+                WHEN None
+                    GIVE nlqVoteLoop(rest, keywords, scores).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqBestScoreLoop TAKING scores AS List<(String, Int)> AND best AS Int GIVING Int.
+    CONSIDER scores
+        WHEN []
+            GIVE best.
+        WHEN Cons((subject, score), rest)
+            IF score IS GREATER THAN best THEN
+                GIVE nlqBestScoreLoop(rest, score).
+            OTHERWISE
+                GIVE nlqBestScoreLoop(rest, best).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqWinnerLoop TAKING scores AS List<(String, Int)> AND best AS Int AND winner AS
+    Option<String> AND count AS Int GIVING (Option<String>, Int).
+    CONSIDER scores
+        WHEN []
+            GIVE (winner, count).
+        WHEN Cons((subject, score), rest)
+            IF score IS EQUAL TO best THEN
+                IF count IS EQUAL TO 0 THEN
+                    GIVE nlqWinnerLoop(rest, best, Some(subject), 1).
+                OTHERWISE
+                    GIVE nlqWinnerLoop(rest, best, winner, count PLUS 1).
+                END IF.
+            OTHERWISE
+                GIVE nlqWinnerLoop(rest, best, winner, count).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqUniqueWinner TAKING scores AS List<(String, Int)> GIVING Option<String>.
+    IF length(scores) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET best BE nlqBestScoreLoop(scores, 0).
+        LET (winner, count) BE nlqWinnerLoop(scores, best, None, 0).
+        IF count IS EQUAL TO 1 THEN
+            GIVE winner.
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION nlqSubjectHint TAKING tokens AS List<String> GIVING Option<String>.
+    LET keywords BE nlqKeywords().
+    LET scores BE nlqVoteLoop(tokens, keywords, Nil).
+    GIVE nlqUniqueWinner(scores).
+END FUNCTION.
+
+DEFINE FUNCTION nlqKwFitsWith TAKING token AS String AND kw AS String AND endings AS List<String>
+    GIVING Bool.
+    IF strLength(kw) IS GREATER THAN 4 THEN
+        GIVE TRUE.
+    OTHERWISE
+        LET suffix BE strSlice(token, strLength(kw), strLength(token)).
+        GIVE elem(suffix, endings).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION nlqBestExactKeywordLoop TAKING keywords AS List<(String, String, Int)> AND token
+    AS String AND endings AS List<String> AND best AS String AND bestLen AS Int GIVING String.
+    CONSIDER keywords
+        WHEN []
+            GIVE best.
+        WHEN Cons((kw, subject, idx), rest)
+            IF strStartsWith(token, kw) THEN
+                IF nlqKwFitsWith(token, kw, endings) THEN
+                    IF strLength(kw) IS GREATER THAN bestLen THEN
+                        GIVE nlqBestExactKeywordLoop(rest, token, endings, kw, strLength(kw)).
+                    OTHERWISE
+                        GIVE nlqBestExactKeywordLoop(rest, token, endings, best, bestLen).
+                    END IF.
+                OTHERWISE
+                    GIVE nlqBestExactKeywordLoop(rest, token, endings, best, bestLen).
+                END IF.
+            OTHERWISE
+                GIVE nlqBestExactKeywordLoop(rest, token, endings, best, bestLen).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqHasExtending TAKING token AS String AND keywords AS
+    List<(String, String, Int)> GIVING Bool.
+    CONSIDER keywords
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons((kw, subject, idx), rest)
+            IF strLength(token) IS AT LEAST 4 AND strStartsWith(kw, token) AND strLength(kw) IS
+                AT MOST (strLength(token) PLUS 2) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE nlqHasExtending(token, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqStripSuffixLoop TAKING token AS String AND suffixes AS List<String> GIVING
+    String.
+    CONSIDER suffixes
+        WHEN []
+            GIVE token.
+        WHEN Cons(suffix, rest)
+            IF strLength(token) MINUS strLength(suffix) IS AT LEAST 3 THEN
+                IF nlqEndsWith(token, suffix) THEN
+                    GIVE strSlice(token, 0, strLength(token) MINUS strLength(suffix)).
+                OTHERWISE
+                    GIVE nlqStripSuffixLoop(token, rest).
+                END IF.
+            OTHERWISE
+                GIVE nlqStripSuffixLoop(token, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqTokenStem TAKING token AS String GIVING String.
+    IF strLength(token) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET keywords BE nlqKeywords().
+        LET endings BE nlqShortEndings().
+        LET best BE nlqBestExactKeywordLoop(keywords, token, endings, "", 0).
+        IF strLength(best) IS GREATER THAN 0 THEN
+            GIVE best.
+        OTHERWISE
+            IF nlqHasExtending(token, keywords) THEN
+                GIVE token.
+            OTHERWISE
+                GIVE nlqStripSuffixLoop(token, nlqStemSuffixes()).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION nlqKeywordExistsLoop TAKING stem AS String AND keywords AS
+    List<(String, String, Int)> GIVING Bool.
+    CONSIDER keywords
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons((kw, subject, idx), rest)
+            IF kw IS EQUAL TO stem THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE nlqKeywordExistsLoop(stem, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqGenericRejectLoop TAKING generics AS List<String> AND stem AS String AND
+    keywords AS List<(String, String, Int)> GIVING Bool.
+    CONSIDER generics
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(g, rest)
+            IF stem IS EQUAL TO g OR strStartsWith(g, stem) THEN
+                GIVE TRUE.
+            OTHERWISE
+            IF strStartsWith(stem, g) THEN
+                IF nlqKeywordExistsLoop(stem, keywords) AND strLength(stem) IS GREATER THAN
+                    strLength(g) THEN
+                    GIVE nlqGenericRejectLoop(rest, stem, keywords).
+                OTHERWISE
+                    GIVE TRUE.
+                END IF.
+            OTHERWISE
+                GIVE nlqGenericRejectLoop(rest, stem, keywords).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqHasPrefixAnchorLoop TAKING token AS String AND keywords AS
+    List<(String, String, Int)> AND endings AS List<String> GIVING Bool.
+    CONSIDER keywords
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons((kw, subject, idx), rest)
+            IF strStartsWith(token, kw) THEN
+                IF nlqKwFitsWith(token, kw, endings) THEN
+                    GIVE TRUE.
+                OTHERWISE
+                    GIVE nlqHasPrefixAnchorLoop(token, rest, endings).
+                END IF.
+            OTHERWISE
+                GIVE nlqHasPrefixAnchorLoop(token, rest, endings).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqIsDomainAnchor TAKING token AS String GIVING Bool.
+    IF strLength(token) IS AT MOST 1 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET stem BE nlqTokenStem(token).
+        LET keywords BE nlqKeywords().
+        IF nlqGenericRejectLoop(nlqGenericClassWords(), stem, keywords) THEN
+            GIVE FALSE.
+        OTHERWISE
+            IF nlqHasPrefixAnchorLoop(token, keywords, nlqShortEndings()) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE nlqHasExtending(token, keywords).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION nlqSynonymsLoop TAKING pairs AS List<(String, List<String>)> AND key AS String
+    GIVING List<String>.
+    CONSIDER pairs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, values), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE values.
+            OTHERWISE
+                GIVE nlqSynonymsLoop(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION nlqSynonymsFor TAKING key AS String GIVING List<String>.
+    GIVE nlqSynonymsLoop(nlqSynonymExpansions(), key).
+END FUNCTION.
