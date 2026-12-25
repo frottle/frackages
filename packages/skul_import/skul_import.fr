@@ -1,0 +1,851 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// skul_import - skul.pl textbook exercise grouping, topic extraction, and stale-row hiding.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. skul_import.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "normalize".
+
+DEFINE RECORD SkStaleState WITH
+    fresh AS List<(String, Int)>,
+    images AS List<(String, String, Int)>
+END RECORD.
+
+DEFINE RECORD SkHidden WITH
+    rows AS Int,
+    answers AS Int,
+    explanations AS Int
+END RECORD.
+
+DEFINE RECORD SkBuildState WITH
+    papers AS List<(String, JValue)>,
+    questions AS List<JValue>,
+    hidden AS SkHidden
+END RECORD.
+
+DEFINE RECORD SkTopicState WITH
+    out AS List<String>,
+    seen AS List<String>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION skScalarText TAKING v AS JValue GIVING String.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE s.
+        WHEN JInt(n)
+            GIVE intToStr(n).
+        WHEN JNum(f)
+            GIVE floatToStr(f).
+        WHEN JBool(b)
+            GIVE IF b THEN "True" OTHERWISE "False" END IF.
+        WHEN JNull
+            GIVE "".
+        WHEN ANY
+            GIVE renderJson(v).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skFieldValue TAKING v AS JValue AND key AS String GIVING JValue.
+    CONSIDER getField(v, key)
+        WHEN Some(x)
+            GIVE x.
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skFieldText TAKING v AS JValue AND key AS String GIVING String.
+    GIVE skScalarText(skFieldValue(v, key)).
+END FUNCTION.
+
+DEFINE FUNCTION skTruthy TAKING v AS JValue GIVING Bool.
+    CONSIDER v
+        WHEN JNull
+            GIVE FALSE.
+        WHEN JStr(s)
+            GIVE strLength(s) IS GREATER THAN 0.
+        WHEN JArr(items)
+            GIVE length(items) IS GREATER THAN 0.
+        WHEN JObj(fields)
+            GIVE length(fields) IS GREATER THAN 0.
+        WHEN JBool(b)
+            GIVE b.
+        WHEN JInt(n)
+            GIVE n IS NOT EQUAL TO 0.
+        WHEN JNum(f)
+            GIVE f IS NOT EQUAL TO 0.0.
+        WHEN ANY
+            GIVE TRUE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skFieldOrNull TAKING row AS JValue AND key AS String GIVING JValue.
+    LET v BE skFieldValue(row, key).
+    IF skTruthy(v) THEN
+        GIVE v.
+    OTHERWISE
+        GIVE JNull.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skFieldStrOrEmpty TAKING row AS JValue AND key AS String GIVING String.
+    LET v BE skFieldValue(row, key).
+    IF skTruthy(v) THEN
+        GIVE skScalarText(v).
+    OTHERWISE
+        GIVE "".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skLowerCode TAKING n AS Int GIVING Int.
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE n PLUS 32.
+    OTHERWISE
+        CONSIDER lookup(intToStr(n), [("260", "261"), ("262", "263"), ("280", "281"), ("321",
+            "322"), ("323", "324"), ("211", "243"), ("346", "347"), ("377", "378"), ("379",
+            "380")])
+            WHEN Some(code)
+                GIVE strToInt(code).
+            WHEN None
+                GIVE n.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH charFromCode(
+        skLowerCode(charCode(c))), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION skJoinWith TAKING xs AS List<String> AND sep AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND x AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN x
+        OTHERWISE acc JOINED WITH sep JOINED WITH x END IF, "", arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION skSplitCharLoop TAKING s AS String AND sep AS String AND i AS Int AND start AS Int
+    AND acc AS List<String> GIVING List<String>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE reverse(Cons(strSlice(s, start, i), acc)).
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO sep THEN
+        GIVE skSplitCharLoop(s, sep, i PLUS 1, i PLUS 1, Cons(strSlice(s, start, i), acc)).
+    OTHERWISE
+        GIVE skSplitCharLoop(s, sep, i PLUS 1, start, acc).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skSplitChar TAKING s AS String AND sep AS String GIVING List<String>.
+    GIVE skSplitCharLoop(s, sep, 0, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION skNth TAKING xs AS List<String> AND n AS Int GIVING String.
+    CONSIDER xs
+        WHEN []
+            GIVE "".
+        WHEN Cons(x, rest)
+            IF n IS AT MOST 0 THEN
+                GIVE x.
+            OTHERWISE
+                GIVE skNth(rest, n MINUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skSubjectOf TAKING row AS JValue GIVING String.
+    LET urlVal BE skFieldValue(row, "url").
+    LET url BE IF skTruthy(urlVal) THEN skScalarText(urlVal) OTHERWISE "/" END IF.
+    GIVE skNth(skSplitChar(url, "/"), 1).
+END FUNCTION.
+
+DEFINE FUNCTION skFormat TAKING row AS JValue GIVING Int.
+    CONSIDER skFieldValue(row, "format")
+        WHEN JInt(n)
+            GIVE IF n IS EQUAL TO 0 THEN 1 OTHERWISE n END IF.
+        WHEN ANY
+            GIVE 1.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skCountAdd TAKING pairs AS List<(String, Int)> AND key AS String GIVING
+    List<(String, Int)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE [(key, 1)].
+        WHEN Cons((k, count), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, count PLUS 1), rest).
+            OTHERWISE
+                GIVE Cons((k, count), skCountAdd(rest, key)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skCountGet TAKING pairs AS List<(String, Int)> AND key AS String GIVING Int.
+    CONSIDER pairs
+        WHEN []
+            GIVE 0.
+        WHEN Cons((k, count), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE count.
+            OTHERWISE
+                GIVE skCountGet(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skImageAdd TAKING pairs AS List<(String, String, Int)> AND subject AS String AND
+    field AS String GIVING List<(String, String, Int)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE [(subject, field, 1)].
+        WHEN Cons((s, f, count), rest)
+            IF s IS EQUAL TO subject AND f IS EQUAL TO field THEN
+                GIVE Cons((s, f, count PLUS 1), rest).
+            OTHERWISE
+                GIVE Cons((s, f, count), skImageAdd(rest, subject, field)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skImageGet TAKING pairs AS List<(String, String, Int)> AND subject AS String AND
+    field AS String GIVING Int.
+    CONSIDER pairs
+        WHEN []
+            GIVE 0.
+        WHEN Cons((s, f, count), rest)
+            IF s IS EQUAL TO subject AND f IS EQUAL TO field THEN
+                GIVE count.
+            OTHERWISE
+                GIVE skImageGet(rest, subject, field).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skStaleScanRow TAKING row AS JValue AND st AS SkStaleState GIVING SkStaleState.
+    IF skFormat(row) IS LESS THAN 2 THEN
+        GIVE st.
+    OTHERWISE
+        LET subject BE skSubjectOf(row).
+        LET fresh BE skCountAdd(fresh OF st, subject).
+        LET images BE skImagesScan(row, subject, images OF st).
+        GIVE SkStaleState WITH fresh AS fresh, images AS images END WITH.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skImagesScan TAKING row AS JValue AND subject AS String AND acc AS
+    List<(String, String, Int)> GIVING List<(String, String, Int)>.
+    LET acc1 BE skImageField(row, subject, "question", acc).
+    LET acc2 BE skImageField(row, subject, "answer", acc1).
+    GIVE skImageField(row, subject, "explanation", acc2).
+END FUNCTION.
+
+DEFINE FUNCTION skImageField TAKING row AS JValue AND subject AS String AND field AS String AND acc
+    AS List<(String, String, Int)> GIVING List<(String, String, Int)>.
+    IF strContains(skFieldStrOrEmpty(row, field), "/img/skul/") THEN
+        GIVE skImageAdd(acc, subject, field).
+    OTHERWISE
+        GIVE acc.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skStaleScan TAKING rows AS List<JValue> AND st AS SkStaleState GIVING
+    SkStaleState.
+    CONSIDER rows
+        WHEN []
+            GIVE st.
+        WHEN Cons(row, rest)
+            GIVE skStaleScan(rest, skStaleScanRow(row, st)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skStaleFieldList TAKING subject AS String AND n AS Int AND images AS
+    List<(String, String, Int)> GIVING List<String>.
+    LET fields BE filter(WITH f AS String GIVE (skImageGet(images, subject, f) TIMES 5) IS GREATER
+        THAN n, ["answer", "explanation", "question"]).
+    GIVE fields.
+END FUNCTION.
+
+DEFINE FUNCTION skStaleBuild TAKING fresh AS List<(String, Int)> AND images AS
+    List<(String, String, Int)> AND acc AS List<(String, List<String>)> GIVING
+    List<(String, List<String>)>.
+    CONSIDER fresh
+        WHEN []
+            GIVE acc.
+        WHEN Cons((subject, n), rest)
+            IF n IS AT LEAST 200 THEN
+                LET fields BE skStaleFieldList(subject, n, images).
+                IF length(fields) IS GREATER THAN 0 THEN
+                    GIVE skStaleBuild(rest, images, append(acc, [(subject, fields)])).
+                OTHERWISE
+                    GIVE skStaleBuild(rest, images, acc).
+                END IF.
+            OTHERWISE
+                GIVE skStaleBuild(rest, images, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skStaleFields TAKING rows AS List<JValue> GIVING List<(String, List<String>)>.
+    LET st BE skStaleScan(rows, SkStaleState WITH fresh AS Nil, images AS Nil END WITH).
+    GIVE skStaleBuild(fresh OF st, images OF st, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION skTopicAddParts TAKING parts AS List<String> AND st AS SkTopicState GIVING
+    SkTopicState.
+    CONSIDER parts
+        WHEN []
+            GIVE st.
+        WHEN Cons(partRaw, rest)
+            LET part BE normalizeTrim(partRaw).
+            LET low BE skLower(part).
+            IF strLength(part) IS EQUAL TO 0 OR elem(low, seen OF st) THEN
+                GIVE skTopicAddParts(rest, st).
+            OTHERWISE
+                GIVE skTopicAddParts(rest, SkTopicState WITH out AS append(out OF st, [part]),
+                    seen AS append(seen OF st, [low]) END WITH).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skTopicLabel TAKING label AS String AND st AS SkTopicState GIVING SkTopicState.
+    LET replaced BE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO ";" THEN
+        acc JOINED WITH "," OTHERWISE acc JOINED WITH c END IF, "", arrayNew(strChars(label))).
+    GIVE skTopicAddParts(skSplitChar(replaced, ","), st).
+END FUNCTION.
+
+DEFINE FUNCTION skTopicLabels TAKING labels AS List<String> AND st AS SkTopicState GIVING
+    SkTopicState.
+    CONSIDER labels
+        WHEN []
+            GIVE st.
+        WHEN Cons(label, rest)
+            GIVE skTopicLabels(rest, skTopicLabel(label, st)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skTopics TAKING row AS JValue GIVING Option<String>.
+    LET c BE skFieldValue(row, "chapter").
+    LET t BE skFieldValue(row, "topic").
+    LET labels0 BE IF skTruthy(c) THEN [skScalarText(c)] OTHERWISE Nil END IF.
+    LET labels1 BE IF skTruthy(t) THEN append(labels0, [skScalarText(t)]) OTHERWISE labels0 END IF.
+    IF length(labels1) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET st BE skTopicLabels(labels1, SkTopicState WITH out AS Nil, seen AS Nil END WITH).
+        IF length(out OF st) IS EQUAL TO 0 THEN
+            GIVE None.
+        OTHERWISE
+            GIVE Some(skJoinWith(out OF st, ", ")).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE skFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skMdImageFrom TAKING s AS String AND from AS Int GIVING Bool.
+    LET p BE skFindSub(s, "![", from).
+    IF p IS LESS THAN 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET close BE skFindSub(s, "]", p PLUS 2).
+        IF close IS LESS THAN 0 THEN
+            GIVE FALSE.
+        OTHERWISE
+        IF close PLUS 1 IS LESS THAN strLength(s) AND strSlice(s, close PLUS 1, close PLUS 2) IS
+            EQUAL TO "(" THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE skMdImageFrom(s, p PLUS 1).
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skIsSpaceChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS EQUAL TO 32 OR n IS EQUAL TO 9 OR n IS EQUAL TO 10 OR n IS EQUAL TO 11 OR n
+        IS EQUAL TO 12 OR n IS EQUAL TO 13.
+END FUNCTION.
+
+DEFINE FUNCTION skLastNonSpace TAKING line AS String AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF skIsSpaceChar(strSlice(line, i, i PLUS 1)) THEN
+        GIVE skLastNonSpace(line, i MINUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skLineTableLike TAKING line AS String GIVING Bool.
+    IF strLength(line) IS EQUAL TO 0 OR strSlice(line, 0, 1) IS NOT EQUAL TO "|" THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET last BE skLastNonSpace(line, strLength(line) MINUS 1).
+        IF last IS LESS THAN 1 THEN
+            GIVE FALSE.
+        OTHERWISE
+            GIVE strSlice(line, last, last PLUS 1) IS EQUAL TO "|".
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skMdTableLines TAKING lines AS List<String> GIVING Bool.
+    CONSIDER lines
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(line, rest)
+            IF skLineTableLike(line) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE skMdTableLines(rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skMarkdownBlock TAKING s AS String GIVING Bool.
+    IF skMdImageFrom(s, 0) THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE skMdTableLines(skSplitChar(s, "\n")).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skAnswerHasMd TAKING v AS JValue GIVING Bool.
+    CONSIDER v
+        WHEN JStr(s)
+            GIVE skMarkdownBlock(s).
+        WHEN ANY
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skStripRightDots TAKING s AS String GIVING String.
+    IF strLength(s) IS GREATER THAN 0 AND strSlice(s, strLength(s) MINUS 1, strLength(s)) IS
+        EQUAL TO "." THEN
+        GIVE skStripRightDots(strSlice(s, 0, strLength(s) MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skPartitionSpace TAKING s AS String GIVING (String, String).
+    LET sp BE skFindSub(s, " ", 0).
+    IF sp IS LESS THAN 0 THEN
+        GIVE (s, "").
+    OTHERWISE
+        GIVE (strSlice(s, 0, sp), strSlice(s, sp PLUS 1, strLength(s))).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skRemovePrefix TAKING s AS String AND prefix AS String GIVING String.
+    IF strStartsWith(s, prefix) THEN
+        GIVE strSlice(s, strLength(prefix), strLength(s)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skSourceRef TAKING row AS JValue AND book AS JValue GIVING Option<String>.
+    LET labelRaw BE normalizeTrim(skFieldStrOrEmpty(row, "task_label")).
+    LET stripped BE skStripRightDots(labelRaw).
+    CONSIDER skPartitionSpace(stripped)
+        WHEN (kind, ident)
+            LET task0 BE normalizeTrim(skLower(kind) JOINED WITH " " JOINED WITH ident).
+            LET label BE normalizeTrim(skFieldStrOrEmpty(row, "label")).
+            LET task1 BE IF strStartsWith(label, "Podpunkt ") THEN normalizeTrim(task0 JOINED WITH
+                " " JOINED WITH normalizeTrim(skRemovePrefix(label, "Podpunkt "))) OTHERWISE task0
+                END IF.
+            LET page BE normalizeTrim(skFieldStrOrEmpty(row, "page")).
+            LET pagePart BE IF strLength(page) IS GREATER THAN 0 THEN "s. " JOINED WITH page
+                OTHERWISE "" END IF.
+            LET publisher BE skFieldStrOrEmpty(book, "publisher").
+            LET parts BE filter(WITH p AS String GIVE strLength(p) IS GREATER THAN 0, [publisher,
+                pagePart, task1]).
+            IF length(parts) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE Some(skJoinWith(parts, ", ")).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skSourceUrl TAKING row AS JValue GIVING Option<String>.
+    LET url BE skFieldStrOrEmpty(row, "url").
+    IF strStartsWith(url, "/") THEN
+        GIVE Some("https://skul.pl" JOINED WITH url).
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skFindLastSub TAKING s AS String AND needle AS String AND i AS Int AND last AS Int
+    GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE last.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE skFindLastSub(s, needle, i PLUS 1, i).
+    OTHERWISE
+        GIVE skFindLastSub(s, needle, i PLUS 1, last).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skBookKid TAKING bookUrl AS String GIVING String.
+    LET needle BE "," JOINED WITH "kid" JOINED WITH ",".
+    LET pos BE skFindLastSub(bookUrl, needle, 0, NEGATIVE 1).
+    IF pos IS LESS THAN 0 THEN
+        GIVE bookUrl.
+    OTHERWISE
+        GIVE strSlice(bookUrl, pos PLUS strLength(needle), strLength(bookUrl)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skLatestAdd TAKING pairs AS List<(String, JValue)> AND key AS String AND row AS
+    JValue GIVING List<(String, JValue)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE [(key, row)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, row), rest).
+            OTHERWISE
+                GIVE Cons((k, v), skLatestAdd(rest, key, row)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skLatestLoop TAKING rows AS List<JValue> AND pairs AS List<(String, JValue)>
+    GIVING List<(String, JValue)>.
+    CONSIDER rows
+        WHEN []
+            GIVE pairs.
+        WHEN Cons(row, rest)
+            LET urlVal BE skFieldValue(row, "url").
+            LET key BE IF skTruthy(urlVal) THEN skScalarText(urlVal) OTHERWISE "#" JOINED WITH
+                intToStr(length(pairs)) END IF.
+            GIVE skLatestLoop(rest, skLatestAdd(pairs, key, row)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skPairValues TAKING pairs AS List<(String, JValue)> GIVING List<JValue>.
+    CONSIDER pairs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((k, v), rest)
+            GIVE Cons(v, skPairValues(rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skByBookAdd TAKING pairs AS List<(String, List<JValue>)> AND key AS String AND row
+    AS JValue GIVING List<(String, List<JValue>)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE [(key, [row])].
+        WHEN Cons((k, rows), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, append(rows, [row])), rest).
+            OTHERWISE
+                GIVE Cons((k, rows), skByBookAdd(rest, key, row)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skByBookLoop TAKING rows AS List<JValue> AND pairs AS
+    List<(String, List<JValue>)> GIVING List<(String, List<JValue>)>.
+    CONSIDER rows
+        WHEN []
+            GIVE pairs.
+        WHEN Cons(row, rest)
+            LET key BE skFieldStrOrEmpty(row, "book_url").
+            GIVE skByBookLoop(rest, skByBookAdd(pairs, key, row)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skPairsPut TAKING pairs AS List<(String, JValue)> AND key AS String AND value AS
+    JValue GIVING List<(String, JValue)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE [(key, value)].
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Cons((k, value), rest).
+            OTHERWISE
+                GIVE Cons((k, v), skPairsPut(rest, key, value)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skStaleFor TAKING stale AS List<(String, List<String>)> AND subject AS String
+    GIVING List<String>.
+    CONSIDER stale
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((s, fields), rest)
+            IF s IS EQUAL TO subject THEN
+                GIVE fields.
+            OTHERWISE
+                GIVE skStaleFor(rest, subject).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skParentNumber TAKING number AS String GIVING String.
+    LET dot BE skFindSub(number, ".", 0).
+    IF dot IS LESS THAN 0 THEN
+        GIVE number.
+    OTHERWISE
+        GIVE strSlice(number, 0, dot).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skMetaExtra TAKING first AS JValue AND row AS JValue GIVING JValue.
+    LET publisherNorm BE skNormField(first, "publisher").
+    LET gradeNorm BE skNormField(first, "grade").
+    LET pageNorm BE normalizeSearchText(skFieldStrOrEmpty(row, "page")).
+    LET parts BE filter(WITH p AS String GIVE strLength(p) IS GREATER THAN 0, [publisherNorm,
+        gradeNorm, pageNorm]).
+    IF length(parts) IS EQUAL TO 0 THEN
+        GIVE JNull.
+    OTHERWISE
+        GIVE JStr(normalizeTrim(skJoinWith(parts, " "))).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skNormField TAKING row AS JValue AND key AS String GIVING String.
+    GIVE normalizeSearchText(skFieldStrOrEmpty(row, key)).
+END FUNCTION.
+
+DEFINE FUNCTION skBuildQuestion TAKING row AS JValue AND first AS JValue AND pid AS String AND
+    number AS String AND hidden AS SkHidden AND untrusted AS List<String> GIVING
+    (Option<JValue>, SkHidden).
+    LET textVal BE skFieldOrNull(row, "question").
+    LET text BE IF skTruthy(textVal) THEN skScalarText(textVal) OTHERWISE "" END IF.
+    LET answerJ BE skFieldOrNull(row, "answer").
+    LET solutionJ BE skFieldOrNull(row, "explanation").
+    IF elem("question", untrusted) THEN
+        GIVE (None, SkHidden WITH rows AS rows OF hidden PLUS 1, answers AS answers OF hidden,
+            explanations AS explanations OF hidden END WITH).
+    OTHERWISE
+        CONSIDER skHideUntrusted(answerJ, solutionJ, untrusted, hidden)
+            WHEN (answer1, solution1, hidden2)
+                CONSIDER skRouteRichAnswer(answer1, solution1)
+                    WHEN (answer2, solution2)
+                        LET parentVal BE skFieldOrNull(row, "parent").
+                        LET parentJ BE IF skTruthy(parentVal) THEN parentVal OTHERWISE JStr(
+                            skParentNumber(number)) END IF.
+                        LET q BE JObj([("id", JStr(pid JOINED WITH "/zad/" JOINED WITH number)),
+                            ("paper_id", JStr(pid)), ("number", JStr(number)), ("parent",
+                            parentJ), ("text", JStr(text)), ("answer", answer2), ("answer_text",
+                            solution2), ("topics", skOptJStr(skTopics(row))), ("meta_extra",
+                            skMetaExtra(first, row)), ("ptype", JStr("open")), ("page",
+                            skFieldValue(row, "page")), ("source_ref", skOptJStr(skSourceRef(row,
+                            first))), ("source_url", skOptJStr(skSourceUrl(row)))]).
+                        GIVE (Some(q), hidden2).
+                END CONSIDER.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skHideUntrusted TAKING answerJ AS JValue AND solutionJ AS JValue AND untrusted
+    AS List<String> AND hidden AS SkHidden GIVING
+    (JValue, JValue, SkHidden).
+    LET h1 BE SkHidden WITH rows AS rows OF hidden, answers AS answers OF hidden, explanations AS
+        explanations OF hidden END WITH.
+    CONSIDER skHideAnswer(answerJ, solutionJ, untrusted, h1)
+        WHEN (a1, s1, h2)
+            GIVE skHideSolution(a1, s1, untrusted, h2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skHideAnswer TAKING answerJ AS JValue AND solutionJ AS JValue AND untrusted AS
+    List<String> AND hidden AS SkHidden GIVING (JValue, JValue, SkHidden).
+    IF elem("answer", untrusted) AND skTruthy(answerJ) THEN
+        GIVE (JNull, solutionJ, SkHidden WITH rows AS rows OF hidden, answers AS answers OF hidden
+            PLUS 1, explanations AS explanations OF hidden END WITH).
+    OTHERWISE
+        GIVE (answerJ, solutionJ, hidden).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skHideSolution TAKING answerJ AS JValue AND solutionJ AS JValue AND untrusted AS
+    List<String> AND hidden AS SkHidden GIVING (JValue, JValue, SkHidden).
+    IF elem("explanation", untrusted) AND skTruthy(solutionJ) THEN
+        GIVE (answerJ, JNull, SkHidden WITH rows AS rows OF hidden, answers AS answers OF hidden,
+            explanations AS explanations OF hidden PLUS 1 END WITH).
+    OTHERWISE
+        GIVE (answerJ, solutionJ, hidden).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skRouteRichAnswer TAKING answerJ AS JValue AND solutionJ AS JValue GIVING
+    (JValue, JValue).
+    IF skTruthy(answerJ) AND skAnswerHasMd(answerJ) THEN
+        LET ansText BE skScalarText(answerJ).
+        IF skTruthy(solutionJ) THEN
+            GIVE (JNull, JStr(ansText JOINED WITH "\n\n" JOINED WITH skScalarText(solutionJ))).
+        OTHERWISE
+            GIVE (JNull, JStr(ansText)).
+        END IF.
+    OTHERWISE
+        GIVE (answerJ, solutionJ).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skOptJStr TAKING v AS Option<String> GIVING JValue.
+    CONSIDER v
+        WHEN Some(s)
+            GIVE JStr(s).
+        WHEN None
+            GIVE JNull.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skBookRowsLoop TAKING rows AS List<JValue> AND first AS JValue AND pid AS String
+    AND stale AS List<(String, List<String>)> AND seen AS List<String> AND st AS SkBuildState
+    GIVING SkBuildState.
+    CONSIDER rows
+        WHEN []
+            GIVE st.
+        WHEN Cons(row, rest)
+            GIVE skBookRow(rest, row, first, pid, stale, seen, st).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skBookRow TAKING rest AS List<JValue> AND row AS JValue AND first AS JValue AND
+    pid AS String AND stale AS List<(String, List<String>)> AND seen AS List<String> AND st AS
+    SkBuildState GIVING SkBuildState.
+    LET number BE skRowNumber(row).
+    IF strLength(number) IS EQUAL TO 0 THEN
+        GIVE skBookRowsLoop(rest, first, pid, stale, seen, st).
+    OTHERWISE
+        LET qid BE pid JOINED WITH "/zad/" JOINED WITH number.
+        IF elem(qid, seen) THEN
+            GIVE skBookRowsLoop(rest, first, pid, stale, seen, st).
+        OTHERWISE
+            GIVE skBookRowNew(rest, row, first, pid, number, qid, stale, seen, st).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skRowNumber TAKING row AS JValue GIVING String.
+    LET n BE skFieldValue(row, "number").
+    IF skTruthy(n) THEN
+        GIVE skScalarText(n).
+    OTHERWISE
+        GIVE skFieldStrOrEmpty(row, "label").
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION skBookRowNew TAKING rest AS List<JValue> AND row AS JValue AND first AS JValue
+    AND pid AS String AND number AS String AND qid AS String AND stale AS
+    List<(String, List<String>)> AND seen AS List<String> AND st AS SkBuildState GIVING
+    SkBuildState.
+    LET untrusted BE IF skFormat(row) IS LESS THAN 2 THEN skStaleFor(stale, skSubjectOf(row))
+        OTHERWISE Nil END IF.
+    CONSIDER skBuildQuestion(row, first, pid, number, hidden OF st, untrusted)
+        WHEN (qOpt, hidden2)
+            CONSIDER qOpt
+                WHEN Some(q)
+                    LET st2 BE SkBuildState WITH papers AS papers OF st, questions AS append(
+                        questions OF st, [q]), hidden AS hidden2 END WITH.
+                    GIVE skBookRowsLoop(rest, first, pid, stale, append(seen, [qid]), st2).
+                WHEN None
+                    LET st2 BE SkBuildState WITH papers AS papers OF st, questions AS questions OF
+                        st, hidden AS hidden2 END WITH.
+                    GIVE skBookRowsLoop(rest, first, pid, stale, append(seen, [qid]), st2).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skBookFirst TAKING rows AS List<JValue> GIVING JValue.
+    CONSIDER rows
+        WHEN Cons(first, rest)
+            GIVE first.
+        WHEN []
+            GIVE JObj(Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skBookPaper TAKING bookUrl AS String AND first AS JValue GIVING JValue.
+    LET pid BE "skul-" JOINED WITH skBookKid(bookUrl).
+    LET titleVal BE skFieldValue(first, "title").
+    LET title BE IF skTruthy(titleVal) THEN skScalarText(titleVal) OTHERWISE pid END IF.
+    LET subjectVal BE skFieldValue(first, "subject").
+    LET subject BE IF skTruthy(subjectVal) THEN skScalarText(subjectVal) OTHERWISE "matematyka"
+        END IF.
+    LET yearVal BE skFieldValue(first, "year").
+    LET yearJ BE IF skTruthy(yearVal) THEN yearVal OTHERWISE JInt(0) END IF.
+    GIVE JObj([("id", JStr(pid)), ("title", JStr(title)), ("subject", JStr(subject)),
+        ("subject_label", JStr(title)), ("publisher", skFieldValue(first, "publisher")),
+        ("grade", skFieldValue(first, "grade")), ("year", yearJ), ("level", skFieldValue(first,
+        "level"))]).
+END FUNCTION.
+
+DEFINE FUNCTION skBooksLoop TAKING books AS List<(String, List<JValue>)> AND stale AS
+    List<(String, List<String>)> AND st AS SkBuildState GIVING SkBuildState.
+    CONSIDER books
+        WHEN []
+            GIVE st.
+        WHEN Cons((bookUrl, rows), rest)
+            LET first BE skBookFirst(rows).
+            LET paper BE skBookPaper(bookUrl, first).
+            LET pid BE skFieldText(paper, "id").
+            LET papers2 BE skPairsPut(papers OF st, pid, paper).
+            LET st1 BE SkBuildState WITH papers AS papers2, questions AS questions OF st, hidden AS
+                hidden OF st END WITH.
+            LET st2 BE skBookRowsLoop(rows, first, pid, stale, Nil, st1).
+            GIVE skBooksLoop(rest, stale, st2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skStaleOutput TAKING stale AS List<(String, List<String>)> GIVING
+    List<(String, JValue)>.
+    CONSIDER stale
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((subject, fields), rest)
+            GIVE Cons((subject, JArr(map(WITH f AS String GIVE JStr(f), fields))),
+                skStaleOutput(rest)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION skBuildCore TAKING rows AS List<JValue> GIVING JValue.
+    IF length(rows) IS EQUAL TO 0 THEN
+        GIVE JObj([("papers", JObj(Nil)), ("questions", JArr(Nil))]).
+    OTHERWISE
+        LET latest BE skLatestLoop(rows, Nil).
+        LET latestRows BE skPairValues(latest).
+        LET stale BE skStaleFields(latestRows).
+        LET books BE skByBookLoop(latestRows, Nil).
+        LET st0 BE SkBuildState WITH papers AS Nil, questions AS Nil, hidden AS SkHidden WITH rows
+            AS 0, answers AS 0, explanations AS 0 END WITH END WITH.
+        LET st BE skBooksLoop(books, stale, st0).
+        LET hiddenJ BE JObj([("rows", JInt(rows OF hidden OF st)), ("answers", JInt(answers OF
+            hidden OF st)), ("explanations", JInt(explanations OF hidden OF st))]).
+        GIVE JObj([("papers", JObj(papers OF st)), ("questions", JArr(questions OF st)),
+            ("hidden", hiddenJ), ("stale", JObj(skStaleOutput(stale)))]).
+    END IF.
+END FUNCTION.
+

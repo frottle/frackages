@@ -142,3 +142,4 @@ copied from them:
 - maturazai_scrape: port of matura.lol/search_matugen maturazai question normalization and payload flattening rules (AGPL-3.0-or-later)
 - maturazai_import: port of matura.lol/search_matugen maturazai paper matching and enrichment rules (AGPL-3.0-or-later)
 - zadaniazmatur_import: port of matura.lol/search_matugen zadaniazmatur text cleaning and paper resolution rules (AGPL-3.0-or-later)
+- skul_import: port of matura.lol/search_matugen skul textbook grouping and stale-row hiding rules (AGPL-3.0-or-later)

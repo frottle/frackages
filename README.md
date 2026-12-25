@@ -141,6 +141,7 @@ Container tooling:
 - `maturazai_scrape` - math/open question normalization, CKE answer extraction, Polish question flattening, and embedded arkusze code parsing
 - `maturazai_import` - maturazai metadata normalization, content-verified paper matching with ambiguity rejection, subpoint aggregation, and pseudo-paper construction
 - `zadaniazmatur_import` - zadaniazmatur HTML/LaTeX cleaning, site id parsing, answer routing, subject/level resolution, and paper index matching
+- `skul_import` - skul.pl textbook exercise grouping, topic deduplication, rich answer routing, source references, and stale-row hiding
 
 ## Install
 

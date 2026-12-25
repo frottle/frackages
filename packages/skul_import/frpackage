@@ -1,0 +1,6 @@
+name: skul_import
+license: AGPL-3.0-or-later
+entry: skul_import.fr
+sources: skul_import.fr
+deps: json, normalize
+description: skul.pl textbook exercise grouping, topic extraction, rich answer routing, and stale-row hiding
