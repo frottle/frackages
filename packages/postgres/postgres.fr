@@ -2056,6 +2056,32 @@ END FUNCTION.
 
 DEFINE FUNCTION pgEvalWhere TAKING toks AS List<PgTok> AND cols AS List<PgColumn> AND row AS
     List<Option<String>> GIVING Bool.
+    LET orIdx BE pgFindKeywordFrom(toks, "or", 0).
+    IF orIdx IS AT LEAST 0 THEN
+        GIVE pgEvalWhere(pgTakeToks(orIdx, toks), cols, row) OR pgEvalWhere(pgDropToks(orIdx PLUS 1,
+            toks), cols, row).
+    OTHERWISE
+        LET andIdx BE pgFindKeywordFrom(toks, "and", 0).
+        IF andIdx IS AT LEAST 0 THEN
+            GIVE pgEvalWhere(pgTakeToks(andIdx, toks), cols, row) AND pgEvalWhere(pgDropToks(andIdx
+                PLUS 1, toks), cols, row).
+        OTHERWISE
+            CONSIDER toks
+                WHEN Cons(t, rest)
+                    IF pgTokIsKeyword(t, "not") THEN
+                        GIVE NOT pgEvalWhere(rest, cols, row).
+                    OTHERWISE
+                        GIVE pgEvalWhereAtom(toks, cols, row).
+                    END IF.
+                WHEN []
+                    GIVE TRUE.
+            END CONSIDER.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pgEvalWhereAtom TAKING toks AS List<PgTok> AND cols AS List<PgColumn> AND row AS
+    List<Option<String>> GIVING Bool.
     IF toks IS EQUAL TO Nil THEN
         GIVE TRUE.
     OTHERWISE
@@ -2157,6 +2183,292 @@ DEFINE FUNCTION pgSplitAt TAKING toks AS List<PgTok> AND idx AS Int GIVING (List
     GIVE (pgTakeToks(idx, toks), pgDropToks(idx, toks)).
 END FUNCTION.
 
+DEFINE RECORD PgClauses WITH
+    whereToks AS List<PgTok>,
+    order_col AS String,
+    order_desc AS Bool,
+    limit_n AS Int,
+    offset_n AS Int,
+    ok AS Bool
+END RECORD.
+
+DEFINE FUNCTION pgClausesNew GIVING PgClauses.
+    GIVE PgClauses WITH whereToks AS Nil, order_col AS "", order_desc AS FALSE, limit_n AS NEGATIVE
+        1, offset_n AS 0, ok AS TRUE END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION pgIsClauseStart TAKING tok AS PgTok GIVING Bool.
+    GIVE pgTokIsKeyword(tok, "where") OR pgTokIsKeyword(tok, "order") OR pgTokIsKeyword(tok,
+        "limit") OR pgTokIsKeyword(tok, "offset").
+END FUNCTION.
+
+DEFINE FUNCTION pgClauseBoundaryFrom TAKING toks AS List<PgTok> AND i AS Int GIVING Int.
+    CONSIDER toks
+        WHEN []
+            GIVE NEGATIVE 1.
+        WHEN Cons(t, rest)
+            IF pgIsClauseStart(t) THEN
+                GIVE i.
+            OTHERWISE
+                GIVE pgClauseBoundaryFrom(rest, i PLUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgClauseBoundary TAKING toks AS List<PgTok> GIVING Int.
+    GIVE pgClauseBoundaryFrom(toks, 0).
+END FUNCTION.
+
+DEFINE FUNCTION pgParseNumberTok TAKING toks AS List<PgTok> GIVING Option<(Int, List<PgTok>)>.
+    CONSIDER toks
+        WHEN Cons(t, rest)
+            IF kind OF t IS EQUAL TO "number" THEN
+                GIVE Some((strToInt(text OF t), rest)).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        WHEN []
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgClauseFail TAKING cl AS PgClauses GIVING PgClauses.
+    GIVE PgClauses WITH whereToks AS whereToks OF cl, order_col AS order_col OF cl, order_desc AS
+        order_desc OF cl, limit_n AS limit_n OF cl, offset_n AS offset_n OF cl, ok AS FALSE END
+        WITH.
+END FUNCTION.
+
+DEFINE FUNCTION pgClauseSetWhere TAKING cl AS PgClauses AND w AS List<PgTok> GIVING PgClauses.
+    GIVE PgClauses WITH whereToks AS w, order_col AS order_col OF cl, order_desc AS order_desc OF
+        cl, limit_n AS limit_n OF cl, offset_n AS offset_n OF cl, ok AS ok OF cl END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION pgClauseSetOrder TAKING cl AS PgClauses AND colName AS String AND desc AS Bool
+    GIVING PgClauses.
+    GIVE PgClauses WITH whereToks AS whereToks OF cl, order_col AS colName, order_desc AS desc,
+        limit_n AS limit_n OF cl, offset_n AS offset_n OF cl, ok AS ok OF cl END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION pgClauseSetLimit TAKING cl AS PgClauses AND n AS Int GIVING PgClauses.
+    GIVE PgClauses WITH whereToks AS whereToks OF cl, order_col AS order_col OF cl, order_desc AS
+        order_desc OF cl, limit_n AS n, offset_n AS offset_n OF cl, ok AS ok OF cl END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION pgClauseSetOffset TAKING cl AS PgClauses AND n AS Int GIVING PgClauses.
+    GIVE PgClauses WITH whereToks AS whereToks OF cl, order_col AS order_col OF cl, order_desc AS
+        order_desc OF cl, limit_n AS limit_n OF cl, offset_n AS n, ok AS ok OF cl END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION pgOrderIsDesc TAKING tok AS PgTok GIVING Bool.
+    GIVE pgTokIsKeyword(tok, "desc").
+END FUNCTION.
+
+DEFINE FUNCTION pgOrderIsDir TAKING tok AS PgTok GIVING Bool.
+    GIVE pgTokIsKeyword(tok, "desc") OR pgTokIsKeyword(tok, "asc").
+END FUNCTION.
+
+DEFINE FUNCTION pgParseOrderClause TAKING rest AS List<PgTok> AND cl AS PgClauses GIVING
+    (PgClauses, List<PgTok>).
+    CONSIDER pgExpectKeyword(rest, "by")
+        WHEN None
+            GIVE (pgClauseFail(cl), Nil).
+        WHEN Some(rest2)
+            CONSIDER pgExpectIdent(rest2)
+                WHEN None
+                    GIVE (pgClauseFail(cl), Nil).
+                WHEN Some(p)
+                    CONSIDER p
+                        WHEN (colName, rest3)
+                            LET desc BE CONSIDER rest3 WHEN Cons(t2, rest4) GIVE pgOrderIsDesc(t2)
+                                WHEN [] GIVE FALSE END CONSIDER.
+                            LET rest5 BE CONSIDER rest3 WHEN Cons(t2, rest4) GIVE IF
+                                pgOrderIsDir(t2) THEN rest4 OTHERWISE rest3 END IF WHEN [] GIVE
+                                rest3 END CONSIDER.
+                            GIVE (pgClauseSetOrder(cl, colName, desc), rest5).
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgParseLimitClause TAKING rest AS List<PgTok> AND cl AS PgClauses GIVING
+    (PgClauses, List<PgTok>).
+    CONSIDER pgParseNumberTok(rest)
+        WHEN None
+            GIVE (pgClauseFail(cl), Nil).
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (n, rest2)
+                    GIVE (pgClauseSetLimit(cl, n), rest2).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgParseOffsetClause TAKING rest AS List<PgTok> AND cl AS PgClauses GIVING
+    (PgClauses, List<PgTok>).
+    CONSIDER pgParseNumberTok(rest)
+        WHEN None
+            GIVE (pgClauseFail(cl), Nil).
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (n, rest2)
+                    GIVE (pgClauseSetOffset(cl, n), rest2).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgParseClausesLoop TAKING toks AS List<PgTok> AND cl AS PgClauses GIVING
+    PgClauses.
+    IF NOT ok OF cl THEN
+        GIVE cl.
+    OTHERWISE
+        CONSIDER toks
+            WHEN []
+                GIVE cl.
+            WHEN Cons(t, rest)
+                IF pgTokIsKeyword(t, "where") THEN
+                    LET b BE pgClauseBoundary(rest).
+                    LET w BE IF b IS LESS THAN 0 THEN rest OTHERWISE pgTakeToks(b, rest) END IF.
+                    LET rest2 BE IF b IS LESS THAN 0 THEN Nil OTHERWISE pgDropToks(b, rest) END IF.
+                    GIVE pgParseClausesLoop(rest2, pgClauseSetWhere(cl, w)).
+                OTHERWISE
+                IF pgTokIsKeyword(t, "order") THEN
+                    CONSIDER pgParseOrderClause(rest, cl)
+                        WHEN (cl2, rest2)
+                            GIVE pgParseClausesLoop(rest2, cl2).
+                    END CONSIDER.
+                OTHERWISE
+                IF pgTokIsKeyword(t, "limit") THEN
+                    CONSIDER pgParseLimitClause(rest, cl)
+                        WHEN (cl2, rest2)
+                            GIVE pgParseClausesLoop(rest2, cl2).
+                    END CONSIDER.
+                OTHERWISE
+                IF pgTokIsKeyword(t, "offset") THEN
+                    CONSIDER pgParseOffsetClause(rest, cl)
+                        WHEN (cl2, rest2)
+                            GIVE pgParseClausesLoop(rest2, cl2).
+                    END CONSIDER.
+                OTHERWISE
+                    GIVE pgClauseFail(cl).
+                END IF.
+                END IF.
+                END IF.
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pgParseClauses TAKING toks AS List<PgTok> GIVING PgClauses.
+    GIVE pgParseClausesLoop(toks, pgClausesNew()).
+END FUNCTION.
+
+DEFINE FUNCTION pgRowCellAt TAKING row AS List<Option<String>> AND idx AS Int GIVING
+    Option<String>.
+    CONSIDER listGet(row, idx)
+        WHEN Some(v)
+            GIVE v.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgCompareOpt TAKING a AS Option<String> AND b AS Option<String> GIVING Int.
+    CONSIDER a
+        WHEN None
+            CONSIDER b
+                WHEN None
+                    GIVE 0.
+                WHEN Some(ANY)
+                    GIVE NEGATIVE 1.
+            END CONSIDER.
+        WHEN Some(x)
+            CONSIDER b
+                WHEN None
+                    GIVE 1.
+                WHEN Some(y)
+                    GIVE pgStrCompare(x, y).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgRowBefore TAKING col AS PgColumn AND idx AS Int AND desc AS Bool AND a AS
+    List<Option<String>> AND b AS List<Option<String>> GIVING Bool.
+    LET c BE pgCompareOpt(pgRowCellAt(a, idx), pgRowCellAt(b, idx)).
+    IF desc THEN
+        GIVE c IS GREATER THAN 0.
+    OTHERWISE
+        GIVE c IS LESS THAN 0.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pgSortRowsInsert TAKING col AS PgColumn AND idx AS Int AND desc AS Bool AND row AS
+    List<Option<String>> AND sorted AS List<List<Option<String>>> GIVING List<List<Option<String>>>.
+    CONSIDER sorted
+        WHEN []
+            GIVE [row].
+        WHEN Cons(r, rest)
+            IF pgRowBefore(col, idx, desc, row, r) THEN
+                GIVE Cons(row, sorted).
+            OTHERWISE
+                GIVE Cons(r, pgSortRowsInsert(col, idx, desc, row, rest)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgSortRowsLoop TAKING col AS PgColumn AND idx AS Int AND desc AS Bool AND rows AS
+    List<List<Option<String>>> AND acc AS List<List<Option<String>>> GIVING
+    List<List<Option<String>>>.
+    CONSIDER rows
+        WHEN []
+            GIVE acc.
+        WHEN Cons(r, rest)
+            GIVE pgSortRowsLoop(col, idx, desc, rest, pgSortRowsInsert(col, idx, desc, r, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgSortRows TAKING cols AS List<PgColumn> AND orderCol AS String AND desc AS Bool AND
+    rows AS List<List<Option<String>>> GIVING List<List<Option<String>>>.
+    CONSIDER pgColumnByName(cols, orderCol)
+        WHEN None
+            GIVE rows.
+        WHEN Some(col)
+            CONSIDER pgColumnIndex(cols, orderCol)
+                WHEN Some(idx)
+                    GIVE pgSortRowsLoop(col, idx, desc, rows, Nil).
+                WHEN None
+                    GIVE rows.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgDropRows TAKING n AS Int AND rows AS List<List<Option<String>>> GIVING
+    List<List<Option<String>>>.
+    IF n IS AT MOST 0 THEN
+        GIVE rows.
+    OTHERWISE
+        CONSIDER rows
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(r, rest)
+                GIVE pgDropRows(n MINUS 1, rest).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pgTakeRows TAKING n AS Int AND rows AS List<List<Option<String>>> GIVING
+    List<List<Option<String>>>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER rows
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(r, rest)
+                GIVE Cons(r, pgTakeRows(n MINUS 1, rest)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
 DEFINE UNCONFINED FUNCTION pgExecSelectFrom TAKING dbSpace AS Space<PgDb> AND conn AS PgConn AND
     before AS List<PgTok> AND after AS List<PgTok> GIVING PgExecOut.
     CONSIDER pgExpectIdent(after)
@@ -2165,39 +2477,39 @@ DEFINE UNCONFINED FUNCTION pgExecSelectFrom TAKING dbSpace AS Space<PgDb> AND co
         WHEN Some(p)
             CONSIDER p
                 WHEN (tname, rest1)
-                    LET widx BE pgFindKeywordFrom(rest1, "where", 0).
-                    IF widx IS GREATER THAN 0 THEN
+                    LET clauses BE pgParseClauses(rest1).
+                    IF NOT ok OF clauses THEN
                         GIVE pgOutErr("42601", "syntax error", conn).
                     OTHERWISE
-                        LET whereToks BE IF widx IS EQUAL TO 0 THEN pgDropToks(1, rest1) OTHERWISE
-                            Nil END IF.
-                        IF widx IS LESS THAN 0 AND rest1 IS NOT EQUAL TO Nil THEN
-                            GIVE pgOutErr("42601", "syntax error", conn).
-                        OTHERWISE
-                            LET db BE spaceRead(dbSpace).
-                            CONSIDER pgFindTableIn(tables OF db, tname)
-                                WHEN None
-                                    GIVE pgOutErr("42P01", "relation \"" JOINED WITH tname
-                                        JOINED WITH "\" does not exist", conn).
-                                WHEN Some(tbl)
-                                    GIVE pgExecSelectTable(conn, before, tbl, whereToks).
-                            END CONSIDER.
-                        END IF.
+                        LET db BE spaceRead(dbSpace).
+                        CONSIDER pgFindTableIn(tables OF db, tname)
+                            WHEN None
+                                GIVE pgOutErr("42P01", "relation \"" JOINED WITH tname JOINED WITH
+                                    "\" does not exist", conn).
+                            WHEN Some(tbl)
+                                GIVE pgExecSelectTable(conn, before, tbl, clauses).
+                        END CONSIDER.
                     END IF.
             END CONSIDER.
     END CONSIDER.
 END FUNCTION.
 
 DEFINE FUNCTION pgExecSelectTable TAKING conn AS PgConn AND before AS List<PgTok> AND tbl AS
-    PgTable AND whereToks AS List<PgTok> GIVING PgExecOut.
+    PgTable AND clauses AS PgClauses GIVING PgExecOut.
     CONSIDER pgSelectColumnsFromTokens(columns OF tbl, before)
         WHEN None
             GIVE pgOutErr("42703", "column does not exist", conn).
         WHEN Some(selCols)
-            LET matching BE filter(WITH row AS List<Option<String>> GIVE pgEvalWhere(whereToks,
-                columns OF tbl, row), rows OF tbl).
+            LET matching BE filter(WITH row AS List<Option<String>> GIVE pgEvalWhere(whereToks OF
+                clauses, columns OF tbl, row), rows OF tbl).
+            LET sorted BE IF strLength(order_col OF clauses) IS GREATER THAN 0 THEN pgSortRows(
+                columns OF tbl, order_col OF clauses, order_desc OF clauses, matching) OTHERWISE
+                matching END IF.
+            LET offRows BE pgDropRows(offset_n OF clauses, sorted).
+            LET limRows BE IF limit_n OF clauses IS AT LEAST 0 THEN pgTakeRows(limit_n OF clauses,
+                offRows) OTHERWISE offRows END IF.
             LET idxs BE pgColumnIndicesLoop(columns OF tbl, selCols, Nil).
-            LET outRows BE pgProjectRowsLoop(idxs, matching, Nil).
+            LET outRows BE pgProjectRowsLoop(idxs, limRows, Nil).
             LET tag BE "SELECT " JOINED WITH intToStr(length(outRows)).
             GIVE pgOutOk(selCols, outRows, tag, conn).
     END CONSIDER.
@@ -2213,6 +2525,204 @@ DEFINE UNCONFINED FUNCTION pgExecSelect TAKING dbSpace AS Space<PgDb> AND conn A
         LET after BE pgDropToks(fidx PLUS 1, toks).
         GIVE pgExecSelectFrom(dbSpace, conn, before, after).
     END IF.
+END FUNCTION.
+
+DEFINE FUNCTION pgParseAssignmentsLoop TAKING toks AS List<PgTok> AND acc AS
+    List<(String, Option<String>)> GIVING Option<(List<(String, Option<String>)>, List<PgTok>)>.
+    CONSIDER pgExpectIdent(toks)
+        WHEN None
+            GIVE None.
+        WHEN Some(p1)
+            CONSIDER p1
+                WHEN (colName, rest1)
+                    CONSIDER pgExpectSym(rest1, "=")
+                        WHEN None
+                            GIVE None.
+                        WHEN Some(rest2)
+                            CONSIDER pgParseLiteral(rest2)
+                                WHEN None
+                                    GIVE None.
+                                WHEN Some(p2)
+                                    CONSIDER p2
+                                        WHEN (lit, rest3)
+                                            CONSIDER rest3
+                                                WHEN Cons(t, rest4)
+                                                    IF pgTokIsSym(t, ",") THEN
+                                                        GIVE pgParseAssignmentsLoop(rest4,
+                                                            Cons((colName, lit), acc)).
+                                                    OTHERWISE
+                                                        GIVE Some((reverse(Cons((colName, lit),
+                                                            acc)), rest3)).
+                                                    END IF.
+                                                WHEN []
+                                                    GIVE Some((reverse(Cons((colName, lit), acc)),
+                                                        Nil)).
+                                            END CONSIDER.
+                                    END CONSIDER.
+                            END CONSIDER.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgSetRowValue TAKING cols AS List<PgColumn> AND row AS List<Option<String>> AND
+    colName AS String AND lit AS Option<String> GIVING Option<List<Option<String>>>.
+    CONSIDER pgColumnByName(cols, colName)
+        WHEN None
+            GIVE None.
+        WHEN Some(col)
+            CONSIDER pgColumnIndex(cols, colName)
+                WHEN None
+                    GIVE None.
+                WHEN Some(idx)
+                    GIVE Some(pgSetOptAt(row, idx, pgNormalizeValue(col, lit))).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgApplyAssignmentsLoop TAKING cols AS List<PgColumn> AND row AS
+    List<Option<String>> AND assigns AS List<(String, Option<String>)> GIVING
+    Option<List<Option<String>>>.
+    CONSIDER assigns
+        WHEN []
+            GIVE Some(row).
+        WHEN Cons((colName, lit), rest)
+            CONSIDER pgSetRowValue(cols, row, colName, lit)
+                WHEN None
+                    GIVE None.
+                WHEN Some(row2)
+                    GIVE pgApplyAssignmentsLoop(cols, row2, rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgUpdateRowsLoop TAKING cols AS List<PgColumn> AND rows AS
+    List<List<Option<String>>> AND assigns AS List<(String, Option<String>)> AND whereToks AS
+    List<PgTok> AND count AS Int AND acc AS List<List<Option<String>>> GIVING
+    Option<(List<List<Option<String>>>, Int)>.
+    CONSIDER rows
+        WHEN []
+            GIVE Some((reverse(acc), count)).
+        WHEN Cons(row, rest)
+            IF pgEvalWhere(whereToks, cols, row) THEN
+                CONSIDER pgApplyAssignmentsLoop(cols, row, assigns)
+                    WHEN None
+                        GIVE None.
+                    WHEN Some(row2)
+                        GIVE pgUpdateRowsLoop(cols, rest, assigns, whereToks, count PLUS 1,
+                            Cons(row2, acc)).
+                END CONSIDER.
+            OTHERWISE
+                GIVE pgUpdateRowsLoop(cols, rest, assigns, whereToks, count, Cons(row, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION pgParseTrailingWhere TAKING toks AS List<PgTok> GIVING Option<List<PgTok>>.
+    IF toks IS EQUAL TO Nil THEN
+        GIVE Some(Nil).
+    OTHERWISE
+        GIVE pgExpectKeyword(toks, "where").
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION pgExecUpdate TAKING dbSpace AS Space<PgDb> AND conn AS PgConn AND toks
+    AS List<PgTok> GIVING PgExecOut.
+    CONSIDER pgExpectIdent(toks)
+        WHEN None
+            GIVE pgOutErr("42601", "syntax error", conn).
+        WHEN Some(p1)
+            CONSIDER p1
+                WHEN (tname, rest1)
+                    CONSIDER pgExpectKeyword(rest1, "set")
+                        WHEN None
+                            GIVE pgOutErr("42601", "syntax error", conn).
+                        WHEN Some(rest2)
+                            CONSIDER pgParseAssignmentsLoop(rest2, Nil)
+                                WHEN None
+                                    GIVE pgOutErr("42601", "syntax error", conn).
+                                WHEN Some(p2)
+                                    CONSIDER p2
+                                        WHEN (assigns, rest3)
+                                            CONSIDER pgParseTrailingWhere(rest3)
+                                                WHEN None
+                                                    GIVE pgOutErr("42601", "syntax error", conn).
+                                                WHEN Some(whereToks)
+                                                    GIVE pgExecUpdateTable(dbSpace, conn, tname,
+                                                        assigns, whereToks).
+                                            END CONSIDER.
+                                    END CONSIDER.
+                            END CONSIDER.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION pgExecUpdateTable TAKING dbSpace AS Space<PgDb> AND conn AS PgConn AND
+    tname AS String AND assigns AS List<(String, Option<String>)> AND whereToks AS List<PgTok>
+    GIVING PgExecOut.
+    LET db BE spaceRead(dbSpace).
+    CONSIDER pgFindTableIn(tables OF db, tname)
+        WHEN None
+            GIVE pgOutErr("42P01", "relation \"" JOINED WITH tname JOINED WITH "\" does not exist",
+                conn).
+        WHEN Some(tbl)
+            CONSIDER pgUpdateRowsLoop(columns OF tbl, rows OF tbl, assigns, whereToks, 0, Nil)
+                WHEN None
+                    GIVE pgOutErr("42703", "column does not exist", conn).
+                WHEN Some(p)
+                    CONSIDER p
+                        WHEN (newRows, count)
+                            LET nt BE PgTable WITH name AS name OF tbl, columns AS columns OF tbl,
+                                rows AS newRows END WITH.
+                            PERFORM spaceUpdate(dbSpace, PgDb WITH tables AS pgReplaceTableIn(tables
+                                OF db, nt) END WITH).
+                            GIVE pgOutOk(Nil, Nil, "UPDATE " JOINED WITH intToStr(count), conn).
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION pgExecDelete TAKING dbSpace AS Space<PgDb> AND conn AS PgConn AND toks
+    AS List<PgTok> GIVING PgExecOut.
+    CONSIDER pgExpectKeyword(toks, "from")
+        WHEN None
+            GIVE pgOutErr("42601", "syntax error", conn).
+        WHEN Some(rest1)
+            CONSIDER pgExpectIdent(rest1)
+                WHEN None
+                    GIVE pgOutErr("42601", "syntax error", conn).
+                WHEN Some(p)
+                    CONSIDER p
+                        WHEN (tname, rest2)
+                            CONSIDER pgParseTrailingWhere(rest2)
+                                WHEN None
+                                    GIVE pgOutErr("42601", "syntax error", conn).
+                                WHEN Some(whereToks)
+                                    GIVE pgExecDeleteTable(dbSpace, conn, tname, whereToks).
+                            END CONSIDER.
+                    END CONSIDER.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION pgExecDeleteTable TAKING dbSpace AS Space<PgDb> AND conn AS PgConn AND
+    tname AS String AND whereToks AS List<PgTok> GIVING PgExecOut.
+    LET db BE spaceRead(dbSpace).
+    CONSIDER pgFindTableIn(tables OF db, tname)
+        WHEN None
+            GIVE pgOutErr("42P01", "relation \"" JOINED WITH tname JOINED WITH "\" does not exist",
+                conn).
+        WHEN Some(tbl)
+            LET kept BE filter(WITH row AS List<Option<String>> GIVE NOT pgEvalWhere(whereToks,
+                columns OF tbl, row), rows OF tbl).
+            LET nt BE PgTable WITH name AS name OF tbl, columns AS columns OF tbl, rows AS kept END
+                WITH.
+            PERFORM spaceUpdate(dbSpace, PgDb WITH tables AS pgReplaceTableIn(tables OF db, nt) END
+                WITH).
+            LET deleted BE length(rows OF tbl) MINUS length(kept).
+            GIVE pgOutOk(Nil, Nil, "DELETE " JOINED WITH intToStr(deleted), conn).
+    END CONSIDER.
 END FUNCTION.
 
 DEFINE FUNCTION pgShowValue TAKING name AS String AND conn AS PgConn GIVING Option<String>.
@@ -2315,6 +2825,12 @@ DEFINE UNCONFINED FUNCTION pgExecKeyword TAKING dbSpace AS Space<PgDb> AND conn 
     IF word IS EQUAL TO "insert" THEN
         GIVE pgExecInsert(dbSpace, conn, rest).
     OTHERWISE
+    IF word IS EQUAL TO "update" THEN
+        GIVE pgExecUpdate(dbSpace, conn, rest).
+    OTHERWISE
+    IF word IS EQUAL TO "delete" THEN
+        GIVE pgExecDelete(dbSpace, conn, rest).
+    OTHERWISE
     IF word IS EQUAL TO "show" THEN
         GIVE pgExecShow(conn, rest).
     OTHERWISE
@@ -2335,6 +2851,8 @@ DEFINE UNCONFINED FUNCTION pgExecKeyword TAKING dbSpace AS Space<PgDb> AND conn 
     OTHERWISE
         LET emsg BE "syntax error at or near \"" JOINED WITH word JOINED WITH "\"".
         GIVE pgOutErr("42601", emsg, conn).
+    END IF.
+    END IF.
     END IF.
     END IF.
     END IF.
