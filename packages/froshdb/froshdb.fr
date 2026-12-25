@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// froshdb - memory-mapped fixed-record binary table reader written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. froshdb.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD FroshDb WITH
+    mapped AS Mapped,
+    record_count AS Int,
+    record_width AS Int,
+    records_offset AS Int,
+    blob_offset AS Int,
+    blob_length AS Int
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE UNCONFINED FUNCTION froshByteAt TAKING m AS Mapped AND pos AS Int GIVING Int.
+    IF pos IS LESS THAN 0 THEN
+        GIVE error("froshdb: negative byte offset").
+    OTHERWISE
+        GIVE mappedByteAt(m, pos).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION froshReadU32At TAKING m AS Mapped AND pos AS Int GIVING Int.
+    GIVE froshByteAt(m, pos) TIMES 16777216 PLUS froshByteAt(m, pos PLUS 1) TIMES 65536 PLUS
+        froshByteAt(m, pos PLUS 2) TIMES 256 PLUS froshByteAt(m, pos PLUS 3).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION froshReadI32At TAKING m AS Mapped AND pos AS Int GIVING Int.
+    LET v BE froshReadU32At(m, pos).
+    IF v IS AT LEAST 2147483648 THEN
+        GIVE v MINUS 4294967296.
+    OTHERWISE
+        GIVE v.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION froshOpen TAKING path AS String GIVING FroshDb.
+    LET m BE mapFile(path).
+    LET len BE mappedLength(m).
+    IF len IS LESS THAN 32 THEN
+        GIVE error("froshdb: file too short: " JOINED WITH path).
+    OTHERWISE
+        LET magic BE mappedSlice(m, 0, 8).
+        LET version BE froshReadU32At(m, 8).
+        LET count BE froshReadU32At(m, 12).
+        LET width BE froshReadU32At(m, 16).
+        LET recOff BE froshReadU32At(m, 20).
+        LET blobOff BE froshReadU32At(m, 24).
+        LET blobLen BE froshReadU32At(m, 28).
+        IF magic IS NOT EQUAL TO "FROSHDB1" THEN
+            GIVE error("froshdb: bad magic in " JOINED WITH path).
+        OTHERWISE
+        IF version IS NOT EQUAL TO 1 THEN
+            GIVE error("froshdb: unsupported version " JOINED WITH intToStr(version)).
+        OTHERWISE
+        IF width IS LESS THAN 4 OR width MODULO 4 IS NOT EQUAL TO 0 THEN
+            GIVE error("froshdb: invalid record width").
+        OTHERWISE
+        IF recOff IS NOT EQUAL TO 32 OR blobOff IS NOT EQUAL TO recOff PLUS count TIMES width OR
+            blobOff PLUS blobLen IS GREATER THAN len THEN
+            GIVE error("froshdb: invalid section offsets").
+        OTHERWISE
+            GIVE FroshDb WITH mapped AS m, record_count AS count, record_width AS width,
+                records_offset AS recOff, blob_offset AS blobOff, blob_length AS blobLen END WITH.
+        END IF.
+        END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION froshIsValid TAKING path AS String GIVING Bool.
+    IF NOT pathExists(path) THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET m BE mapFile(path).
+        LET len BE mappedLength(m).
+        IF len IS LESS THAN 32 THEN
+            GIVE FALSE.
+        OTHERWISE
+        IF mappedSlice(m, 0, 8) IS NOT EQUAL TO "FROSHDB1" THEN
+            GIVE FALSE.
+        OTHERWISE
+        IF froshReadU32At(m, 8) IS NOT EQUAL TO 1 THEN
+            GIVE FALSE.
+        OTHERWISE
+            GIVE TRUE.
+        END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION froshRecordBase TAKING db AS FroshDb AND record AS Int GIVING Int.
+    IF record IS LESS THAN 0 OR record IS AT LEAST record_count OF db THEN
+        GIVE error("froshdb: record index out of range").
+    OTHERWISE
+        GIVE records_offset OF db PLUS record TIMES record_width OF db.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION froshU32 TAKING db AS FroshDb AND record AS Int AND field AS Int
+    GIVING Int.
+    LET base BE froshRecordBase(db, record).
+    LET pos BE base PLUS field TIMES 4.
+    IF pos PLUS 4 IS GREATER THAN records_offset OF db PLUS record_count OF db TIMES record_width OF
+        db THEN
+        GIVE error("froshdb: field index out of range").
+    OTHERWISE
+        GIVE froshReadU32At(mapped OF db, pos).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION froshI32 TAKING db AS FroshDb AND record AS Int AND field AS Int
+    GIVING Int.
+    LET base BE froshRecordBase(db, record).
+    LET pos BE base PLUS field TIMES 4.
+    IF pos PLUS 4 IS GREATER THAN records_offset OF db PLUS record_count OF db TIMES record_width OF
+        db THEN
+        GIVE error("froshdb: field index out of range").
+    OTHERWISE
+        GIVE froshReadI32At(mapped OF db, pos).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION froshStrAt TAKING db AS FroshDb AND offset AS Int AND len AS Int GIVING
+    String.
+    IF offset IS LESS THAN 0 OR len IS LESS THAN 0 OR offset PLUS len IS GREATER THAN blob_length OF
+        db THEN
+        GIVE error("froshdb: string slice out of range").
+    OTHERWISE
+        GIVE mappedSlice(mapped OF db, blob_offset OF db PLUS offset, blob_offset OF db PLUS offset
+            PLUS len).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION froshStr TAKING db AS FroshDb AND record AS Int AND offField AS Int AND
+    lenField AS Int GIVING String.
+    GIVE froshStrAt(db, froshU32(db, record, offField), froshU32(db, record, lenField)).
+END FUNCTION.
+
+DEFINE FUNCTION froshBlobLength TAKING db AS FroshDb GIVING Int.
+    GIVE blob_length OF db.
+END FUNCTION.
+
+DEFINE FUNCTION froshRecordCount TAKING db AS FroshDb GIVING Int.
+    GIVE record_count OF db.
+END FUNCTION.
+
+DEFINE FUNCTION froshFieldCount TAKING db AS FroshDb GIVING Int.
+    GIVE record_width OF db DIVIDED BY 4.
+END FUNCTION.

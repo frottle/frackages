@@ -99,3 +99,4 @@ copied from them:
 - hmac: inspired by Python hmac (PSF-2.0) and RFC 2104 HMAC-SHA256
 - codecs: inspired by Python codecs (PSF-2.0) and the UTF-8 encoding standard
 - difflib: inspired by Python difflib (PSF-2.0) and LCS/unified-diff conventions
+- froshdb: original Frottle binary table format using memory-mapped fixed records and string blobs

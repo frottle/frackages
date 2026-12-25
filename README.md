@@ -98,6 +98,7 @@ Container tooling:
 - `hmac` - HMAC-SHA256 over byte lists and strings, hex digests, and constant-time comparison
 - `codecs` - UTF-8 encoding/decoding, UTF-8 byte lengths, and ROT13 text transforms
 - `difflib` - longest common subsequence, similarity ratios, line diff operations, and unified diffs
+- `froshdb` - memory-mapped fixed-record binary table reader with big-endian integer fields and UTF-8 string blobs
 
 ## Install
 

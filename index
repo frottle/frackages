@@ -72,3 +72,4 @@ hashlib
 hmac
 codecs
 difflib
+froshdb

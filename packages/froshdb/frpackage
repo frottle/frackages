@@ -1,0 +1,5 @@
+name: froshdb
+license: AGPL-3.0-or-later
+entry: froshdb.fr
+sources: froshdb.fr
+description: memory-mapped fixed-record binary table reader with big-endian fields and UTF-8 string blobs
