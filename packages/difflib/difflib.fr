@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// difflib - LCS, similarity ratio, and line diffs written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. difflib.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION difflibZeros TAKING n AS Int GIVING List<Int>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(0, difflibZeros(n MINUS 1)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION difflibListGet<T> TAKING xs AS List<T> AND i AS Int GIVING T.
+    IF i IS LESS THAN 0 THEN
+        GIVE error("difflib: negative list index").
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE error("difflib: list index out of range").
+            WHEN Cons(x, rest)
+                IF i IS EQUAL TO 0 THEN
+                    GIVE x.
+                OTHERWISE
+                    GIVE difflibListGet(rest, i MINUS 1).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION difflibRowLoop<T> TAKING x AS T AND bs AS List<T> AND prev AS List<Int> AND curPrev
+    AS Int AND acc AS List<Int> GIVING List<Int>.
+    CONSIDER bs
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(y, restB)
+            CONSIDER prev
+                WHEN Cons(p0, prevRest)
+                    CONSIDER prevRest
+                        WHEN Cons(p1, restPrev)
+                            LET val BE IF x IS EQUAL TO y THEN p0 PLUS 1 OTHERWISE IF p1 IS GREATER
+                                THAN curPrev THEN p1 OTHERWISE curPrev END IF END IF.
+                            GIVE difflibRowLoop(x, restB, prevRest, val, Cons(val, acc)).
+                        WHEN []
+                            GIVE reverse(acc).
+                    END CONSIDER.
+                WHEN []
+                    GIVE reverse(acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION difflibRow<T> TAKING x AS T AND bs AS List<T> AND prev AS List<Int> GIVING
+    List<Int>.
+    GIVE difflibRowLoop(x, bs, prev, 0, [0]).
+END FUNCTION.
+
+DEFINE FUNCTION difflibBuildRowsLoop<T> TAKING as AS List<T> AND bs AS List<T> AND prev AS
+    List<Int> AND rowsRev AS List<List<Int>> GIVING List<List<Int>>.
+    CONSIDER as
+        WHEN []
+            GIVE reverse(rowsRev).
+        WHEN Cons(x, restA)
+            LET row BE difflibRow(x, bs, prev).
+            GIVE difflibBuildRowsLoop(restA, bs, row, Cons(row, rowsRev)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION difflibBuildRows<T> TAKING as AS List<T> AND bs AS List<T> GIVING
+    List<List<Int>>.
+    LET row0 BE difflibZeros(length(bs) PLUS 1).
+    GIVE difflibBuildRowsLoop(as, bs, row0, [row0]).
+END FUNCTION.
+
+DEFINE FUNCTION difflibBacktrack<T> TAKING rowCurr AS List<Int> AND rowsRest AS List<List<Int>>
+    AND aRev AS List<T> AND bRev AS List<T> AND j AS Int AND acc AS List<T> GIVING List<T>.
+    CONSIDER aRev
+        WHEN []
+            GIVE acc.
+        WHEN Cons(x, restA)
+            IF j IS EQUAL TO 0 THEN
+                GIVE acc.
+            OTHERWISE
+                CONSIDER bRev
+                    WHEN []
+                        GIVE acc.
+                    WHEN Cons(y, restB)
+                        CONSIDER rowsRest
+                            WHEN Cons(rowPrev, restRows)
+                                IF x IS EQUAL TO y THEN
+                                    GIVE difflibBacktrack(rowPrev, restRows, restA, restB,
+                                        j MINUS 1, Cons(x, acc)).
+                                OTHERWISE
+                                    LET up BE difflibListGet(rowPrev, j).
+                                    LET left BE difflibListGet(rowCurr, j MINUS 1).
+                                    IF up IS AT LEAST left THEN
+                                        GIVE difflibBacktrack(rowPrev, restRows, restA, bRev, j,
+                                            acc).
+                                    OTHERWISE
+                                        GIVE difflibBacktrack(rowCurr, rowsRest, aRev, restB, j
+                                            MINUS 1, acc).
+                                    END IF.
+                                END IF.
+                            WHEN []
+                                GIVE acc.
+                        END CONSIDER.
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION difflibLcs<T> TAKING as AS List<T> AND bs AS List<T> GIVING List<T>.
+    LET rows BE difflibBuildRows(as, bs).
+    LET rowsTop BE reverse(rows).
+    CONSIDER rowsTop
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(rowN, restRows)
+            GIVE difflibBacktrack(rowN, restRows, reverse(as), reverse(bs), length(bs), Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION difflibLcsLength<T> TAKING as AS List<T> AND bs AS List<T> GIVING Int.
+    LET rowsRev BE reverse(difflibBuildRows(as, bs)).
+    CONSIDER rowsRev
+        WHEN []
+            GIVE 0.
+        WHEN Cons(rowN, restRows)
+            GIVE difflibListGet(rowN, length(bs)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION difflibRatio TAKING a AS String AND b AS String GIVING Float.
+    LET la BE strLength(a).
+    LET lb BE strLength(b).
+    IF la PLUS lb IS EQUAL TO 0 THEN
+        GIVE 1.0.
+    OTHERWISE
+        LET n BE difflibLcsLength(strChars(a), strChars(b)).
+        GIVE (2.0 TIMES intToFloat(n)) DIVIDED BY intToFloat(la PLUS lb).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION difflibLineOps TAKING aLines AS List<String> AND bLines AS List<String> AND
+    lcs AS List<String> GIVING List<(String, String)>.
+    CONSIDER lcs
+        WHEN []
+            LET dels BE map(WITH l AS String GIVE ("delete", l), aLines).
+            LET ins BE map(WITH l AS String GIVE ("insert", l), bLines).
+            GIVE append(dels, ins).
+        WHEN Cons(x, restLcs)
+            CONSIDER aLines
+                WHEN []
+                    GIVE map(WITH l AS String GIVE ("insert", l), bLines).
+                WHEN Cons(al, restA)
+                    IF al IS EQUAL TO x THEN
+                        CONSIDER bLines
+                            WHEN []
+                                GIVE map(WITH l AS String GIVE ("delete", l), aLines).
+                            WHEN Cons(bl, restB)
+                                IF bl IS EQUAL TO x THEN
+                                    GIVE Cons(("equal", al), difflibLineOps(restA, restB,
+                                        restLcs)).
+                                OTHERWISE
+                                    GIVE Cons(("insert", bl), difflibLineOps(aLines, restB,
+                                        lcs)).
+                                END IF.
+                        END CONSIDER.
+                    OTHERWISE
+                        GIVE Cons(("delete", al), difflibLineOps(restA, bLines, lcs)).
+                    END IF.
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION difflibLineDiff TAKING a AS String AND b AS String GIVING List<(String, String)>.
+    LET aLines BE splitLines(a).
+    LET bLines BE splitLines(b).
+    GIVE difflibLineOps(aLines, bLines, difflibLcs(aLines, bLines)).
+END FUNCTION.
+
+DEFINE FUNCTION difflibRenderOp TAKING op AS (String, String) GIVING String.
+    CONSIDER op
+        WHEN (tag, line)
+            LET prefix BE IF tag IS EQUAL TO "equal" THEN " " OTHERWISE IF tag IS EQUAL TO
+                "delete" THEN "-" OTHERWISE "+" END IF END IF.
+            GIVE prefix JOINED WITH line.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION difflibUnifiedDiff TAKING a AS String AND b AS String GIVING String.
+    IF a IS EQUAL TO b THEN
+        GIVE "".
+    OTHERWISE
+        LET aLines BE splitLines(a).
+        LET bLines BE splitLines(b).
+        LET ops BE difflibLineOps(aLines, bLines, difflibLcs(aLines, bLines)).
+        LET header BE "--- a\n+++ b\n@@ -1," JOINED WITH intToStr(length(aLines)) JOINED
+            WITH " +1," JOINED WITH intToStr(length(bLines)) JOINED WITH " @@".
+        LET body BE arrayFold(WITH acc AS String AND op AS (String, String) GIVE acc JOINED
+            WITH "\n" JOINED WITH difflibRenderOp(op), "", arrayNew(ops)).
+        GIVE header JOINED WITH body JOINED WITH "\n".
+    END IF.
+END FUNCTION.
