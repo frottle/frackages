@@ -122,3 +122,4 @@ copied from them:
 - math_topics: port of matura.lol/search_matugen statistics topic refinement rules (AGPL-3.0-or-later)
 - metatags: port of matura.lol/search_matugen hidden command/representation/Jev metatag rules (AGPL-3.0-or-later)
 - ai_format: port of matura.lol/search_matugen AI solution note cleanup, labels, and maths-to-TeX conversion (AGPL-3.0-or-later)
+- taxonomy: port of matura.lol/search_matugen hierarchical ltree taxonomy and slugify rules (AGPL-3.0-or-later)

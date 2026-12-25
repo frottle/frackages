@@ -121,6 +121,7 @@ Container tooling:
 - `math_topics` - statistics sub-topic detection and probability-label refinement for mathematics tasks
 - `metatags` - hidden deterministic command/representation tags and Jev bloom/time/tool labels
 - `ai_format` - tidy AI solver solutions: pipeline-note cleanup, bold section labels, price escaping, and plain-text maths to TeX
+- `taxonomy` - hierarchical ltree taxonomy path generation, subject topic mappings, and Polish slug labels
 
 ## Install
 

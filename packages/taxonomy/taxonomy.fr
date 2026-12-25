@@ -1,0 +1,848 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// taxonomy - hierarchical ltree path generation and Polish slug labels.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. taxonomy.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION taxonomyPairLookupInt TAKING key AS Int AND pairs AS List<(Int, Int)> GIVING
+    Option<Int>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE taxonomyPairLookupInt(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyLowerCode TAKING n AS Int GIVING Int.
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE n PLUS 32.
+    OTHERWISE
+        CONSIDER taxonomyPairLookupInt(n, [(260, 261), (262, 263), (280, 281), (321, 322),
+            (323, 324), (211, 243), (346, 347), (377, 378), (379, 380)])
+            WHEN Some(v)
+                GIVE v.
+            WHEN None
+                GIVE n.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH charFromCode(
+        taxonomyLowerCode(charCode(c))), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyTrimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, 0, 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE taxonomyTrimLeft(strSlice(s, 1, strLength(s))).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyTrimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, n MINUS 1, n).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE taxonomyTrimRight(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyTrim TAKING s AS String GIVING String.
+    GIVE taxonomyTrimRight(taxonomyTrimLeft(s)).
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyEndsWith TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyFoldLookup TAKING n AS Int AND pairs AS List<(Int, String)> GIVING
+    Option<String>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((cp, folded), rest)
+            IF cp IS EQUAL TO n THEN
+                GIVE Some(folded).
+            OTHERWISE
+                GIVE taxonomyFoldLookup(n, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyFoldChar TAKING c AS String GIVING String.
+    LET n BE charCode(c).
+    IF n IS LESS THAN 128 THEN
+        GIVE c.
+    OTHERWISE
+        CONSIDER taxonomyFoldLookup(n, taxonomyFoldPairs())
+            WHEN Some(folded)
+                GIVE folded.
+            WHEN None
+                GIVE "".
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyAsciiFold TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH taxonomyFoldChar(c),
+        "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyIsSlugChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 97 AND n IS AT MOST 122) OR (n IS AT LEAST 48 AND n IS AT MOST 57) OR
+        n IS EQUAL TO 95.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomySlugBadLoop TAKING s AS String AND i AS Int AND inBad AS Bool AND acc AS
+    String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF taxonomyIsSlugChar(c) THEN
+            GIVE taxonomySlugBadLoop(s, i PLUS 1, FALSE, acc JOINED WITH c).
+        OTHERWISE
+            IF inBad THEN
+                GIVE taxonomySlugBadLoop(s, i PLUS 1, TRUE, acc).
+            OTHERWISE
+                GIVE taxonomySlugBadLoop(s, i PLUS 1, TRUE, acc JOINED WITH "_").
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyStripUnderscores TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    LET start BE taxonomySkipLeadingUnderscores(s, 0).
+    IF start IS AT LEAST n THEN
+        GIVE "".
+    OTHERWISE
+        LET end BE taxonomySkipTrailingUnderscores(s, n, start).
+        IF end IS AT MOST start THEN
+            GIVE "".
+        OTHERWISE
+            GIVE strSlice(s, start, end).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomySkipLeadingUnderscores TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "_" THEN
+        GIVE taxonomySkipLeadingUnderscores(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomySkipTrailingUnderscores TAKING s AS String AND end AS Int AND start AS Int
+    GIVING Int.
+    IF end IS AT MOST start THEN
+        GIVE end.
+    OTHERWISE
+    IF strSlice(s, end MINUS 1, end) IS EQUAL TO "_" THEN
+        GIVE taxonomySkipTrailingUnderscores(s, end MINUS 1, start).
+    OTHERWISE
+        GIVE end.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyCollapseUnderscoresLoop TAKING s AS String AND i AS Int AND prevUnderscore
+    AS Bool AND acc AS String GIVING String.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO "_" THEN
+            IF prevUnderscore THEN
+                GIVE taxonomyCollapseUnderscoresLoop(s, i PLUS 1, TRUE, acc).
+            OTHERWISE
+                GIVE taxonomyCollapseUnderscoresLoop(s, i PLUS 1, TRUE, acc JOINED WITH "_").
+            END IF.
+        OTHERWISE
+            GIVE taxonomyCollapseUnderscoresLoop(s, i PLUS 1, FALSE, acc JOINED WITH c).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomySlugify TAKING text AS String GIVING String.
+    IF strLength(text) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET low BE taxonomyTrim(taxonomyLower(text)).
+        LET folded BE taxonomyAsciiFold(low).
+        LET replaced BE taxonomySlugBadLoop(folded, 0, FALSE, "").
+        LET stripped BE taxonomyStripUnderscores(replaced).
+        LET collapsed BE taxonomyCollapseUnderscoresLoop(stripped, 0, FALSE, "").
+        IF strLength(collapsed) IS GREATER THAN 64 THEN
+            GIVE strSlice(collapsed, 0, 64).
+        OTHERWISE
+            GIVE collapsed.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyParentsFor TAKING subject AS String GIVING List<(String, String)>.
+    CONSIDER taxonomyTopicParents()
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((s, mapping), rest)
+            IF s IS EQUAL TO subject THEN
+                GIVE mapping.
+            OTHERWISE
+                GIVE taxonomyParentsForRest(rest, subject).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyParentsForRest TAKING pairs AS List<(String, List<(String, String)>)> AND
+    subject AS String GIVING List<(String, String)>.
+    CONSIDER pairs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons((s, mapping), rest)
+            IF s IS EQUAL TO subject THEN
+                GIVE mapping.
+            OTHERWISE
+                GIVE taxonomyParentsForRest(rest, subject).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyExactParentLoop TAKING mapping AS List<(String, String)> AND topicClean AS
+    String GIVING Option<String>.
+    CONSIDER mapping
+        WHEN []
+            GIVE None.
+        WHEN Cons((key, path), rest)
+            IF key IS EQUAL TO topicClean THEN
+                GIVE Some(path).
+            OTHERWISE
+                GIVE taxonomyExactParentLoop(rest, topicClean).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyPartialParentLoop TAKING mapping AS List<(String, String)> AND topicClean AS
+    String AND slugKey AS String GIVING Option<String>.
+    CONSIDER mapping
+        WHEN []
+            GIVE None.
+        WHEN Cons((key, path), rest)
+            IF strContains(topicClean, key) OR key IS EQUAL TO slugKey THEN
+                GIVE Some(path).
+            OTHERWISE
+                GIVE taxonomyPartialParentLoop(rest, topicClean, slugKey).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyParentPath TAKING mapping AS List<(String, String)> AND topicClean AS String
+    AND slugTop AS String GIVING Option<String>.
+    IF length(mapping) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER taxonomyExactParentLoop(mapping, topicClean)
+            WHEN Some(path)
+                GIVE Some(path).
+            WHEN None
+                LET slugKey BE taxonomyUnderscoreToSpace(slugTop).
+                GIVE taxonomyPartialParentLoop(mapping, topicClean, slugKey).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyUnderscoreToSpace TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO "_" THEN acc JOINED
+        WITH " " OTHERWISE acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyTopicToPathWith TAKING subject AS String AND topic AS String GIVING
+    Option<String>.
+    IF strLength(topic) IS EQUAL TO 0 OR strLength(subject) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET subSlug BE taxonomySlugify(subject).
+        IF strLength(subSlug) IS EQUAL TO 0 THEN
+            GIVE None.
+        OTHERWISE
+            LET topicClean BE taxonomyTrim(taxonomyLower(topic)).
+            LET slugTop BE taxonomySlugify(topic).
+            IF strLength(slugTop) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                LET subjectKey BE taxonomyLower(subject).
+                LET mapping BE taxonomyParentsFor(subjectKey).
+                CONSIDER taxonomyParentPath(mapping, topicClean, slugTop)
+                    WHEN Some(parentPath)
+                        IF taxonomyEndsWith(parentPath, slugTop) THEN
+                            GIVE Some(subSlug JOINED WITH "." JOINED WITH parentPath).
+                        OTHERWISE
+                            GIVE Some(subSlug JOINED WITH "." JOINED WITH parentPath JOINED WITH
+                                "." JOINED WITH slugTop).
+                        END IF.
+                    WHEN None
+                        GIVE Some(subSlug JOINED WITH "." JOINED WITH slugTop).
+                END CONSIDER.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyTopicToPathOpt TAKING subject AS Option<String> AND topic AS
+    Option<String> GIVING Option<String>.
+    CONSIDER subject
+        WHEN None
+            GIVE None.
+        WHEN Some(s)
+            CONSIDER topic
+                WHEN None
+                    GIVE None.
+                WHEN Some(t)
+                    GIVE taxonomyTopicToPathWith(s, t).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyTopicToPath TAKING subject AS String AND topic AS String GIVING
+    Option<String>.
+    GIVE taxonomyTopicToPathWith(subject, topic).
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyCleanItemsLoop TAKING items AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER items
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(item, rest)
+            LET t BE taxonomyTrim(item).
+            IF strLength(t) IS GREATER THAN 0 THEN
+                GIVE taxonomyCleanItemsLoop(rest, Cons(t, acc)).
+            OTHERWISE
+                GIVE taxonomyCleanItemsLoop(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyAppendUnique TAKING paths AS List<String> AND path AS String GIVING
+    List<String>.
+    IF elem(path, paths) THEN
+        GIVE paths.
+    OTHERWISE
+        GIVE append(paths, [path]).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyPathsLoop TAKING subject AS Option<String> AND items AS List<String> AND
+    acc AS List<String> GIVING List<String>.
+    CONSIDER items
+        WHEN []
+            GIVE acc.
+        WHEN Cons(item, rest)
+            CONSIDER taxonomyTopicToPathOpt(subject, Some(item))
+                WHEN Some(path)
+                    GIVE taxonomyPathsLoop(subject, rest, taxonomyAppendUnique(acc, path)).
+                WHEN None
+                    GIVE taxonomyPathsLoop(subject, rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyTopicsToPaths TAKING subject AS Option<String> AND topics AS
+    List<String> GIVING List<String>.
+    CONSIDER subject
+        WHEN None
+            GIVE Nil.
+        WHEN Some(s)
+            IF strLength(s) IS EQUAL TO 0 OR length(topics) IS EQUAL TO 0 THEN
+                GIVE Nil.
+            OTHERWISE
+                GIVE taxonomyPathsLoop(subject, taxonomyCleanItemsLoop(topics, Nil), Nil).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomySplitCommaLoop TAKING s AS String AND start AS Int AND acc AS List<String>
+    GIVING List<String>.
+    LET idx BE taxonomyFindSub(s, ",", start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE reverse(Cons(strSlice(s, start, strLength(s)), acc)).
+    OTHERWISE
+        GIVE taxonomySplitCommaLoop(s, idx PLUS 1, Cons(strSlice(s, start, idx), acc)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE taxonomyFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyTopicsCsvToPaths TAKING subject AS Option<String> AND topics AS
+    Option<String> GIVING List<String>.
+    CONSIDER topics
+        WHEN None
+            GIVE Nil.
+        WHEN Some(t)
+            IF strLength(t) IS EQUAL TO 0 THEN
+                GIVE Nil.
+            OTHERWISE
+                LET normalized BE taxonomyReplaceSemicolon(t).
+                GIVE taxonomyTopicsToPaths(subject, taxonomySplitCommaLoop(normalized, 0, Nil)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyReplaceSemicolon TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO ";" THEN acc JOINED
+        WITH "," OTHERWISE acc JOINED WITH c END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyTopicsCsvFor TAKING subject AS String AND topics AS String GIVING
+    List<String>.
+    GIVE taxonomyTopicsCsvToPaths(Some(subject), Some(topics)).
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyTopicParents GIVING List<(String, List<(String, String)>)>.
+    GIVE [
+        ("matematyka",
+            [
+                ("liczby", "liczby_i_dzialania"),
+                ("liczby rzeczywiste", "liczby_i_dzialania"),
+                ("wartosc bezwzgledna", "liczby_i_dzialania"),
+                ("potegi", "liczby_i_dzialania"),
+                ("pierwiastki", "liczby_i_dzialania"),
+                ("logarytmy", "liczby_i_dzialania"),
+                ("algebra", "algebra"),
+                ("wyrazenia algebraiczne", "algebra"),
+                ("wzory skroconego mnozenia", "algebra"),
+                ("wielomiany", "algebra.wielomiany"),
+                ("rownania", "rownania_i_nierownosci"),
+                ("nierownosci", "rownania_i_nierownosci"),
+                ("uklady rownan", "rownania_i_nierownosci"),
+                ("rownanie kwadratowe", "rownania_i_nierownosci.kwadratowe"),
+                ("nierownosc kwadratowa", "rownania_i_nierownosci.kwadratowe"),
+                ("funkcje", "funkcje"),
+                ("funkcja liniowa", "funkcje.liniowa"),
+                ("funkcja kwadratowa", "funkcje.kwadratowa"),
+                ("funkcja wykladnicza", "funkcje.wykladnicza"),
+                ("funkcja logarytmiczna", "funkcje.logarytmiczna"),
+                ("funkcja wymierna", "funkcje.wymierna"),
+                ("ciagi", "ciagi"),
+                ("ciag arytmetyczny", "ciagi.arytmetyczny"),
+                ("ciag geometryczny", "ciagi.geometryczny"),
+                ("granice", "analiza.granice"),
+                ("pochodna", "analiza.pochodne"),
+                ("optymalizacja", "analiza.optymalizacja"),
+                ("trygonometria", "trygonometria"),
+                ("planimetria", "geometria.planimetria"),
+                ("trojkaty", "geometria.planimetria.trojkaty"),
+                ("czworokaty", "geometria.planimetria.czworokaty"),
+                ("okrag i kolo", "geometria.planimetria.okrag_i_kolo"),
+                ("stereometria", "geometria.stereometria"),
+                ("graniastoslupy", "geometria.stereometria.graniastoslupy"),
+                ("ostroslupy", "geometria.stereometria.ostroslupy"),
+                ("bryly obrotowe", "geometria.stereometria.bryly_obrotowe"),
+                ("geometria analityczna", "geometria.analityczna"),
+                ("kombinatoryka", "stochastyka.kombinatoryka"),
+                ("prawdopodobienstwo", "stochastyka.prawdopodobienstwo"),
+                ("statystyka", "stochastyka.statystyka"),
+                ("srednia", "stochastyka.statystyka.srednia"),
+                ("mediana", "stochastyka.statystyka.mediana"),
+                ("odchylenie standardowe", "stochastyka.statystyka.odchylenie"),
+                ("odchylenie przecietne", "stochastyka.statystyka.odchylenie"),
+                ("wariancja", "stochastyka.statystyka.wariancja")
+            ]),
+        ("biologia",
+            [
+                ("chemizm zycia", "biochemia.chemizm_zycia"),
+                ("komorka", "cytologia.komorka"),
+                ("energia i metabolizm", "metabolizm"),
+                ("fotosynteza", "metabolizm.fotosynteza"),
+                ("oddychanie komorkowe", "metabolizm.oddychanie"),
+                ("genetyka", "genetyka"),
+                ("kwasy nukleinowe", "genetyka.kwasy_nukleinowe"),
+                ("ekspresja genow", "genetyka.ekspresja"),
+                ("dziedziczenie", "genetyka.dziedziczenie"),
+                ("anatomia", "fizjologia_czlowieka"),
+                ("fizjologia", "fizjologia_czlowieka"),
+                ("uklad krazenia", "fizjologia_czlowieka.krazenie"),
+                ("uklad nerwowy", "fizjologia_czlowieka.nerwowy"),
+                ("uklad pokarmowy", "fizjologia_czlowieka.pokarmowy"),
+                ("uklad oddechowy", "fizjologia_czlowieka.oddechowy"),
+                ("ekologia", "ekologia"),
+                ("ewolucjonizm", "ewolucja"),
+                ("rosliny", "botanika"),
+                ("zwierzeta", "zoologia")
+            ]),
+        ("chemia",
+            [
+                ("budowa atomu", "chemia_ogolna.budowa_atomu"),
+                ("wiazania chemiczne", "chemia_ogolna.wiazania"),
+                ("stechiometria", "stechiometria"),
+                ("kinetyka i statyka", "termodynamika_i_kinetyka"),
+                ("roztwory", "roztwory"),
+                ("elektrochemia", "elektrochemia"),
+                ("reakcje utleniania i redukcji", "redox"),
+                ("nieorganiczna", "chemia_nieorganiczna"),
+                ("metale", "chemia_nieorganiczna.metale"),
+                ("niemetale", "chemia_nieorganiczna.niemetale"),
+                ("organiczna", "chemia_organiczna"),
+                ("weglowodory", "chemia_organiczna.weglowodory"),
+                ("alkany", "chemia_organiczna.weglowodory.alkany"),
+                ("alkeny", "chemia_organiczna.weglowodory.alkeny"),
+                ("alkiny", "chemia_organiczna.weglowodory.alkiny"),
+                ("areny", "chemia_organiczna.weglowodory.areny"),
+                ("alkohole", "chemia_organiczna.pochodne.alkohole"),
+                ("kwasy karboksylowe", "chemia_organiczna.pochodne.kwasy"),
+                ("estry", "chemia_organiczna.pochodne.estry"),
+                ("bialka", "chemia_organiczna.biomolekuly.bialka"),
+                ("cukry", "chemia_organiczna.biomolekuly.cukry"),
+                ("tluszcze", "chemia_organiczna.biomolekuly.tluszcze")
+            ]),
+        ("fizyka",
+            [
+                ("mechanika", "mechanika"),
+                ("kinematyka", "mechanika.kinematyka"),
+                ("dynamika", "mechanika.dynamika"),
+                ("bryla sztywna", "mechanika.bryla_sztywna"),
+                ("grawitacja", "grawitacja_i_astronomia"),
+                ("astronomia", "grawitacja_i_astronomia"),
+                ("termodynamika", "termodynamika"),
+                ("elektrycznosc", "elektromagnetyzm.elektrostatyka_i_prad"),
+                ("prad elektryczny", "elektromagnetyzm.prad"),
+                ("magnetyzm", "elektromagnetyzm.pole_magnetyczne"),
+                ("indukcja", "elektromagnetyzm.indukcja"),
+                ("drgania", "fale_i_drgania.drgania"),
+                ("fale", "fale_i_drgania.fale"),
+                ("optyka", "optyka"),
+                ("fizyka atomowa", "fizyka_wspolczesna.atomowa"),
+                ("fizyka jadrowa", "fizyka_wspolczesna.jadrowa"),
+                ("kwanty", "fizyka_wspolczesna.kwanty")
+            ])
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION taxonomyFoldPairs GIVING List<(Int, String)>.
+    GIVE [
+        (160, " "),
+        (168, " "),
+        (170, "a"),
+        (175, " "),
+        (178, "2"),
+        (179, "3"),
+        (180, " "),
+        (184, " "),
+        (185, "1"),
+        (186, "o"),
+        (188, "14"),
+        (189, "12"),
+        (190, "34"),
+        (192, "a"),
+        (193, "a"),
+        (194, "a"),
+        (195, "a"),
+        (196, "a"),
+        (197, "a"),
+        (199, "c"),
+        (200, "e"),
+        (201, "e"),
+        (202, "e"),
+        (203, "e"),
+        (204, "i"),
+        (205, "i"),
+        (206, "i"),
+        (207, "i"),
+        (209, "n"),
+        (210, "o"),
+        (211, "o"),
+        (212, "o"),
+        (213, "o"),
+        (214, "o"),
+        (217, "u"),
+        (218, "u"),
+        (219, "u"),
+        (220, "u"),
+        (221, "y"),
+        (224, "a"),
+        (225, "a"),
+        (226, "a"),
+        (227, "a"),
+        (228, "a"),
+        (229, "a"),
+        (231, "c"),
+        (232, "e"),
+        (233, "e"),
+        (234, "e"),
+        (235, "e"),
+        (236, "i"),
+        (237, "i"),
+        (238, "i"),
+        (239, "i"),
+        (241, "n"),
+        (242, "o"),
+        (243, "o"),
+        (244, "o"),
+        (245, "o"),
+        (246, "o"),
+        (249, "u"),
+        (250, "u"),
+        (251, "u"),
+        (252, "u"),
+        (253, "y"),
+        (255, "y"),
+        (256, "a"),
+        (257, "a"),
+        (258, "a"),
+        (259, "a"),
+        (260, "a"),
+        (261, "a"),
+        (262, "c"),
+        (263, "c"),
+        (264, "c"),
+        (265, "c"),
+        (266, "c"),
+        (267, "c"),
+        (268, "c"),
+        (269, "c"),
+        (270, "d"),
+        (271, "d"),
+        (274, "e"),
+        (275, "e"),
+        (276, "e"),
+        (277, "e"),
+        (278, "e"),
+        (279, "e"),
+        (280, "e"),
+        (281, "e"),
+        (282, "e"),
+        (283, "e"),
+        (284, "g"),
+        (285, "g"),
+        (286, "g"),
+        (287, "g"),
+        (288, "g"),
+        (289, "g"),
+        (290, "g"),
+        (291, "g"),
+        (292, "h"),
+        (293, "h"),
+        (296, "i"),
+        (297, "i"),
+        (298, "i"),
+        (299, "i"),
+        (300, "i"),
+        (301, "i"),
+        (302, "i"),
+        (303, "i"),
+        (304, "i"),
+        (306, "ij"),
+        (307, "ij"),
+        (308, "j"),
+        (309, "j"),
+        (310, "k"),
+        (311, "k"),
+        (313, "l"),
+        (314, "l"),
+        (315, "l"),
+        (316, "l"),
+        (317, "l"),
+        (318, "l"),
+        (319, "l"),
+        (320, "l"),
+        (321, "l"),
+        (322, "l"),
+        (323, "n"),
+        (324, "n"),
+        (325, "n"),
+        (326, "n"),
+        (327, "n"),
+        (328, "n"),
+        (329, "n"),
+        (332, "o"),
+        (333, "o"),
+        (334, "o"),
+        (335, "o"),
+        (336, "o"),
+        (337, "o"),
+        (340, "r"),
+        (341, "r"),
+        (342, "r"),
+        (343, "r"),
+        (344, "r"),
+        (345, "r"),
+        (346, "s"),
+        (347, "s"),
+        (348, "s"),
+        (349, "s"),
+        (350, "s"),
+        (351, "s"),
+        (352, "s"),
+        (353, "s"),
+        (354, "t"),
+        (355, "t"),
+        (356, "t"),
+        (357, "t"),
+        (360, "u"),
+        (361, "u"),
+        (362, "u"),
+        (363, "u"),
+        (364, "u"),
+        (365, "u"),
+        (366, "u"),
+        (367, "u"),
+        (368, "u"),
+        (369, "u"),
+        (370, "u"),
+        (371, "u"),
+        (372, "w"),
+        (373, "w"),
+        (374, "y"),
+        (375, "y"),
+        (376, "y"),
+        (377, "z"),
+        (378, "z"),
+        (379, "z"),
+        (380, "z"),
+        (381, "z"),
+        (382, "z"),
+        (383, "s"),
+        (416, "o"),
+        (417, "o"),
+        (431, "u"),
+        (432, "u"),
+        (452, "dz"),
+        (453, "dz"),
+        (454, "dz"),
+        (455, "lj"),
+        (456, "lj"),
+        (457, "lj"),
+        (458, "nj"),
+        (459, "nj"),
+        (460, "nj"),
+        (461, "a"),
+        (462, "a"),
+        (463, "i"),
+        (464, "i"),
+        (465, "o"),
+        (466, "o"),
+        (467, "u"),
+        (468, "u"),
+        (469, "u"),
+        (470, "u"),
+        (471, "u"),
+        (472, "u"),
+        (473, "u"),
+        (474, "u"),
+        (475, "u"),
+        (476, "u"),
+        (478, "a"),
+        (479, "a"),
+        (480, "a"),
+        (481, "a"),
+        (486, "g"),
+        (487, "g"),
+        (488, "k"),
+        (489, "k"),
+        (490, "o"),
+        (491, "o"),
+        (492, "o"),
+        (493, "o"),
+        (496, "j"),
+        (497, "dz"),
+        (498, "dz"),
+        (499, "dz"),
+        (500, "g"),
+        (501, "g"),
+        (504, "n"),
+        (505, "n"),
+        (506, "a"),
+        (507, "a"),
+        (512, "a"),
+        (513, "a"),
+        (514, "a"),
+        (515, "a"),
+        (516, "e"),
+        (517, "e"),
+        (518, "e"),
+        (519, "e"),
+        (520, "i"),
+        (521, "i"),
+        (522, "i"),
+        (523, "i"),
+        (524, "o"),
+        (525, "o"),
+        (526, "o"),
+        (527, "o"),
+        (528, "r"),
+        (529, "r"),
+        (530, "r"),
+        (531, "r"),
+        (532, "u"),
+        (533, "u"),
+        (534, "u"),
+        (535, "u"),
+        (536, "s"),
+        (537, "s"),
+        (538, "t"),
+        (539, "t"),
+        (542, "h"),
+        (543, "h"),
+        (550, "a"),
+        (551, "a"),
+        (552, "e"),
+        (553, "e"),
+        (554, "o"),
+        (555, "o"),
+        (556, "o"),
+        (557, "o"),
+        (558, "o"),
+        (559, "o"),
+        (560, "o"),
+        (561, "o"),
+        (562, "y"),
+        (563, "y")
+    ].
+END FUNCTION.

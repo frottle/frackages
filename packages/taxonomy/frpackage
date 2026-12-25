@@ -1,0 +1,5 @@
+name: taxonomy
+license: AGPL-3.0-or-later
+entry: taxonomy.fr
+sources: taxonomy.fr
+description: hierarchical ltree taxonomy path generation and Polish slug labels
