@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// xml - lightweight XML escaping, attributes, tag lookup, and element rendering.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. xml.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "html".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION xmlEscapeChar TAKING c AS String GIVING String.
+    IF c IS EQUAL TO "&" THEN
+        GIVE "&amp;".
+    OTHERWISE
+    IF c IS EQUAL TO "<" THEN
+        GIVE "&lt;".
+    OTHERWISE
+    IF c IS EQUAL TO ">" THEN
+        GIVE "&gt;".
+    OTHERWISE
+    IF c IS EQUAL TO "\"" THEN
+        GIVE "&quot;".
+    OTHERWISE
+    IF c IS EQUAL TO "'" THEN
+        GIVE "&apos;".
+    OTHERWISE
+        GIVE c.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlEscape TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH xmlEscapeChar(c), "",
+        arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION xmlUnescape TAKING s AS String GIVING String.
+    GIVE htmlUnescape(s).
+END FUNCTION.
+
+DEFINE FUNCTION xmlIsSpace TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r".
+END FUNCTION.
+
+DEFINE FUNCTION xmlSkipSpaces TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF xmlIsSpace(strSlice(s, i, i PLUS 1)) THEN
+        GIVE xmlSkipSpaces(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlFindCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE xmlFindCharFrom(s, ch, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlFindSubFrom TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE xmlFindSubFrom(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlNameEnd TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF xmlIsSpace(c) OR c IS EQUAL TO "=" OR c IS EQUAL TO ">" OR c IS EQUAL TO "/" THEN
+            GIVE i.
+        OTHERWISE
+            GIVE xmlNameEnd(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlAttrValueEnd TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF xmlIsSpace(c) OR c IS EQUAL TO ">" OR c IS EQUAL TO "/" THEN
+            GIVE i.
+        OTHERWISE
+            GIVE xmlAttrValueEnd(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlParseAttrsLoop TAKING s AS String AND i AS Int AND acc AS List<(String, String)>
+    GIVING List<(String, String)>.
+    LET n BE strLength(s).
+    LET j BE xmlSkipSpaces(s, i).
+    IF j IS AT LEAST n THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET c BE strSlice(s, j, j PLUS 1).
+        IF c IS EQUAL TO "/" OR c IS EQUAL TO ">" THEN
+            GIVE reverse(acc).
+        OTHERWISE
+            LET nameEnd BE xmlNameEnd(s, j).
+            IF nameEnd IS EQUAL TO j THEN
+                GIVE xmlParseAttrsLoop(s, j PLUS 1, acc).
+            OTHERWISE
+                LET name BE strSlice(s, j, nameEnd).
+                LET k BE xmlSkipSpaces(s, nameEnd).
+                IF k IS AT LEAST n OR strSlice(s, k, k PLUS 1) IS NOT EQUAL TO "=" THEN
+                    GIVE xmlParseAttrsLoop(s, nameEnd, Cons((name, ""), acc)).
+                OTHERWISE
+                    LET vStart BE xmlSkipSpaces(s, k PLUS 1).
+                    IF vStart IS AT LEAST n THEN
+                        GIVE reverse(Cons((name, ""), acc)).
+                    OTHERWISE
+                        LET q BE strSlice(s, vStart, vStart PLUS 1).
+                        IF q IS EQUAL TO "\"" OR q IS EQUAL TO "'" THEN
+                            LET vEnd BE xmlFindCharFrom(s, q, vStart PLUS 1).
+                            IF vEnd IS LESS THAN 0 THEN
+                                GIVE reverse(Cons((name, strSlice(s, vStart PLUS 1, n)), acc)).
+                            OTHERWISE
+                                GIVE xmlParseAttrsLoop(s, vEnd PLUS 1, Cons((name, strSlice(s,
+                                    vStart PLUS 1, vEnd)), acc)).
+                            END IF.
+                        OTHERWISE
+                            LET vEnd BE xmlAttrValueEnd(s, vStart).
+                            GIVE xmlParseAttrsLoop(s, vEnd, Cons((name, strSlice(s, vStart,
+                                vEnd)), acc)).
+                        END IF.
+                    END IF.
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlAfterTagName TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF xmlIsSpace(c) OR c IS EQUAL TO "/" OR c IS EQUAL TO ">" THEN
+            GIVE i.
+        OTHERWISE
+            GIVE xmlAfterTagName(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlTagAttrs TAKING tagText AS String GIVING List<(String, String)>.
+    LET gt BE xmlFindCharFrom(tagText, ">", 0).
+    LET body BE IF gt IS LESS THAN 0 THEN tagText OTHERWISE strSlice(tagText, 0, gt) END IF.
+    LET start BE xmlAfterTagName(body, 1).
+    GIVE xmlParseAttrsLoop(body, start, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION xmlAttribute TAKING tagText AS String AND name AS String GIVING Option<String>.
+    GIVE lookup(name, xmlTagAttrs(tagText)).
+END FUNCTION.
+
+DEFINE FUNCTION xmlBoundaryOk TAKING xml AS String AND pos AS Int GIVING Bool.
+    IF pos IS AT LEAST strLength(xml) THEN
+        GIVE TRUE.
+    OTHERWISE
+        LET c BE strSlice(xml, pos, pos PLUS 1).
+        GIVE xmlIsSpace(c) OR c IS EQUAL TO ">" OR c IS EQUAL TO "/".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlFindTagFrom TAKING xml AS String AND name AS String AND start AS Int GIVING
+    Option<(String, Int)>.
+    LET openNeedle BE "<" JOINED WITH name.
+    LET open BE xmlFindSubFrom(xml, openNeedle, start).
+    IF open IS LESS THAN 0 THEN
+        GIVE None.
+    OTHERWISE
+        LET afterName BE open PLUS strLength(openNeedle).
+        IF NOT xmlBoundaryOk(xml, afterName) THEN
+            GIVE xmlFindTagFrom(xml, name, open PLUS 1).
+        OTHERWISE
+            LET tagEnd BE xmlFindCharFrom(xml, ">", afterName).
+            IF tagEnd IS LESS THAN 0 THEN
+                GIVE None.
+            OTHERWISE
+            IF strSlice(xml, tagEnd MINUS 1, tagEnd) IS EQUAL TO "/" THEN
+                GIVE Some(("", tagEnd PLUS 1)).
+            OTHERWISE
+                LET closeNeedle BE "</" JOINED WITH name JOINED WITH ">".
+                LET close BE xmlFindSubFrom(xml, closeNeedle, tagEnd PLUS 1).
+                IF close IS LESS THAN 0 THEN
+                    GIVE None.
+                OTHERWISE
+                    GIVE Some((strSlice(xml, tagEnd PLUS 1, close), close PLUS strLength(
+                        closeNeedle))).
+                END IF.
+            END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlFindTag TAKING xml AS String AND name AS String GIVING Option<String>.
+    CONSIDER xmlFindTagFrom(xml, name, 0)
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (inner, next)
+                    GIVE Some(inner).
+            END CONSIDER.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION xmlFindTagsLoop TAKING xml AS String AND name AS String AND start AS Int AND acc
+    AS List<String> GIVING List<String>.
+    CONSIDER xmlFindTagFrom(xml, name, start)
+        WHEN None
+            GIVE reverse(acc).
+        WHEN Some(p)
+            CONSIDER p
+                WHEN (inner, next)
+                    GIVE xmlFindTagsLoop(xml, name, next, Cons(inner, acc)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION xmlFindTags TAKING xml AS String AND name AS String GIVING List<String>.
+    GIVE xmlFindTagsLoop(xml, name, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION xmlTagText TAKING xml AS String AND name AS String GIVING String.
+    CONSIDER xmlFindTag(xml, name)
+        WHEN Some(inner)
+            GIVE inner.
+        WHEN None
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION xmlRenderAttrs TAKING attrs AS List<(String, String)> GIVING String.
+    CONSIDER attrs
+        WHEN []
+            GIVE "".
+        WHEN Cons((k, v), rest)
+            GIVE " " JOINED WITH k JOINED WITH "=\"" JOINED WITH xmlEscape(v) JOINED WITH "\""
+                JOINED WITH xmlRenderAttrs(rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION xmlSelfClosing TAKING tag AS String AND attrs AS List<(String, String)> GIVING
+    String.
+    GIVE "<" JOINED WITH tag JOINED WITH xmlRenderAttrs(attrs) JOINED WITH "/>".
+END FUNCTION.
+
+DEFINE FUNCTION xmlElement TAKING tag AS String AND attrs AS List<(String, String)> AND text AS
+    String GIVING String.
+    IF strLength(text) IS EQUAL TO 0 THEN
+        GIVE xmlSelfClosing(tag, attrs).
+    OTHERWISE
+        GIVE "<" JOINED WITH tag JOINED WITH xmlRenderAttrs(attrs) JOINED WITH ">" JOINED WITH
+            xmlEscape(text) JOINED WITH "</" JOINED WITH tag JOINED WITH ">".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION xmlTextContent TAKING xml AS String GIVING String.
+    GIVE xmlUnescape(htmlStripTags(xml)).
+END FUNCTION.
+
+DEFINE FUNCTION xmlDeclaration GIVING String.
+    GIVE "<?xml version=\"1.0\" encoding=\"UTF-8\"?>".
+END FUNCTION.

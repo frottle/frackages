@@ -87,6 +87,7 @@ Container tooling:
 - `secrets` - random token bytes/hex/base64url generation, bounded randoms, choices, constant-time compare
 - `operator` - first-class operator functions for arithmetic, comparisons, booleans, strings, and lists
 - `fractions` - exact rational arithmetic with parsing, normalization, comparisons, and conversion
+- `xml` - lightweight XML escaping/unescaping, attribute parsing, tag lookup, and element rendering
 
 ## Install
 

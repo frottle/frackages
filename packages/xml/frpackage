@@ -1,0 +1,6 @@
+name: xml
+license: AGPL-3.0-or-later
+entry: xml.fr
+sources: xml.fr
+deps: html
+description: lightweight XML escaping, attributes, tag lookup, and element rendering
