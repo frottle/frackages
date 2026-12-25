@@ -1,0 +1,5 @@
+name: informator_topics
+license: AGPL-3.0-or-later
+entry: informator_topics.fr
+sources: informator_topics.fr
+description: official matura topic labels, informator heading extraction, cleanup, and merge rules

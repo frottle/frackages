@@ -115,6 +115,7 @@ Container tooling:
 - `ocr` - OCR text-layer checks for control-character garbage, shifted-font decoding, and noise-only pages
 - `analytics` - coarse section bucketing, bot detection, and pure in-memory usage counters
 - `vocational` - vocational qualification symbols/codes, trade taxonomy matching, category lookup, and glued code expansion
+- `informator_topics` - official matura topic fallback labels, informator heading extraction, cleanup, and merge rules
 
 ## Install
 

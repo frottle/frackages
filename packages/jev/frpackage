@@ -2,5 +2,5 @@ name: jev
 license: AGPL-3.0-or-later
 entry: jev.fr
 sources: jev.fr
-deps: json
+deps: json, informator_topics
 description: Jev typed answer flattening, capability vectors, grouping, and topic criteria

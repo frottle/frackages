@@ -9,6 +9,7 @@ DATA DIVISION.
 WORKING-STORAGE SECTION.
 
 IMPORT "json".
+IMPORT "informator_topics".
 
 DEFINE RECORD JevTag WITH
     topic AS String,
@@ -351,6 +352,10 @@ END FUNCTION.
 
 DEFINE FUNCTION jevTopicCriteria TAKING subject AS String AND category AS Option<String> GIVING
     List<String>.
+    LET official BE informatorTopicLabels(Some(subject)).
+    IF length(official) IS AT LEAST 2 THEN
+        GIVE IF elem("inne", official) THEN official OTHERWISE append(official, ["inne"]) END IF.
+    OTHERWISE
     IF subject IS EQUAL TO "filozofia" THEN
         GIVE jevPhilosophyTopics().
     OTHERWISE
@@ -358,6 +363,7 @@ DEFINE FUNCTION jevTopicCriteria TAKING subject AS String AND category AS Option
         GIVE jevVocationalTopics().
     OTHERWISE
         GIVE ["inne"].
+    END IF.
     END IF.
     END IF.
 END FUNCTION.

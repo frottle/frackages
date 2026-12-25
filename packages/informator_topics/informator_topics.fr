@@ -1,0 +1,932 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// informator_topics - official matura topic fallback labels, cleanup, and extraction.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. informator_topics.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION informatorTrim TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c0 BE strSlice(s, 0, 1).
+        LET cl BE strSlice(s, n MINUS 1, n).
+        IF c0 IS EQUAL TO " " OR c0 IS EQUAL TO "\t" OR c0 IS EQUAL TO "\r" OR c0 IS EQUAL TO
+            "\n" THEN
+            GIVE informatorTrim(strSlice(s, 1, n)).
+        OTHERWISE
+        IF cl IS EQUAL TO " " OR cl IS EQUAL TO "\t" OR cl IS EQUAL TO "\r" OR cl IS EQUAL TO
+            "\n" THEN
+            GIVE informatorTrim(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorEndsWith TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorStripTrailingDots TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+    IF informatorEndsWith(s, ".") THEN
+        GIVE informatorStripTrailingDots(strSlice(s, 0, strLength(s) MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF strLength(needle) IS EQUAL TO 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE informatorFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorSplitCut TAKING s AS String AND cut AS String GIVING String.
+    LET idx BE informatorFindSub(s, cut, 0).
+    IF idx IS LESS THAN 0 THEN
+        GIVE s.
+    OTHERWISE
+        GIVE strSlice(s, 0, idx).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorCleanLoop TAKING s AS String AND cuts AS List<String> GIVING String.
+    CONSIDER cuts
+        WHEN []
+            GIVE s.
+        WHEN Cons(cut, rest)
+            GIVE informatorCleanLoop(informatorSplitCut(s, cut), rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorClean TAKING name AS String GIVING String.
+    LET cleaned BE informatorCleanLoop(name, [":", ". Zdaj" JOINED WITH charFromCode(261) JOINED
+        WITH "cy", ". Ucze" JOINED WITH charFromCode(324) JOINED WITH "", ". Zdaj" JOINED WITH
+        charFromCode(261) JOINED WITH "c", " [", ". "]).
+    GIVE informatorTrim(informatorStripTrailingDots(informatorTrim(cleaned))).
+END FUNCTION.
+
+DEFINE FUNCTION informatorLowerCode TAKING n AS Int GIVING Int.
+    IF n IS AT LEAST 65 AND n IS AT MOST 90 THEN
+        GIVE n PLUS 32.
+    OTHERWISE
+        CONSIDER informatorPairLookupInt(n, [(260, 261), (262, 263), (280, 281), (321, 322),
+            (323, 324), (211, 243), (346, 347), (377, 378), (379, 380)])
+            WHEN Some(v)
+                GIVE v.
+            WHEN None
+                GIVE n.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorPairLookupInt TAKING key AS Int AND pairs AS List<(Int, Int)> GIVING
+    Option<Int>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE informatorPairLookupInt(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH charFromCode(
+        informatorLowerCode(charCode(c))), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION informatorGeneralSkills GIVING List<String>.
+    GIVE [
+        "analiza i interpretacja historyczna",
+        "chronologia historyczna",
+        "historia jako nauka",
+        "modelowanie matematyczne",
+        "ocena zagro" JOINED WITH charFromCode(380) JOINED WITH "e" JOINED WITH
+            charFromCode(324) JOINED WITH " i ogranicze" JOINED WITH
+            charFromCode(324) JOINED WITH ", docenianie spo" JOINED WITH
+            charFromCode(322) JOINED WITH "ecznych",
+        "opanowanie czynno" JOINED WITH charFromCode(347) JOINED WITH
+            "ci praktycznych",
+        "pozyskiwanie, przetwarzanie i tworzenie informacji",
+        "pozyskiwanie, przetwarzanie oraz prezentowanie informacji",
+        "programowanie i rozwi" JOINED WITH charFromCode(261) JOINED WITH
+            "zywanie problem" JOINED WITH charFromCode(243) JOINED WITH
+            "w z wykorzystaniem komputera oraz innych",
+        "rozumienie i argumentacja",
+        "rozumienie, analizowanie i rozwi" JOINED WITH charFromCode(261) JOINED WITH
+            "zywanie problem" JOINED WITH charFromCode(243) JOINED WITH "w",
+        "rozumowanie i argumentacja",
+        "rozumowanie i zastosowanie nabytej wiedzy do rozwi" JOINED WITH
+            charFromCode(261) JOINED WITH "zywania problem" JOINED WITH
+            charFromCode(243) JOINED WITH "w",
+        "rozwi" JOINED WITH charFromCode(261) JOINED WITH "zywanie problem" JOINED WITH
+            charFromCode(243) JOINED WITH "w i podejmowanie",
+        "tworzenie narracji historycznej",
+        "umiej" JOINED WITH charFromCode(281) JOINED WITH "tno" JOINED WITH
+            charFromCode(347) JOINED WITH "ci i stosowanie wiedzy w praktyce",
+        "wiedza geograficzna",
+        "wykorzystanie i interpretowanie reprezentacji",
+        "wykorzystanie i tworzenie informacji",
+        "wykorzystanie komputera oraz program" JOINED WITH charFromCode(243) JOINED WITH
+            "w i gier edukacyjnych do poszerzania wiedzy"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION informatorNotContent GIVING List<String>.
+    GIVE [
+        "matura w pytaniach uczni" JOINED WITH charFromCode(243) JOINED WITH "w",
+        "podstawy prawne egzaminu",
+        "przyk" JOINED WITH charFromCode(322) JOINED WITH
+            "adowe arkusze i schematy oceniania",
+        "przyk" JOINED WITH charFromCode(322) JOINED WITH "adowe tematy na ustn" JOINED WITH
+            charFromCode(261) JOINED WITH " cz" JOINED WITH charFromCode(281) JOINED WITH
+            charFromCode(347) JOINED WITH charFromCode(263) JOINED WITH
+            " egzaminu",
+        "przyk" JOINED WITH charFromCode(322) JOINED WITH
+            "adowe zestawy na egzamin ustny",
+        "spis tre" JOINED WITH charFromCode(347) JOINED WITH "ci",
+        "struktura i forma egzaminu",
+        "wst" JOINED WITH charFromCode(281) JOINED WITH "p",
+        "wymagania egzaminacyjne",
+        "zasady oceniania"
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION informatorAdds GIVING List<(String, List<String>)>.
+    GIVE [
+        ("matematyka",
+            [
+                "Granice"
+            ]),
+        ("biologia",
+            [
+                "Ekologia"
+            ]),
+        ("geografia",
+            [
+                "Transport i " JOINED WITH charFromCode(322) JOINED WITH
+                    charFromCode(261) JOINED WITH "czno" JOINED WITH
+                    charFromCode(347) JOINED WITH charFromCode(263),
+                "Turystyka",
+                "Us" JOINED WITH charFromCode(322) JOINED WITH "ugi",
+                "Rolnictwo"
+            ]),
+        ("wos",
+            [
+                "Prawa cz" JOINED WITH charFromCode(322) JOINED WITH
+                    "owieka i ich ochrona",
+                "Integracja europejska",
+                charFromCode(321) JOINED WITH "ad mi" JOINED WITH
+                    charFromCode(281) JOINED WITH "dzynarodowy",
+                "Problemy wsp" JOINED WITH charFromCode(243) JOINED WITH
+                    charFromCode(322) JOINED WITH "czesnego " JOINED WITH
+                    charFromCode(347) JOINED WITH "wiata",
+                "Gospodarka i rynek pracy",
+                "Migracje i demografia"
+            ]),
+        ("historia-muzyki",
+            [
+                charFromCode(346) JOINED WITH "redniowiecze",
+                "Renesans",
+                "Barok",
+                "Klasycyzm",
+                "Romantyzm",
+                "Muzyka XX wieku",
+                "Formy muzyczne",
+                "Analiza dzie" JOINED WITH charFromCode(322) JOINED WITH
+                    "a muzycznego"
+            ]),
+        ("filozofia",
+            [
+                "Logika",
+                "Etyka",
+                "Estetyka",
+                "Epistemologia",
+                "Metafizyka",
+                "Filozofia polityki",
+                "Historia filozofii"
+            ]),
+        ("historia-sztuki",
+            [
+                "Sztuka staro" JOINED WITH charFromCode(380) JOINED WITH "ytna",
+                "Sztuka " JOINED WITH charFromCode(347) JOINED WITH
+                    "redniowieczna",
+                "Renesans",
+                "Barok",
+                "Klasycyzm",
+                "XIX wiek",
+                "XX wiek",
+                "Analiza dzie" JOINED WITH charFromCode(322) JOINED WITH
+                    "a sztuki"
+            ])
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION informatorRomanValues GIVING List<(String, Int)>.
+    GIVE [
+        ("XIX", 19),
+        ("XVIII", 18),
+        ("XVII", 17),
+        ("XVI", 16),
+        ("XV", 15),
+        ("XIV", 14),
+        ("XIII", 13),
+        ("XII", 12),
+        ("XI", 11),
+        ("X", 10),
+        ("IX", 9),
+        ("VIII", 8),
+        ("VII", 7),
+        ("VI", 6),
+        ("V", 5),
+        ("IV", 4),
+        ("III", 3),
+        ("II", 2),
+        ("I", 1)
+    ].
+END FUNCTION.
+
+DEFINE FUNCTION informatorFallback GIVING List<(String, List<String>)>.
+    GIVE [
+        ("informatyka",
+            [
+                "Rozumienie i analizowanie problem" JOINED WITH charFromCode(243) JOINED WITH
+                    "w",
+                "Programowanie i algorytmika",
+                "Struktury danych",
+                "Bazy danych",
+                "Sieci komputerowe",
+                "Systemy operacyjne",
+                "Bezpiecze" JOINED WITH charFromCode(324) JOINED WITH
+                    "stwo informatyczne",
+                "Arkusz kalkulacyjny",
+                "Grafika i multimedia",
+                "Sprz" JOINED WITH charFromCode(281) JOINED WITH "t komputerowy"
+            ]),
+        ("jezyk-polski",
+            [
+                "Czytanie ze zrozumieniem",
+                "Analiza i interpretacja tekstu",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH
+                    " argumentacyjna",
+                "Wiedza o j" JOINED WITH charFromCode(281) JOINED WITH "zyku",
+                "Wiedza o literaturze",
+                charFromCode(346) JOINED WITH "rodki stylistyczne",
+                "Historia literatury"
+            ]),
+        ("jezyk-angielski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-niemiecki",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-hiszpanski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-wloski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-rosyjski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-francuski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-ukrainski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-lacinski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-litewski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-bialoruski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-kaszubski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ]),
+        ("jezyk-lemkowski",
+            [
+                "Rozumienie tekstu czytanego",
+                "Rozumienie ze s" JOINED WITH charFromCode(322) JOINED WITH "uchu",
+                "Znajomo" JOINED WITH charFromCode(347) JOINED WITH
+                    charFromCode(263) JOINED WITH " " JOINED WITH
+                    charFromCode(347) JOINED WITH "rodk" JOINED WITH
+                    charFromCode(243) JOINED WITH "w j" JOINED WITH
+                    charFromCode(281) JOINED WITH "zykowych",
+                "Wypowied" JOINED WITH charFromCode(378) JOINED WITH " pisemna",
+                "S" JOINED WITH charFromCode(322) JOINED WITH "ownictwo",
+                "Gramatyka"
+            ])
+    ].
+END FUNCTION.
+DEFINE FUNCTION informatorLookupList TAKING key AS String AND pairs AS List<(String, List<String>)>
+    GIVING Option<List<String>>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((subject, labels), rest)
+            IF subject IS EQUAL TO key THEN
+                GIVE Some(labels).
+            OTHERWISE
+                GIVE informatorLookupList(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorFallbackFor TAKING subject AS String GIVING List<String>.
+    CONSIDER informatorLookupList(subject, informatorFallback())
+        WHEN Some(labels)
+            GIVE labels.
+        WHEN None
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorTopicLabels TAKING subject AS Option<String> GIVING List<String>.
+    LET key BE CONSIDER subject WHEN Some(s) GIVE s WHEN None GIVE "" END CONSIDER.
+    GIVE informatorFallbackFor(key).
+END FUNCTION.
+
+DEFINE FUNCTION informatorTopicLabelsFromData TAKING subject AS Option<String> AND data AS
+    List<(String, List<String>)> GIVING List<String>.
+    LET key BE CONSIDER subject WHEN Some(s) GIVE s WHEN None GIVE "" END CONSIDER.
+    CONSIDER informatorLookupList(key, data)
+        WHEN Some(labels)
+            GIVE labels.
+        WHEN None
+            GIVE informatorFallbackFor(key).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorRomanExactLoop TAKING num AS String AND values AS List<(String, Int)>
+    GIVING Option<Int>.
+    CONSIDER values
+        WHEN []
+            GIVE None.
+        WHEN Cons((roman, amount), rest)
+            IF num IS EQUAL TO roman THEN
+                GIVE Some(amount).
+            OTHERWISE
+                GIVE informatorRomanExactLoop(num, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorRomanConsumeLoop TAKING rest AS String AND roman AS String AND amount AS
+    Int AND acc AS Int GIVING (Int, String).
+    IF strStartsWith(rest, roman) THEN
+        GIVE informatorRomanConsumeLoop(strSlice(rest, strLength(roman), strLength(rest)), roman,
+            amount, acc PLUS amount).
+    OTHERWISE
+        GIVE (acc, rest).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorRomanConsumePairs TAKING values AS List<(String, Int)> AND rest AS String
+    AND acc AS Int GIVING (Int, String).
+    CONSIDER values
+        WHEN []
+            GIVE (acc, rest).
+        WHEN Cons((roman, amount), tail)
+            LET (acc2, rest2) BE informatorRomanConsumeLoop(rest, roman, amount, acc).
+            GIVE informatorRomanConsumePairs(tail, rest2, acc2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorRomanGreedy TAKING num AS String GIVING Int.
+    LET (value, rest) BE informatorRomanConsumePairs(informatorRomanValues(), num, 0).
+    IF value IS EQUAL TO 0 THEN
+        GIVE 99.
+    OTHERWISE
+        GIVE value.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorRomanValue TAKING num AS String GIVING Int.
+    CONSIDER informatorRomanExactLoop(num, informatorRomanValues())
+        WHEN Some(value)
+            GIVE value.
+        WHEN None
+            GIVE informatorRomanGreedy(num).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorHeadingAllowed TAKING name AS String GIVING Bool.
+    LET low BE informatorLower(name).
+    GIVE strLength(name) IS AT LEAST 4 AND NOT elem(low, informatorGeneralSkills()) AND NOT elem(
+        low, informatorNotContent()).
+END FUNCTION.
+
+DEFINE FUNCTION informatorIsUpperStart TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 65 AND n IS AT MOST 90) OR elem(n, [379, 377, 262, 260, 346, 280, 321,
+        323]).
+END FUNCTION.
+
+DEFINE FUNCTION informatorIsRomanChar TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO "I" OR c IS EQUAL TO "V" OR c IS EQUAL TO "X" OR c IS EQUAL TO "L".
+END FUNCTION.
+
+DEFINE FUNCTION informatorRomanRunLen TAKING s AS String AND i AS Int AND count AS Int GIVING Int.
+    IF count IS AT LEAST 5 OR i IS AT LEAST strLength(s) THEN
+        GIVE count.
+    OTHERWISE
+    IF informatorIsRomanChar(strSlice(s, i, i PLUS 1)) THEN
+        GIVE informatorRomanRunLen(s, i PLUS 1, count PLUS 1).
+    OTHERWISE
+        GIVE count.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorSkipSpaces TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" THEN
+            GIVE informatorSkipSpaces(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorIsHeadingMarker TAKING rest AS String GIVING Bool.
+    GIVE strStartsWith(rest, "Zdaj" JOINED WITH charFromCode(261) JOINED WITH "cy") OR
+        strStartsWith(rest, "Ucze" JOINED WITH charFromCode(324) JOINED WITH "") OR
+        strStartsWith(rest, "[").
+END FUNCTION.
+
+DEFINE FUNCTION informatorFindHeadingDelim TAKING s AS String AND j AS Int AND limit AS Int GIVING
+    Option<Int>.
+    IF j IS AT LEAST strLength(s) OR j IS AT LEAST limit THEN
+        GIVE None.
+    OTHERWISE
+        LET c BE strSlice(s, j, j PLUS 1).
+        IF c IS EQUAL TO "." OR c IS EQUAL TO ":" THEN
+            LET k BE informatorSkipSpaces(s, j PLUS 1).
+            IF informatorIsHeadingMarker(strSlice(s, k, strLength(s))) THEN
+                GIVE Some(j).
+            OTHERWISE
+                GIVE informatorFindHeadingDelim(s, j PLUS 1, limit).
+            END IF.
+        OTHERWISE
+            GIVE informatorFindHeadingDelim(s, j PLUS 1, limit).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorHeadingEntryFromLine TAKING line AS String GIVING Option<(String,
+    String)>.
+    LET t BE informatorTrim(line).
+    LET rl BE informatorRomanRunLen(t, 0, 0).
+    IF rl IS AT LEAST 1 AND rl IS LESS THAN strLength(t) AND strSlice(t, rl, rl PLUS 1) IS
+        EQUAL TO "." THEN
+        LET p BE informatorSkipSpaces(t, rl PLUS 1).
+        IF p IS LESS THAN strLength(t) AND informatorIsUpperStart(strSlice(t, p, p PLUS 1)) THEN
+            CONSIDER informatorFindHeadingDelim(t, p PLUS 3, p PLUS 92)
+                WHEN Some(j)
+                    GIVE Some((strSlice(t, 0, rl), strSlice(t, p, j))).
+                WHEN None
+                    GIVE None.
+            END CONSIDER.
+        OTHERWISE
+            GIVE None.
+        END IF.
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorHeadingEntriesLoop TAKING lines AS List<String> AND acc AS
+    List<(String, String)> GIVING List<(String, String)>.
+    CONSIDER lines
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(line, rest)
+            CONSIDER informatorHeadingEntryFromLine(line)
+                WHEN Some(entry)
+                    GIVE informatorHeadingEntriesLoop(rest, Cons(entry, acc)).
+                WHEN None
+                    GIVE informatorHeadingEntriesLoop(rest, acc).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorHeadingEntries TAKING text AS String GIVING List<(String, String)>.
+    GIVE informatorHeadingEntriesLoop(splitLines(text), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION informatorFindRomanAfter TAKING s AS String AND k AS Int AND limit AS Int GIVING
+    Option<(String, Int)>.
+    IF k IS AT LEAST strLength(s) OR k IS AT LEAST limit THEN
+        GIVE None.
+    OTHERWISE
+        LET c BE strSlice(s, k, k PLUS 1).
+        IF informatorIsRomanChar(c) THEN
+            LET rl BE informatorRomanRunLen(s, k, 0).
+            LET dot BE k PLUS rl.
+            IF dot IS LESS THAN strLength(s) AND strSlice(s, dot, dot PLUS 1) IS EQUAL TO "." THEN
+                LET p BE informatorSkipSpaces(s, dot PLUS 1).
+                IF p IS LESS THAN strLength(s) AND informatorIsUpperStart(strSlice(s, p, p PLUS
+                    1)) THEN
+                    GIVE Some((strSlice(s, k, dot), p)).
+                OTHERWISE
+                    GIVE informatorFindRomanAfter(s, k PLUS 1, limit).
+                END IF.
+            OTHERWISE
+                GIVE informatorFindRomanAfter(s, k PLUS 1, limit).
+            END IF.
+        OTHERWISE
+            GIVE informatorFindRomanAfter(s, k PLUS 1, limit).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorPhraseEntriesLoop TAKING window AS String AND boundary AS Int AND pos AS
+    Int AND acc AS List<(String, String)> GIVING List<(String, String)>.
+    IF pos IS AT LEAST boundary THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET found BE informatorFindSub(window, "Wymagani", pos).
+        IF found IS LESS THAN 0 OR found IS AT LEAST boundary THEN
+            GIVE reverse(acc).
+        OTHERWISE
+            LET after BE found PLUS 8.
+            LET ok BE after IS LESS THAN strLength(window) AND (strSlice(window, after, after PLUS
+                1) IS EQUAL TO "a" OR strSlice(window, after, after PLUS 1) IS EQUAL TO "e").
+            IF ok THEN
+                LET sc BE informatorFindSub(window, "szczeg", after).
+                IF sc IS AT LEAST 0 AND sc IS AT MOST after PLUS 30 THEN
+                    LET lim BE min(strLength(window), sc PLUS 120).
+                    CONSIDER informatorFindRomanAfter(window, sc PLUS 6, lim)
+                        WHEN Some(pair)
+                            CONSIDER pair
+                                WHEN (roman, start)
+                                    LET lineEnd BE boundary MINUS 1.
+                                    LET endLimit BE IF start IS LESS THAN boundary THEN lineEnd
+                                        OTHERWISE strLength(window) END IF.
+                                    LET rawEnd BE min(strLength(window), min(endLimit,
+                                        start PLUS 91)).
+                                    LET raw BE strSlice(window, start, rawEnd).
+                                    IF strLength(raw) IS AT LEAST 3 THEN
+                                        GIVE informatorPhraseEntriesLoop(window, boundary, after,
+                                            Cons((roman, raw), acc)).
+                                    OTHERWISE
+                                        GIVE informatorPhraseEntriesLoop(window, boundary, after,
+                                            acc).
+                                    END IF.
+                                END CONSIDER.
+                        WHEN None
+                            GIVE informatorPhraseEntriesLoop(window, boundary, after, acc).
+                    END CONSIDER.
+                OTHERWISE
+                    GIVE informatorPhraseEntriesLoop(window, boundary, after, acc).
+                END IF.
+            OTHERWISE
+                GIVE informatorPhraseEntriesLoop(window, boundary, after, acc).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorRomanEntriesLoop TAKING lines AS List<String> AND acc AS
+    List<(String, String)> GIVING List<(String, String)>.
+    CONSIDER lines
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(line, rest)
+            LET next BE CONSIDER rest WHEN Cons(n, r) GIVE n WHEN [] GIVE "" END CONSIDER.
+            LET window BE line JOINED WITH "\n" JOINED WITH next.
+            LET entries BE informatorPhraseEntriesLoop(window, strLength(line) PLUS 1, 0, Nil).
+            GIVE informatorRomanEntriesLoop(rest, append(acc, entries)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorRomanEntries TAKING text AS String GIVING List<(String, String)>.
+    GIVE informatorRomanEntriesLoop(splitLines(text), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION informatorCollectEntriesLoop TAKING entries AS List<(String, String)> AND acc AS
+    List<(String, String)> GIVING List<(String, String)>.
+    CONSIDER entries
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((num, raw), rest)
+            LET name BE informatorClean(raw).
+            IF informatorHeadingAllowed(name) AND NOT any(WITH p AS (String, String) GIVE ITEM 0
+                OF p IS EQUAL TO num, acc) THEN
+                GIVE informatorCollectEntriesLoop(rest, Cons((num, name), acc)).
+            OTHERWISE
+                GIVE informatorCollectEntriesLoop(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorInsertRomanLoop TAKING acc AS List<(String, String)> AND item AS
+    (String, String) AND itemVal AS Int AND out AS List<(String, String)> GIVING
+    List<(String, String)>.
+    CONSIDER acc
+        WHEN []
+            GIVE reverse(Cons(item, out)).
+        WHEN Cons(pair, rest)
+            IF itemVal IS LESS THAN informatorRomanValue(ITEM 0 OF pair) THEN
+                GIVE append(reverse(out), Cons(item, acc)).
+            OTHERWISE
+                GIVE informatorInsertRomanLoop(rest, item, itemVal, Cons(pair, out)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorSortRomanLoop TAKING entries AS List<(String, String)> AND acc AS
+    List<(String, String)> GIVING List<(String, String)>.
+    CONSIDER entries
+        WHEN []
+            GIVE acc.
+        WHEN Cons(entry, rest)
+            LET val BE informatorRomanValue(ITEM 0 OF entry).
+            GIVE informatorSortRomanLoop(rest, informatorInsertRomanLoop(acc, entry, val, Nil)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorUniqueLabelsLoop TAKING entries AS List<(String, String)> AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER entries
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((num, label), rest)
+            IF elem(label, acc) THEN
+                GIVE informatorUniqueLabelsLoop(rest, acc).
+            OTHERWISE
+                GIVE informatorUniqueLabelsLoop(rest, Cons(label, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorExtractText TAKING text AS String GIVING List<String>.
+    LET romanEntries BE informatorRomanEntries(text).
+    LET first BE informatorCollectEntriesLoop(romanEntries, Nil).
+    LET chosen BE IF length(first) IS AT LEAST 4 THEN first OTHERWISE
+        informatorCollectEntriesLoop(informatorHeadingEntries(text), Nil) END IF.
+    IF length(chosen) IS EQUAL TO 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        LET sorted BE informatorSortRomanLoop(chosen, Nil).
+        GIVE informatorUniqueLabelsLoop(sorted, Nil).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION informatorExtractFromTextsLoop TAKING texts AS List<(String, String)> AND acc AS
+    List<(String, List<String>)> GIVING List<(String, List<String>)>.
+    CONSIDER texts
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((subject, text), rest)
+            LET labels BE informatorExtractText(text).
+            IF length(labels) IS GREATER THAN 0 THEN
+                GIVE informatorExtractFromTextsLoop(rest, Cons((subject, labels), acc)).
+            OTHERWISE
+                GIVE informatorExtractFromTextsLoop(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorExtractFromTexts TAKING texts AS List<(String, String)> GIVING
+    List<(String, List<String>)>.
+    GIVE informatorExtractFromTextsLoop(texts, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION informatorAppendUniqueLoop TAKING extra AS List<String> AND acc AS List<String>
+    GIVING List<String>.
+    CONSIDER extra
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(x, rest)
+            IF elem(x, acc) THEN
+                GIVE informatorAppendUniqueLoop(rest, acc).
+            OTHERWISE
+                GIVE informatorAppendUniqueLoop(rest, Cons(x, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorSetTopics TAKING topics AS List<(String, List<String>)> AND subject AS
+    String AND labels AS List<String> GIVING List<(String, List<String>)>.
+    CONSIDER topics
+        WHEN []
+            GIVE [(subject, labels)].
+        WHEN Cons((s, ls), rest)
+            IF s IS EQUAL TO subject THEN
+                GIVE Cons((s, labels), rest).
+            OTHERWISE
+                GIVE Cons((s, ls), informatorSetTopics(rest, subject, labels)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorMergeAddsLoop TAKING topics AS List<(String, List<String>)> AND adds AS
+    List<(String, List<String>)> GIVING List<(String, List<String>)>.
+    CONSIDER adds
+        WHEN []
+            GIVE topics.
+        WHEN Cons((subject, labels), rest)
+            CONSIDER informatorLookupList(subject, topics)
+                WHEN Some(existing)
+                    LET merged BE informatorAppendUniqueLoop(labels, reverse(existing)).
+                    GIVE informatorMergeAddsLoop(informatorSetTopics(topics, subject, merged),
+                        rest).
+                WHEN None
+                    GIVE informatorMergeAddsLoop(append(topics, [(subject, labels)]), rest).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorExistingLabels TAKING subject AS String AND topics AS
+    List<(String, List<String>)> GIVING List<String>.
+    CONSIDER informatorLookupList(subject, topics)
+        WHEN Some(x)
+            GIVE x.
+        WHEN None
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorApplyFallbackLoop TAKING topics AS List<(String, List<String>)> AND
+    fallbacks AS List<(String, List<String>)> GIVING List<(String, List<String>)>.
+    CONSIDER fallbacks
+        WHEN []
+            GIVE topics.
+        WHEN Cons((subject, labels), rest)
+            LET existing BE informatorExistingLabels(subject, topics).
+            LET topics2 BE IF length(existing) IS LESS THAN 4 THEN informatorSetTopics(topics,
+                subject, labels) OTHERWISE topics END IF.
+            GIVE informatorApplyFallbackLoop(topics2, rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorFilterTopicsLoop TAKING topics AS List<(String, List<String>)> AND acc
+    AS List<(String, List<String>)> GIVING List<(String, List<String>)>.
+    CONSIDER topics
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((subject, labels), rest)
+            IF length(labels) IS GREATER THAN 0 THEN
+                GIVE informatorFilterTopicsLoop(rest, Cons((subject, labels), acc)).
+            OTHERWISE
+                GIVE informatorFilterTopicsLoop(rest, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION informatorBuildTopics TAKING extracted AS List<(String, List<String>)> GIVING
+    List<(String, List<String>)>.
+    LET withAdds BE informatorMergeAddsLoop(extracted, informatorAdds()).
+    LET withFallback BE informatorApplyFallbackLoop(withAdds, informatorFallback()).
+    GIVE informatorFilterTopicsLoop(withFallback, Nil).
+END FUNCTION.
