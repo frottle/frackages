@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// source_policy - public/full source visibility and hidden mirrored-image policy.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. source_policy.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION sourcePolicyPublicSources GIVING List<String>.
+    GIVE ["ocr", "matugen", "ai", "jev", "clef", "user"].
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION sourcePolicyMode GIVING String.
+    IF envVar("SEARCH_MATUGEN_SOURCE_POLICY") IS EQUAL TO "full" THEN
+        GIVE "full".
+    OTHERWISE
+        GIVE "public".
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION sourcePolicyShows TAKING source AS Option<String> GIVING Bool.
+    IF sourcePolicyMode() IS EQUAL TO "full" THEN
+        GIVE TRUE.
+    OTHERWISE
+        CONSIDER source
+            WHEN Some(s)
+                GIVE elem(s, sourcePolicyPublicSources()).
+            WHEN None
+                GIVE FALSE.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sourcePolicyLinkLabels GIVING List<(String, String)>.
+    GIVE [("skul", "skul.pl"), ("maturazai", "maturazai.pl"), ("zadaniazmatur",
+        "zadaniazmatur.pl"), ("sprawnamatura", "sprawnamatura.pl"), ("szybkiekorepetycje",
+        "szybkiekorepetycje.com"), ("odrabiamy", "odrabiamy.pl"), ("maturaonline",
+        "matura-online.pl"), ("matematykaorg", "matematyka.org.pl"), ("site",
+        "matematykaszkolna.pl"), ("biologhelp", "biologhelp.pl")].
+END FUNCTION.
+
+DEFINE FUNCTION sourcePolicyLinkLabel TAKING source AS String GIVING String.
+    CONSIDER sourcePolicyLinkLabels()
+        WHEN []
+            GIVE source.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO source THEN
+                GIVE v.
+            OTHERWISE
+                GIVE sourcePolicyLinkLabelFrom(rest, source).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sourcePolicyLinkLabelFrom TAKING pairs AS List<(String, String)> AND source AS
+    String GIVING String.
+    CONSIDER pairs
+        WHEN []
+            GIVE source.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO source THEN
+                GIVE v.
+            OTHERWISE
+                GIVE sourcePolicyLinkLabelFrom(rest, source).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sourcePolicyFindSlash TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "/" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE sourcePolicyFindSlash(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sourcePolicySolSvg TAKING rest AS String GIVING Bool.
+    LET slash BE sourcePolicyFindSlash(rest, 0).
+    IF slash IS AT MOST 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET tail BE strSlice(rest, slash PLUS 1, strLength(rest)).
+        IF NOT strStartsWith(tail, "sol-") OR NOT strEndsWithTest(tail, ".svg") THEN
+            GIVE FALSE.
+        OTHERWISE
+            LET middle BE strSlice(tail, 4, strLength(tail) MINUS 4).
+            GIVE strLength(middle) IS GREATER THAN 0 AND sourcePolicyFindSlash(middle, 0) IS LESS
+                THAN 0.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION strEndsWithTest TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sourcePolicyHiddenImagePublic TAKING path AS String GIVING Bool.
+    IF strStartsWith(path, "/img/skul/") OR strStartsWith(path, "/img/site/") OR strStartsWith(
+        path, "/img/zz/") OR strStartsWith(path, "/img/mo/") THEN
+        GIVE TRUE.
+    OTHERWISE
+    IF strStartsWith(path, "/img/") THEN
+        GIVE sourcePolicySolSvg(strSlice(path, 5, strLength(path))).
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION sourcePolicyHiddenImage TAKING path AS String GIVING Bool.
+    IF sourcePolicyMode() IS NOT EQUAL TO "full" AND sourcePolicyHiddenImagePublic(path) THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+END FUNCTION.

@@ -1,0 +1,5 @@
+name: source_policy
+license: AGPL-3.0-or-later
+entry: source_policy.fr
+sources: source_policy.fr
+description: public/full source visibility and hidden mirrored-image policy

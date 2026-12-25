@@ -110,6 +110,7 @@ Container tooling:
 - `similar` - TF-IDF cosine question similarity with unigram/bigram vectors, paper-copy filtering, and greedy diversity
 - `markdown` - safe minimal Markdown renderer with headings, emphasis, code fences, lists, tables, blockquotes, local images, safe links, and math blocks
 - `gen` - seeded arkusz assembly with difficulty ramp, topic diversity, per-paper cap, subpoint attachment, finalization, and answer lines
+- `source_policy` - public/full source visibility, link labels, and hidden mirrored-image path policy
 
 ## Install
 
