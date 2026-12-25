@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// matematykaorg_import - slug mapping, answer routing, and paper metadata.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. matematykaorg_import.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "json".
+IMPORT "normalize".
+
+DEFINE RECORD MatMeta WITH
+    id AS String,
+    title AS String,
+    subject AS String,
+    subject_label AS String,
+    category AS String,
+    year AS Int,
+    month AS String,
+    level AS Option<String>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION matFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE matFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matFindYearAt TAKING s AS String AND i AS Int GIVING Int.
+    IF i PLUS 4 IS GREATER THAN strLength(s) THEN
+        GIVE 0.
+    OTHERWISE
+        LET c0 BE charCode(strSlice(s, i, i PLUS 1)).
+        LET c1 BE charCode(strSlice(s, i PLUS 1, i PLUS 2)).
+        LET c2 BE charCode(strSlice(s, i PLUS 2, i PLUS 3)).
+        LET c3 BE charCode(strSlice(s, i PLUS 3, i PLUS 4)).
+        IF c0 IS AT LEAST 48 AND c0 IS AT MOST 57 AND c1 IS AT LEAST 48 AND c1 IS AT MOST 57 AND
+            c2 IS AT LEAST 48 AND c2 IS AT MOST 57 AND c3 IS AT LEAST 48 AND c3 IS AT MOST 57 THEN
+            LET y BE (c0 MINUS 48) TIMES 1000 PLUS (c1 MINUS 48) TIMES 100 PLUS (c2 MINUS 48) TIMES
+                10 PLUS (c3 MINUS 48).
+            IF y IS AT LEAST 1900 AND y IS AT MOST 2099 THEN
+                GIVE y.
+            OTHERWISE
+                GIVE matFindYearAt(s, i PLUS 1).
+            END IF.
+        OTHERWISE
+            GIVE matFindYearAt(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matParts TAKING slug AS String GIVING (String, Int, String).
+    LET segmentName BE matSegmentName(slug).
+    LET year BE matFindYearAt(slug, 0).
+    LET month BE matMonthAfterYear(slug, year).
+    GIVE (segmentName, year, month).
+END FUNCTION.
+
+DEFINE FUNCTION matSegmentName TAKING slug AS String GIVING String.
+    IF strStartsWith(slug, "matura-podstawowa") THEN
+        GIVE "matura-podstawowa".
+    OTHERWISE
+    IF strStartsWith(slug, "matura-rozszerzona") THEN
+        GIVE "matura-rozszerzona".
+    OTHERWISE
+    IF strStartsWith(slug, "egzamin-8-klasisty") THEN
+        GIVE "egzamin-8-klasisty".
+    OTHERWISE
+        LET idx BE matLastHyphen(slug, strLength(slug) MINUS 1).
+        IF idx IS LESS THAN 0 THEN
+            GIVE slug.
+        OTHERWISE
+            GIVE strSlice(slug, 0, idx).
+        END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matLastHyphen TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "-" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE matLastHyphen(s, i MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matMonthAfterYear TAKING slug AS String AND year AS Int GIVING String.
+    IF year IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET marker BE intToStr(year) JOINED WITH "-".
+        LET idx BE matFindSub(slug, marker, 0).
+        IF idx IS LESS THAN 0 THEN
+            GIVE "".
+        OTHERWISE
+            GIVE strSlice(slug, idx PLUS strLength(marker), strLength(slug)).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matTargetPapers TAKING slug AS String GIVING List<String>.
+    LET parts BE matParts(slug).
+    CONSIDER parts
+        WHEN (segmentName, year, month)
+            IF segmentName IS EQUAL TO "egzamin-8-klasisty" THEN
+                GIVE matTargetE8(year, month).
+            OTHERWISE
+                LET level BE IF segmentName IS EQUAL TO "matura-podstawowa" THEN "podstawowa"
+                    OTHERWISE "rozszerzona" END IF.
+                GIVE matTargetMatura(year, month, level).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matTargetE8 TAKING year AS Int AND month AS String GIVING List<String>.
+    IF month IS EQUAL TO "maj" THEN
+        GIVE ["matematyka-" JOINED WITH intToStr(year) JOINED WITH "-egzamin-osmoklasisty"].
+    OTHERWISE
+    IF month IS EQUAL TO "czerwiec" THEN
+        GIVE ["matematyka-" JOINED WITH intToStr(year) JOINED WITH
+            "-czerwiec-egzamin-osmoklasisty-dodatkowy"].
+    OTHERWISE
+    IF month IS EQUAL TO "grudzien" THEN
+        GIVE ["matematyka-" JOINED WITH intToStr(year) JOINED WITH
+            "-grudzien-egzamin-osmoklasisty-probny"].
+    OTHERWISE
+    IF month IS EQUAL TO "styczen" THEN
+        GIVE ["matematyka-" JOINED WITH intToStr(year) JOINED WITH
+            "-styczen-egzamin-osmoklasisty-probny"].
+    OTHERWISE
+        GIVE Nil.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matTargetMatura TAKING year AS Int AND month AS String AND level AS String GIVING
+    List<String>.
+    IF month IS EQUAL TO "maj" OR month IS EQUAL TO "czerwiec" THEN
+        GIVE ["matematyka-" JOINED WITH intToStr(year) JOINED WITH "-" JOINED WITH month JOINED
+            WITH "-matura-" JOINED WITH level].
+    OTHERWISE
+    IF month IS EQUAL TO "sierpien" THEN
+        GIVE ["matematyka-" JOINED WITH intToStr(year) JOINED WITH "-sierpien-poprawkowa-" JOINED
+            WITH level].
+    OTHERWISE
+    IF month IS EQUAL TO "wrzesien" OR month IS EQUAL TO "grudzien" OR month IS EQUAL TO "marzec"
+        THEN
+        GIVE ["matematyka-" JOINED WITH intToStr(year) JOINED WITH "-" JOINED WITH month JOINED
+            WITH "-probna-" JOINED WITH level].
+    OTHERWISE
+        GIVE Nil.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matIsLetter TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 65 AND n IS AT MOST 70) OR (n IS AT LEAST 97 AND n IS AT MOST 102).
+END FUNCTION.
+
+DEFINE FUNCTION matSkipSpaces TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO " " OR strSlice(s, i, i PLUS 1) IS EQUAL TO "\t" THEN
+        GIVE matSkipSpaces(s, i PLUS 1).
+    OTHERWISE
+        GIVE i.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matIsSeparator TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO "," OR c IS EQUAL TO ";" OR c IS EQUAL TO "/".
+END FUNCTION.
+
+DEFINE FUNCTION matUpperLetter TAKING c AS String GIVING String.
+    LET n BE charCode(c).
+    IF n IS AT LEAST 97 AND n IS AT MOST 102 THEN
+        GIVE charFromCode(n MINUS 32).
+    OTHERWISE
+        GIVE c.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matLeadingLettersLoop TAKING s AS String AND i AS Int AND acc AS List<String>
+    GIVING Option<List<String>>.
+    LET j BE matSkipSpaces(s, i).
+    IF j IS AT LEAST strLength(s) OR NOT matIsLetter(strSlice(s, j, j PLUS 1)) THEN
+        GIVE None.
+    OTHERWISE
+        LET upper BE matUpperLetter(strSlice(s, j, j PLUS 1)).
+        LET acc2 BE append(acc, [upper]).
+        LET k BE matSkipSpaces(s, j PLUS 1).
+        IF k IS AT LEAST strLength(s) THEN
+            GIVE Some(acc2).
+        OTHERWISE
+            LET c BE strSlice(s, k, k PLUS 1).
+            IF matIsSeparator(c) THEN
+                GIVE matLeadingLettersLoop(s, k PLUS 1, acc2).
+            OTHERWISE
+            IF c IS EQUAL TO "." OR c IS EQUAL TO ")" OR c IS EQUAL TO "]" OR k IS GREATER THAN
+                j PLUS 1 THEN
+                GIVE Some(acc2).
+            OTHERWISE
+                GIVE None.
+            END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matFullLettersLoop TAKING s AS String AND i AS Int AND acc AS List<String> GIVING
+    Option<List<String>>.
+    LET j BE matSkipSpaces(s, i).
+    IF j IS AT LEAST strLength(s) OR NOT matIsLetter(strSlice(s, j, j PLUS 1)) THEN
+        GIVE None.
+    OTHERWISE
+        LET upper BE matUpperLetter(strSlice(s, j, j PLUS 1)).
+        LET acc2 BE append(acc, [upper]).
+        LET k BE matSkipSpaces(s, j PLUS 1).
+        IF k IS AT LEAST strLength(s) THEN
+            GIVE Some(acc2).
+        OTHERWISE
+            LET c BE strSlice(s, k, k PLUS 1).
+            IF matIsSeparator(c) THEN
+                GIVE matFullLettersLoop(s, k PLUS 1, acc2).
+            OTHERWISE
+            IF c IS EQUAL TO "." THEN
+                LET rest BE matSkipSpaces(s, k PLUS 1).
+                IF rest IS AT LEAST strLength(s) THEN
+                    GIVE Some(acc2).
+                OTHERWISE
+                    GIVE None.
+                END IF.
+            OTHERWISE
+                GIVE None.
+            END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matLettersOnly TAKING value AS String GIVING Option<String>.
+    LET trimmed BE matTrim(value).
+    CONSIDER matLeadingLettersLoop(trimmed, 0, Nil)
+        WHEN Some(letters)
+            GIVE Some(matJoinComma(letters)).
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matTrim TAKING s AS String GIVING String.
+    GIVE normalizeTrim(s).
+END FUNCTION.
+
+DEFINE FUNCTION matJoinComma TAKING xs AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND x AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN x
+        OTHERWISE acc JOINED WITH ", " JOINED WITH x END IF, "", arrayNew(xs)).
+END FUNCTION.
+
+DEFINE FUNCTION matLettersMatch TAKING value AS String GIVING Bool.
+    CONSIDER matFullLettersLoop(matTrim(value), 0, Nil)
+        WHEN Some(ANY)
+            GIVE TRUE.
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matSplitAnswer TAKING answer AS String AND solution AS String AND ptype AS
+    Option<String> GIVING (Option<String>, Option<String>).
+    LET short BE normalizeCleanDisplay(answer).
+    LET worked BE normalizeCleanDisplay(solution).
+    IF strLength(short) IS EQUAL TO 0 THEN
+        GIVE (None, matOptNonEmpty(worked)).
+    OTHERWISE
+        CONSIDER ptype
+            WHEN Some("closed")
+                GIVE (Some(matClosedAnswer(short)), matOptNonEmpty(worked)).
+            WHEN ANY
+                IF matLettersMatch(short) OR strLength(short) IS AT MOST 16 THEN
+                    GIVE (Some(short), matOptNonEmpty(worked)).
+                OTHERWISE
+                    GIVE (None, matOptNonEmpty(IF strLength(worked) IS GREATER THAN 0 THEN worked
+                        OTHERWISE short END IF)).
+                END IF.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matClosedAnswer TAKING short AS String GIVING String.
+    CONSIDER matLettersOnly(short)
+        WHEN Some(letters)
+            GIVE letters.
+        WHEN None
+            GIVE short.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matOptNonEmpty TAKING s AS String GIVING Option<String>.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE None.
+    OTHERWISE
+        GIVE Some(s).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION matPaperMeta TAKING slug AS String AND paperId AS String GIVING MatMeta.
+    LET parts BE matParts(slug).
+    CONSIDER parts
+        WHEN (segmentName, year, month)
+            LET e8 BE segmentName IS EQUAL TO "egzamin-8-klasisty".
+            LET levelOpt BE IF e8 THEN None OTHERWISE Some(IF segmentName IS EQUAL TO
+                "matura-podstawowa" THEN "podstawowa" OTHERWISE "rozszerzona" END IF) END IF.
+            LET levelStr BE CONSIDER levelOpt WHEN Some(lv) GIVE lv WHEN None GIVE "E8" END
+                CONSIDER.
+            LET category BE IF e8 THEN "egzamin-osmoklasisty" OTHERWISE IF month IS EQUAL TO
+                "wrzesien" OR month IS EQUAL TO "grudzien" OR month IS EQUAL TO "marzec" THEN
+                "probna" OTHERWISE IF month IS EQUAL TO "sierpien" THEN "inne" OTHERWISE "matura"
+                END IF END IF END IF.
+            LET title BE matTrim("Matematyka " JOINED WITH levelStr JOINED WITH " " JOINED WITH
+                intToStr(year) JOINED WITH " " JOINED WITH month).
+            GIVE MatMeta WITH id AS paperId, title AS title, subject AS "matematyka",
+                subject_label AS "Matematyka", category AS category, year AS year, month AS month,
+                level AS levelOpt END WITH.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION matTaskUrl TAKING task AS JValue GIVING Option<String>.
+    CONSIDER getField(task, "segment")
+        WHEN Some(JStr(segment))
+            IF strLength(segment) IS EQUAL TO 0 THEN
+                GIVE None.
+            OTHERWISE
+                CONSIDER getField(task, "slug")
+                    WHEN Some(JStr(slug))
+                        IF strLength(slug) IS EQUAL TO 0 THEN
+                            GIVE None.
+                        OTHERWISE
+                            GIVE Some("https://matematyka.org.pl/arkusze/" JOINED WITH segment
+                                JOINED WITH "/" JOINED WITH slug JOINED WITH ".html").
+                        END IF.
+                    WHEN ANY
+                        GIVE None.
+                END CONSIDER.
+            END IF.
+        WHEN ANY
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.

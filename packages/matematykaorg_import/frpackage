@@ -1,0 +1,6 @@
+name: matematykaorg_import
+license: AGPL-3.0-or-later
+entry: matematykaorg_import.fr
+sources: matematykaorg_import.fr
+deps: json, normalize
+description: arkusz slug mapping, answer routing, paper metadata, and task URLs for matematyka.org.pl

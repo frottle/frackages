@@ -135,6 +135,7 @@ Container tooling:
 - `sprawnamatura_import` - source-label metadata, answer entry construction, and text-similarity leftover matching for sprawnamatura tasks
 - `szybkiekorepetycje_import` - task number parsing, whitespace cleanup, description/pseudocode text assembly, and enrichment entry construction
 - `maturaonline_import` - arkusz slug parsing and matching, MDX/HTML solution flattening, short-answer extraction, and enrichment entry construction
+- `matematykaorg_import` - arkusz slug-to-paper mapping, answer letter routing, paper metadata/categories, and task URLs
 
 ## Install
 

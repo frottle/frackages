@@ -136,3 +136,4 @@ copied from them:
 - sprawnamatura_import: port of matura.lol/search_matugen sprawnamatura metadata, entry, and leftover matching rules (AGPL-3.0-or-later)
 - szybkiekorepetycje_import: port of matura.lol/search_matugen szybkiekorepetycje task number, text cleanup, and entry rules (AGPL-3.0-or-later)
 - maturaonline_import: port of matura.lol/search_matugen matura-online arkusz matching, MDX flattening, and entry rules (AGPL-3.0-or-later)
+- matematykaorg_import: port of matura.lol/search_matugen matematyka.org.pl slug mapping, answer routing, and paper metadata rules (AGPL-3.0-or-later)
