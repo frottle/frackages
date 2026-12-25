@@ -1,0 +1,705 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// vocational - Polish vocational qualification taxonomy, trade matching, and code expansion.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. vocational.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "normalize".
+
+DEFINE RECORD VocationalTrade WITH
+    slug AS String,
+    title AS String,
+    category AS String,
+    codes AS List<String>,
+    symbols AS List<String>,
+    aliases AS List<String>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION vocationalTrades GIVING List<VocationalTrade>.
+    GIVE [
+        VocationalTrade WITH slug AS "technik-informatyk",
+            title AS "Technik informatyk",
+            category AS "Elektryczno-Elektroniczny",
+            codes AS ["inf02", "inf03", "ee08", "ee09", "e12", "e13", "e14"],
+            symbols AS ["INF", "EE", "E"],
+            aliases AS ["technik informatyk", "informatyk"] END WITH,
+        VocationalTrade WITH slug AS "technik-programista",
+            title AS "Technik programista",
+            category AS "Elektryczno-Elektroniczny",
+            codes AS ["inf03", "inf04"],
+            symbols AS ["INF"],
+            aliases AS ["technik programista", "programista"] END WITH,
+        VocationalTrade WITH slug AS "technik-teleinformatyk",
+            title AS "Technik teleinformatyk",
+            category AS "Elektryczno-Elektroniczny",
+            codes AS ["inf07", "inf08", "ee10", "ee11", "e15", "e16"],
+            symbols AS ["INF", "EE", "E"],
+            aliases AS ["technik teleinformatyk", "teleinformatyk"] END WITH,
+        VocationalTrade WITH slug AS "technik-mechatronik",
+            title AS "Technik mechatronik",
+            category AS "Mechaniczny i G" JOINED WITH charFromCode(243) JOINED WITH
+                "rniczo-Hutniczy",
+            codes AS ["elm03", "elm06", "ee02", "ee21", "e03", "e18", "e19"],
+            symbols AS ["ELM", "EE", "E"],
+            aliases AS ["technik mechatronik", "mechatronik"] END WITH,
+        VocationalTrade WITH slug AS "technik-elektronik",
+            title AS "Technik elektronik",
+            category AS "Elektryczno-Elektroniczny",
+            codes AS ["elm02", "elm05", "ee03", "ee22", "e06", "e20"],
+            symbols AS ["ELM", "EE", "E"],
+            aliases AS ["technik elektronik", "elektronik"] END WITH,
+        VocationalTrade WITH slug AS "technik-elektryk",
+            title AS "Technik elektryk",
+            category AS "Elektryczno-Elektroniczny",
+            codes AS ["ele02", "ele05", "ee05", "ee26", "e07", "e08", "e24"],
+            symbols AS ["ELE", "EE", "E"],
+            aliases AS ["technik elektryk", "elektryk"] END WITH,
+        VocationalTrade WITH slug AS "technik-automatyk",
+            title AS "Technik automatyk",
+            category AS "Elektryczno-Elektroniczny",
+            codes AS ["elm01", "elm04"],
+            symbols AS ["ELM"],
+            aliases AS ["technik automatyk", "automatyk"] END WITH,
+        VocationalTrade WITH slug AS "technik-logistyk",
+            title AS "Technik logistyk",
+            category AS "Administracyjno-Us" JOINED WITH charFromCode(322) JOINED WITH "ugowy",
+            codes AS ["spl01", "spl04", "au22", "au32", "a30", "a31", "a32"],
+            symbols AS ["SPL", "AU", "A"],
+            aliases AS ["technik logistyk", "logistyk"] END WITH,
+        VocationalTrade WITH slug AS "technik-spedytor",
+            title AS "Technik spedytor",
+            category AS "Administracyjno-Us" JOINED WITH charFromCode(322) JOINED WITH "ugowy",
+            codes AS ["spl05", "au31", "a28"],
+            symbols AS ["SPL", "AU", "A"],
+            aliases AS ["technik spedytor", "spedytor"] END WITH,
+        VocationalTrade WITH slug AS "technik-ekonomista",
+            title AS "Technik ekonomista",
+            category AS "Administracyjno-Us" JOINED WITH charFromCode(322) JOINED WITH "ugowy",
+            codes AS ["eka04", "eka05", "au35", "au36", "a35", "a36"],
+            symbols AS ["EKA", "AU", "A"],
+            aliases AS ["technik ekonomista", "ekonomista"] END WITH,
+        VocationalTrade WITH slug AS "technik-rachunkowosci",
+            title AS "Technik rachunkowo" JOINED WITH charFromCode(347) JOINED WITH "ci",
+            category AS "Administracyjno-Us" JOINED WITH charFromCode(322) JOINED WITH "ugowy",
+            codes AS ["eka05", "eka07", "au36", "au65", "a36", "a65"],
+            symbols AS ["EKA", "AU", "A"],
+            aliases AS ["technik rachunkowosci", "rachunkowosc", "rachunkowosci"] END WITH,
+        VocationalTrade WITH slug AS "technik-pojazdow-samochodowych",
+            title AS "Technik pojazd" JOINED WITH charFromCode(243) JOINED WITH
+                "w samochodowych",
+            category AS "Mechaniczny i G" JOINED WITH charFromCode(243) JOINED WITH
+                "rniczo-Hutniczy",
+            codes AS ["mot05", "mot06", "mg12", "mg18", "mg43", "m12", "m18", "m42"],
+            symbols AS ["MOT", "MG", "M"],
+            aliases AS ["technik pojazdow samochodowych", "technik samochodowy",
+                "mechanik samochodowy"] END WITH,
+        VocationalTrade WITH slug AS "technik-mechanik",
+            title AS "Technik mechanik",
+            category AS "Mechaniczny i G" JOINED WITH charFromCode(243) JOINED WITH
+                "rniczo-Hutniczy",
+            codes AS ["mec03", "mec05", "mec08", "mec09", "mg17", "mg19", "mg20", "m17", "m19",
+                "m44"],
+            symbols AS ["MEC", "MG", "M"],
+            aliases AS ["technik mechanik", "mechanik"] END WITH,
+        VocationalTrade WITH slug AS "technik-budownictwa",
+            title AS "Technik budownictwa",
+            category AS "Budowlany",
+            codes AS ["bud12", "bud14", "bd14", "bd30", "b18", "b33"],
+            symbols AS ["BUD", "BD", "B"],
+            aliases AS ["technik budownictwa", "budownictwo"] END WITH,
+        VocationalTrade WITH slug AS "technik-geodeta",
+            title AS "Technik geodeta",
+            category AS "Budowlany",
+            codes AS ["bud18", "bud19", "bd31", "bd32", "b34", "b36"],
+            symbols AS ["BUD", "BD", "B"],
+            aliases AS ["technik geodeta", "geodeta"] END WITH,
+        VocationalTrade WITH slug AS "technik-grafiki-i-poligrafii-cyfrowej",
+            title AS "Technik grafiki i poligrafii cyfrowej",
+            category AS "Administracyjno-Us" JOINED WITH charFromCode(322) JOINED WITH "ugowy",
+            codes AS ["pgf04", "pgf05", "au54", "au55", "a54", "a55"],
+            symbols AS ["PGF", "AU", "A"],
+            aliases AS ["technik grafiki i poligrafii cyfrowej", "technik grafik"] END WITH,
+        VocationalTrade WITH slug AS "technik-hotelarstwa",
+            title AS "Technik hotelarstwa",
+            category AS "Turystyczno-Gastronomiczny",
+            codes AS ["hgt03", "hgt06", "tg12", "tg13", "t11", "t12"],
+            symbols AS ["HGT", "TG", "T"],
+            aliases AS ["technik hotelarstwa", "hotelarstwo"] END WITH,
+        VocationalTrade WITH slug AS "technik-zywienia-i-uslug-gastronomicznych",
+            title AS "Technik " JOINED WITH charFromCode(380) JOINED WITH "ywienia i us" JOINED WITH
+                charFromCode(322) JOINED WITH "ug gastronomicznych",
+            category AS "Turystyczno-Gastronomiczny",
+            codes AS ["hgt02", "hgt12", "tg07", "tg16", "t06", "t15"],
+            symbols AS ["HGT", "TG", "T"],
+            aliases AS ["technik zywienia i uslug gastronomicznych", "technik zywienia",
+                "technik gastronomii", "gastronomia"] END WITH,
+        VocationalTrade WITH slug AS "technik-weterynarii",
+            title AS "Technik weterynarii",
+            category AS "Rolniczo-Le" JOINED WITH charFromCode(347) JOINED WITH "ny",
+            codes AS ["rol11", "rol12", "rl10", "rl11", "r09", "r10"],
+            symbols AS ["ROL", "RL", "R"],
+            aliases AS ["technik weterynarii", "weterynaria"] END WITH,
+        VocationalTrade WITH slug AS "technik-rolnik",
+            title AS "Technik rolnik",
+            category AS "Rolniczo-Le" JOINED WITH charFromCode(347) JOINED WITH "ny",
+            codes AS ["rol04", "rol10", "rl03", "rl16", "r03", "r16"],
+            symbols AS ["ROL", "RL", "R"],
+            aliases AS ["technik rolnik", "rolnik", "rolnictwo"] END WITH,
+        VocationalTrade WITH slug AS "technik-lesnik",
+            title AS "Technik le" JOINED WITH charFromCode(347) JOINED WITH "nik",
+            category AS "Rolniczo-Le" JOINED WITH charFromCode(347) JOINED WITH "ny",
+            codes AS ["les01", "les02", "rl13", "rl14", "r13", "r14"],
+            symbols AS ["LES", "RL", "R"],
+            aliases AS ["technik lesnik", "lesnik"] END WITH,
+        VocationalTrade WITH slug AS "technik-uslug-fryzjerskich",
+            title AS "Technik us" JOINED WITH charFromCode(322) JOINED WITH "ug fryzjerskich",
+            category AS "Administracyjno-Us" JOINED WITH charFromCode(322) JOINED WITH "ugowy",
+            codes AS ["frk01", "frk03", "au21", "au26", "a19", "a23", "a01"],
+            symbols AS ["FRK", "AU", "A"],
+            aliases AS ["technik uslug fryzjerskich", "technik fryzjer", "fryzjer",
+                "fryzjerstwo"] END WITH,
+        VocationalTrade WITH slug AS "technik-uslug-kosmetycznych",
+            title AS "Technik us" JOINED WITH charFromCode(322) JOINED WITH "ug kosmetycznych",
+            category AS "Administracyjno-Us" JOINED WITH charFromCode(322) JOINED WITH "ugowy",
+            codes AS ["frk04", "au61", "au62", "a61", "a62"],
+            symbols AS ["FRK", "AU", "A"],
+            aliases AS ["technik uslug kosmetycznych", "technik kosmetyk", "kosmetyczka"] END WITH,
+        VocationalTrade WITH slug AS "technik-farmaceutyczny",
+            title AS "Technik farmaceutyczny",
+            category AS "Medyczno-Spo" JOINED WITH charFromCode(322) JOINED WITH "eczny",
+            codes AS ["med07", "ms17", "z19"],
+            symbols AS ["MED", "MS", "Z"],
+            aliases AS ["technik farmaceutyczny", "farmaceutyczny"] END WITH,
+        VocationalTrade WITH slug AS "technik-masazysta",
+            title AS "Technik masa" JOINED WITH charFromCode(380) JOINED WITH "ysta",
+            category AS "Medyczno-Spo" JOINED WITH charFromCode(322) JOINED WITH "eczny",
+            codes AS ["med10", "ms01", "z01"],
+            symbols AS ["MED", "MS", "Z"],
+            aliases AS ["technik masazysta", "masazysta"] END WITH,
+        VocationalTrade WITH slug AS "technik-optyk",
+            title AS "Technik optyk",
+            category AS "Mechaniczny i G" JOINED WITH charFromCode(243) JOINED WITH
+                "rniczo-Hutniczy",
+            codes AS ["mep02", "mg30", "m30"],
+            symbols AS ["MEP", "MG", "M"],
+            aliases AS ["technik optyk", "optyk"] END WITH
+    ].
+END FUNCTION.
+DEFINE FUNCTION vocationalCategories GIVING List<(String, List<String>)>.
+    GIVE [("Administracyjno-Us" JOINED WITH charFromCode(322) JOINED WITH "ugowy", ["AU", "DRM",
+        "EKA", "FRK", "HAN", "MOD", "PGF", "SPL"]), ("Budowlany", ["BD", "BUD"]),
+        ("Elektryczno-Elektroniczny", ["EE", "ELE", "ELM", "INF"]), ("Mechaniczny i G" JOINED
+        WITH charFromCode(243) JOINED WITH "rniczo-Hutniczy", ["MG", "ELM", "GIW", "MEC", "MEP",
+        "MOT", "TWO"]), ("Rolniczo-Le" JOINED WITH charFromCode(347) JOINED WITH "ny", ["RL",
+        "LES", "OGR", "ROL"]), ("Turystyczno-Gastronomiczny", ["TG", "HGT", "SPC"]),
+        ("Medyczno-Spo" JOINED WITH charFromCode(322) JOINED WITH "eczny", ["MS", "BPO", "CHM",
+        "MED", "SPO"]), ("Artystyczny", ["ST", "AUD"])].
+END FUNCTION.
+
+DEFINE FUNCTION vocationalSingleLetters GIVING List<String>.
+    GIVE ["A", "B", "E", "M", "R", "T", "Z", "S"].
+END FUNCTION.
+
+DEFINE FUNCTION vocationalSingleCategory TAKING s AS String GIVING String.
+    IF s IS EQUAL TO "A" THEN
+        GIVE "Administracyjno-Us" JOINED WITH charFromCode(322) JOINED WITH "ugowy".
+    OTHERWISE
+    IF s IS EQUAL TO "B" THEN
+        GIVE "Budowlany".
+    OTHERWISE
+    IF s IS EQUAL TO "E" THEN
+        GIVE "Elektryczno-Elektroniczny".
+    OTHERWISE
+    IF s IS EQUAL TO "M" THEN
+        GIVE "Mechaniczny i G" JOINED WITH charFromCode(243) JOINED WITH "rniczo-Hutniczy".
+    OTHERWISE
+    IF s IS EQUAL TO "R" THEN
+        GIVE "Rolniczo-Le" JOINED WITH charFromCode(347) JOINED WITH "ny".
+    OTHERWISE
+    IF s IS EQUAL TO "T" THEN
+        GIVE "Turystyczno-Gastronomiczny".
+    OTHERWISE
+    IF s IS EQUAL TO "Z" THEN
+        GIVE "Medyczno-Spo" JOINED WITH charFromCode(322) JOINED WITH "eczny".
+    OTHERWISE
+        GIVE "Artystyczny".
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalSymbolCategories TAKING symbol AS String GIVING List<String>.
+    LET acc BE arrayFold(WITH acc AS List<String> AND p AS (String, List<String>) GIVE IF elem(
+        symbol, ITEM 1 OF p) THEN append(acc, [ITEM 0 OF p]) OTHERWISE acc END IF, Nil,
+        arrayNew(vocationalCategories())).
+    GIVE IF elem(symbol, vocationalSingleLetters()) THEN append(acc, [vocationalSingleCategory(
+        symbol)]) OTHERWISE acc END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalKnownSymbol TAKING symbol AS String GIVING Bool.
+    GIVE length(vocationalSymbolCategories(symbol)) IS GREATER THAN 0.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalQueryTokens GIVING List<String>.
+    LET all BE arrayFold(WITH acc AS List<String> AND p AS (String, List<String>) GIVE append(acc,
+        map(WITH s AS String GIVE normalizeSearchText(s), ITEM 1 OF p)), Nil, arrayNew(
+        vocationalCategories())).
+    GIVE all.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalIsWordChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n
+        IS AT LEAST 97 AND n IS AT MOST 122) OR n IS EQUAL TO 95.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalIsUpper TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 65 AND n IS AT MOST 90.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalIsDigit TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalCountUpper TAKING s AS String AND i AS Int AND count AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) OR NOT vocationalIsUpper(strSlice(s, i, i PLUS 1)) THEN
+        GIVE count.
+    OTHERWISE
+        GIVE vocationalCountUpper(s, i PLUS 1, count PLUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalCountDigits TAKING s AS String AND i AS Int AND count AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) OR NOT vocationalIsDigit(strSlice(s, i, i PLUS 1)) THEN
+        GIVE count.
+    OTHERWISE
+        GIVE vocationalCountDigits(s, i PLUS 1, count PLUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalUniqueAdd TAKING xs AS List<String> AND s AS String GIVING List<String>.
+    IF elem(s, xs) THEN
+        GIVE xs.
+    OTHERWISE
+        GIVE append(xs, [s]).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalSymbolsInLoop TAKING text AS String AND i AS Int AND acc AS List<String>
+    GIVING List<String>.
+    IF i IS AT LEAST strLength(text) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(text, i, i PLUS 1).
+        IF vocationalIsUpper(c) AND (i IS EQUAL TO 0 OR NOT vocationalIsWordChar(strSlice(text, i
+            MINUS 1, i))) THEN
+            LET runLen BE vocationalCountUpper(text, i, 0).
+            LET dot BE i PLUS runLen.
+            IF runLen IS AT LEAST 2 AND runLen IS AT MOST 4 AND dot IS LESS THAN strLength(text)
+                AND strSlice(text, dot, dot PLUS 1) IS EQUAL TO "." THEN
+                LET digLen BE vocationalCountDigits(text, dot PLUS 1, 0).
+                IF digLen IS AT LEAST 1 AND digLen IS AT MOST 3 THEN
+                    LET sym BE strSlice(text, i, dot).
+                    IF vocationalKnownSymbol(sym) THEN
+                        GIVE vocationalSymbolsInLoop(text, dot PLUS 1 PLUS digLen,
+                            vocationalUniqueAdd(acc, sym)).
+                    OTHERWISE
+                        GIVE vocationalSymbolsInLoop(text, i PLUS 1, acc).
+                    END IF.
+                OTHERWISE
+                    GIVE vocationalSymbolsInLoop(text, i PLUS 1, acc).
+                END IF.
+            OTHERWISE
+                GIVE vocationalSymbolsInLoop(text, i PLUS 1, acc).
+            END IF.
+        OTHERWISE
+            GIVE vocationalSymbolsInLoop(text, i PLUS 1, acc).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalSymbolsIn TAKING text AS String GIVING List<String>.
+    GIVE vocationalSymbolsInLoop(text, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION vocationalZfill2 TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 1 THEN
+        GIVE "0" JOINED WITH s.
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalCodesInLoop TAKING text AS String AND i AS Int AND acc AS
+    List<(String, String)> GIVING List<(String, String)>.
+    IF i IS AT LEAST strLength(text) THEN
+        GIVE acc.
+    OTHERWISE
+        LET c BE strSlice(text, i, i PLUS 1).
+        IF vocationalIsUpper(c) AND (i IS EQUAL TO 0 OR NOT vocationalIsWordChar(strSlice(text, i
+            MINUS 1, i))) THEN
+            LET runLen BE vocationalCountUpper(text, i, 0).
+            LET dot BE i PLUS runLen.
+            IF runLen IS AT LEAST 1 AND runLen IS AT MOST 4 AND dot IS LESS THAN strLength(text)
+                AND strSlice(text, dot, dot PLUS 1) IS EQUAL TO "." THEN
+                LET digLen BE vocationalCountDigits(text, dot PLUS 1, 0).
+                LET after BE dot PLUS 1 PLUS digLen.
+                IF digLen IS AT LEAST 1 AND digLen IS AT MOST 3 AND (after IS AT LEAST strLength(
+                    text) OR NOT vocationalIsWordChar(strSlice(text, after, after PLUS 1))) THEN
+                    LET sym BE strSlice(text, i, dot).
+                    IF vocationalKnownSymbol(sym) THEN
+                        LET digits BE strSlice(text, dot PLUS 1, after).
+                        GIVE vocationalCodesInLoop(text, after, append(acc, [(sym, vocationalZfill2(
+                            digits))])).
+                    OTHERWISE
+                        GIVE vocationalCodesInLoop(text, i PLUS 1, acc).
+                    END IF.
+                OTHERWISE
+                    GIVE vocationalCodesInLoop(text, i PLUS 1, acc).
+                END IF.
+            OTHERWISE
+                GIVE vocationalCodesInLoop(text, i PLUS 1, acc).
+            END IF.
+        OTHERWISE
+            GIVE vocationalCodesInLoop(text, i PLUS 1, acc).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalCodesIn TAKING text AS String GIVING List<(String, String)>.
+    GIVE vocationalCodesInLoop(text, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION vocationalTradesForCodeLoop TAKING trades AS List<VocationalTrade> AND code AS
+    String AND acc AS List<VocationalTrade> GIVING List<VocationalTrade>.
+    CONSIDER trades
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(t, rest)
+            IF elem(normalizeLower(code), map(WITH c AS String GIVE normalizeLower(c), codes OF t))
+                THEN
+                GIVE vocationalTradesForCodeLoop(rest, code, Cons(t, acc)).
+            OTHERWISE
+                GIVE vocationalTradesForCodeLoop(rest, code, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalTradesForCode TAKING code AS String GIVING List<VocationalTrade>.
+    GIVE vocationalTradesForCodeLoop(vocationalTrades(), code, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION vocationalUpper TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 97 AND n IS AT MOST 122 THEN acc JOINED WITH charFromCode(n MINUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION vocationalTradesForSymbol TAKING symbol AS String GIVING List<VocationalTrade>.
+    GIVE filter(WITH t AS VocationalTrade GIVE elem(vocationalUpper(symbol), symbols OF t),
+        vocationalTrades()).
+END FUNCTION.
+
+DEFINE FUNCTION vocationalTechnikForms GIVING List<String>.
+    GIVE ["technik", "technika", "technikiem", "techniku", "technicy", "technikow"].
+END FUNCTION.
+
+DEFINE FUNCTION vocationalContextTokens GIVING List<String>.
+    GIVE ["arkusz", "arkusza", "arkusze", "arkuszy", "arkuszem", "zawodowy", "zawodowa",
+        "zawodowe", "zawodowego", "zawodowej", "zawodowym", "zawodowych", "zawodowymi",
+        "kwalifikacja", "kwalifikacji", "kwalifikacje"].
+END FUNCTION.
+
+DEFINE FUNCTION vocationalUnambiguousStems GIVING List<String>.
+    GIVE ["mechatronik", "teleinformatyk", "spedytor", "spedycj", "logistyk", "programist"].
+END FUNCTION.
+
+DEFINE FUNCTION vocationalTradeStems GIVING List<(String, String)>.
+    GIVE [("informatyk", "technik-informatyk"), ("programist", "technik-programista"),
+        ("teleinformatyk", "technik-teleinformatyk"), ("mechatronik", "technik-mechatronik"),
+        ("elektronik", "technik-elektronik"), ("elektryk", "technik-elektryk"), ("automatyk",
+        "technik-automatyk"), ("logistyk", "technik-logistyk"), ("spedytor", "technik-spedytor"),
+        ("spedycj", "technik-spedytor"), ("ekonomist", "technik-ekonomista"), ("ekonomi",
+        "technik-ekonomista"), ("rachunkow", "technik-rachunkowosci"), ("samochod",
+        "technik-pojazdow-samochodowych"), ("pojazdow", "technik-pojazdow-samochodowych"),
+        ("mechanik", "technik-mechanik"), ("budownictw", "technik-budownictwa"), ("budowlan",
+        "technik-budownictwa"), ("geodet", "technik-geodeta"), ("geodezj", "technik-geodeta"),
+        ("grafik", "technik-grafiki-i-poligrafii-cyfrowej"), ("poligrafi",
+        "technik-grafiki-i-poligrafii-cyfrowej"), ("hotelarstw", "technik-hotelarstwa"), ("hotel",
+        "technik-hotelarstwa"), ("gastronom", "technik-zywienia-i-uslug-gastronomicznych"),
+        ("zywien", "technik-zywienia-i-uslug-gastronomicznych"), ("weterynar",
+        "technik-weterynarii"), ("rolnik", "technik-rolnik"), ("rolnictw", "technik-rolnik"),
+        ("lesnik", "technik-lesnik"), ("lesnictw", "technik-lesnik"), ("fryzjer",
+        "technik-uslug-fryzjerskich"), ("kosmetycz", "technik-uslug-kosmetycznych"), ("farmaceut",
+        "technik-farmaceutyczny"), ("farmacj", "technik-farmaceutyczny"), ("masazyst",
+        "technik-masazysta"), ("optyk", "technik-optyk")].
+END FUNCTION.
+
+DEFINE FUNCTION vocationalFindTechnikLoop TAKING tokens AS List<String> GIVING Option<String>.
+    CONSIDER tokens
+        WHEN []
+            GIVE None.
+        WHEN Cons(t, rest)
+            IF elem(t, vocationalTechnikForms()) THEN
+                GIVE Some(t).
+            OTHERWISE
+                GIVE vocationalFindTechnikLoop(rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalHasVocContext TAKING tokens AS List<String> GIVING Bool.
+    GIVE arrayFold(WITH acc AS Bool AND t AS String GIVE acc OR elem(t,
+        vocationalContextTokens()) OR ((strStartsWith(t, "praktyczn") OR strStartsWith(t, "pisemn")
+        OR strStartsWith(t, "ustn") OR strStartsWith(t, "teoretyczn")) AND NOT strEndsWithTest(t,
+        "ie")), FALSE, arrayNew(tokens)).
+END FUNCTION.
+
+DEFINE FUNCTION vocationalSlugFindLoop TAKING trades AS List<VocationalTrade> AND slug AS String
+    GIVING Option<VocationalTrade>.
+    CONSIDER trades
+        WHEN []
+            GIVE None.
+        WHEN Cons(t, rest)
+            IF slug OF t IS EQUAL TO slug THEN
+                GIVE Some(t).
+            OTHERWISE
+                GIVE vocationalSlugFindLoop(rest, slug).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalSamochodTail TAKING rest AS List<String> GIVING List<String>.
+    CONSIDER rest
+        WHEN Cons(n, r)
+            IF strStartsWith(n, "samochod") THEN
+                GIVE [n].
+            OTHERWISE
+                GIVE Nil.
+            END IF.
+        WHEN []
+            GIVE Nil.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalTradeMatchedTechnik TAKING t AS String AND rest AS List<String> AND
+    technik AS Option<String> AND slug AS String GIVING (Option<VocationalTrade>, List<String>).
+    CONSIDER technik
+        WHEN Some(tech)
+            CONSIDER vocationalSlugFindLoop(vocationalTrades(), slug)
+                WHEN Some(tr)
+                    LET next BE vocationalSamochodTail(rest).
+                    GIVE (Some(tr), append([tech, t], next)).
+                WHEN None
+                    GIVE (None, Nil).
+            END CONSIDER.
+        WHEN None
+            GIVE (None, Nil).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalTradeMatchedPlain TAKING t AS String AND rest AS List<String> AND technik
+    AS Option<String> AND hasCtx AS Bool AND slug AS String AND stems AS List<(String, String)>
+    GIVING (Option<VocationalTrade>, List<String>).
+    IF elem(vocationalStemFor(slug, stems), vocationalUnambiguousStems()) OR hasCtx THEN
+        CONSIDER vocationalSlugFindLoop(vocationalTrades(), slug)
+            WHEN Some(tr)
+                GIVE (Some(tr), [t]).
+            WHEN None
+                GIVE (None, Nil).
+        END CONSIDER.
+    OTHERWISE
+        GIVE vocationalFindTradeLoop(rest, 0, technik, hasCtx, stems).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalFindTradeLoop TAKING tokens AS List<String> AND idx AS Int AND technik
+    AS Option<String> AND hasCtx AS Bool AND stems AS List<(String, String)> GIVING
+    (Option<VocationalTrade>, List<String>).
+    CONSIDER tokens
+        WHEN []
+            GIVE (None, Nil).
+        WHEN Cons(t, rest)
+            IF elem(t, vocationalTechnikForms()) THEN
+                GIVE vocationalFindTradeLoop(rest, idx PLUS 1, technik, hasCtx, stems).
+            OTHERWISE
+                CONSIDER vocationalMatchStem(t, stems)
+                    WHEN Some(slug)
+                        IF technik IS NOT EQUAL TO None THEN
+                            GIVE vocationalTradeMatchedTechnik(t, rest, technik, slug).
+                        OTHERWISE
+                            GIVE vocationalTradeMatchedPlain(t, rest, technik, hasCtx, slug, stems).
+                        END IF.
+                    WHEN None
+                        GIVE vocationalFindTradeLoop(rest, idx PLUS 1, technik, hasCtx, stems).
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalMatchStem TAKING token AS String AND stems AS List<(String, String)>
+    GIVING Option<String>.
+    CONSIDER stems
+        WHEN []
+            GIVE None.
+        WHEN Cons((stem, slug), rest)
+            IF strStartsWith(token, stem) THEN
+                GIVE Some(slug).
+            OTHERWISE
+                GIVE vocationalMatchStem(token, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalStemFor TAKING slug AS String AND stems AS List<(String, String)> GIVING
+    String.
+    CONSIDER stems
+        WHEN []
+            GIVE "".
+        WHEN Cons((stem, s), rest)
+            IF s IS EQUAL TO slug THEN
+                GIVE stem.
+            OTHERWISE
+                GIVE vocationalStemFor(slug, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalFindTrade TAKING tokens AS List<String> GIVING (Option<VocationalTrade>,
+    List<String>).
+    GIVE vocationalFindTradeLoop(tokens, 0, vocationalFindTechnikLoop(tokens),
+        vocationalHasVocContext(tokens), vocationalTradeStems()).
+END FUNCTION.
+
+DEFINE FUNCTION vocationalCategoryTokensLoop TAKING cats AS List<(String, List<String>)> AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER cats
+        WHEN []
+            GIVE acc.
+        WHEN Cons((name, syms), rest)
+            LET toks BE normalizeSearchTokens(name).
+            GIVE vocationalCategoryTokensLoop(rest, vocationalUniqueTokens(acc, toks)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalUniqueTokens TAKING acc AS List<String> AND toks AS List<String> GIVING
+    List<String>.
+    CONSIDER toks
+        WHEN []
+            GIVE acc.
+        WHEN Cons(t, rest)
+            IF strLength(t) IS GREATER THAN 1 AND NOT elem(t, acc) THEN
+                GIVE vocationalUniqueTokens(append(acc, [t]), rest).
+            OTHERWISE
+                GIVE vocationalUniqueTokens(acc, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalCategoryTokens GIVING List<String>.
+    GIVE vocationalCategoryTokensLoop(vocationalCategories(), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION vocationalTradeTokensLoop TAKING trades AS List<VocationalTrade> AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER trades
+        WHEN []
+            GIVE acc.
+        WHEN Cons(t, rest)
+            LET toks1 BE normalizeSearchTokens(title OF t).
+            LET acc2 BE vocationalUniqueTokens(acc, toks1).
+            LET acc3 BE arrayFold(WITH a AS List<String> AND alias AS String GIVE
+                vocationalUniqueTokens(a, normalizeSearchTokens(alias)), acc2,
+                arrayNew(aliases OF t)).
+            GIVE vocationalTradeTokensLoop(rest, acc3).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalTradeTokens GIVING List<String>.
+    GIVE vocationalTradeTokensLoop(vocationalTrades(), Nil).
+END FUNCTION.
+
+DEFINE FUNCTION vocationalTradeQueryStr TAKING trade AS VocationalTrade GIVING String.
+    LET toks BE normalizeSearchTokens(title OF trade).
+    GIVE arrayFold(WITH acc AS String AND t AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN t
+        OTHERWISE acc JOINED WITH " & " JOINED WITH t END IF, "", arrayNew(toks)).
+END FUNCTION.
+
+DEFINE FUNCTION vocationalSplitCodeToken TAKING token AS String GIVING Option<(String, String)>.
+    LET n BE strLength(token).
+    LET i BE vocationalCountLower(token, 0).
+    IF i IS AT LEAST 1 AND i IS AT MOST 4 AND i IS LESS THAN n THEN
+        LET digits BE strSlice(token, i, n).
+        IF all(WITH c AS String GIVE vocationalIsDigit(c), strChars(digits)) AND
+            strLength(digits) IS AT LEAST 1 AND strLength(digits) IS AT MOST 3 THEN
+            LET prefix BE strSlice(token, 0, i).
+            IF elem(prefix, vocationalQueryTokens()) THEN
+                GIVE Some((prefix, vocationalZfill2(digits))).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        OTHERWISE
+            GIVE None.
+        END IF.
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalCountLower TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+        LET n BE charCode(strSlice(s, i, i PLUS 1)).
+        IF n IS AT LEAST 97 AND n IS AT MOST 122 THEN
+            GIVE vocationalCountLower(s, i PLUS 1).
+        OTHERWISE
+            GIVE i.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalExpandCodeTokensLoop TAKING tokens AS List<String> AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER tokens
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(t, rest)
+            CONSIDER vocationalSplitCodeToken(t)
+                WHEN Some(p)
+                    CONSIDER p
+                        WHEN (prefix, suffix)
+                            GIVE vocationalExpandCodeTokensLoop(rest, Cons(suffix, Cons(prefix,
+                                acc))).
+                    END CONSIDER.
+                WHEN None
+                    GIVE vocationalExpandCodeTokensLoop(rest, Cons(t, acc)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION vocationalExpandCodeTokens TAKING tokens AS List<String> GIVING List<String>.
+    GIVE vocationalExpandCodeTokensLoop(tokens, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION strEndsWithTest TAKING s AS String AND suffix AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(suffix).
+    IF m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, n MINUS m, n) IS EQUAL TO suffix.
+    END IF.
+END FUNCTION.

@@ -114,6 +114,7 @@ Container tooling:
 - `highlight` - Elasticsearch-style highlighted fragments around prefix matches with HTML escaping and middle cropping
 - `ocr` - OCR text-layer checks for control-character garbage, shifted-font decoding, and noise-only pages
 - `analytics` - coarse section bucketing, bot detection, and pure in-memory usage counters
+- `vocational` - vocational qualification symbols/codes, trade taxonomy matching, category lookup, and glued code expansion
 
 ## Install
 
