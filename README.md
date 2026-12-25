@@ -122,6 +122,7 @@ Container tooling:
 - `metatags` - hidden deterministic command/representation tags and Jev bloom/time/tool labels
 - `ai_format` - tidy AI solver solutions: pipeline-note cleanup, bold section labels, price escaping, and plain-text maths to TeX
 - `taxonomy` - hierarchical ltree taxonomy path generation, subject topic mappings, and Polish slug labels
+- `sitemap` - static sitemap XML serialization with image entries, static pages, and sitemap indexes
 
 ## Install
 

@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// sitemap - static sitemap XML serialization with optional image entries.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. sitemap.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+DEFINE RECORD SitemapImage WITH
+    loc AS String,
+    title AS Option<String>,
+    caption AS Option<String>
+END RECORD.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION sitemapPageSize GIVING Int.
+    GIVE 40000.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapMaxQuestionPages GIVING Int.
+    GIVE 100.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapStaticPages GIVING List<String>.
+    GIVE ["/", "/browse", "/about", "/privacy", "/terms", "/legal", "/docs"].
+END FUNCTION.
+
+DEFINE FUNCTION sitemapDefaultSiteUrl GIVING String.
+    GIVE "https://matura.lol".
+END FUNCTION.
+
+DEFINE FUNCTION sitemapAbsolute TAKING siteUrl AS String AND path AS String GIVING String.
+    IF strStartsWith(path, "/") THEN
+        GIVE siteUrl JOINED WITH path.
+    OTHERWISE
+        GIVE siteUrl JOINED WITH "/" JOINED WITH path.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapEscape TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE IF c IS EQUAL TO "&" THEN acc JOINED
+        WITH "&amp;" OTHERWISE IF c IS EQUAL TO "<" THEN acc JOINED WITH "&lt;" OTHERWISE IF c IS
+        EQUAL TO ">" THEN acc JOINED WITH "&gt;" OTHERWISE IF c IS EQUAL TO "\"" THEN acc JOINED
+        WITH "&quot;" OTHERWISE IF c IS EQUAL TO "'" THEN acc JOINED WITH "&#x27;" OTHERWISE acc
+        JOINED WITH c END IF END IF END IF END IF END IF, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION sitemapImageSimple TAKING loc AS String GIVING SitemapImage.
+    GIVE SitemapImage WITH loc AS loc, title AS None, caption AS None END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapImageLookup TAKING images AS List<(String, SitemapImage)> AND loc AS String
+    GIVING Option<SitemapImage>.
+    CONSIDER images
+        WHEN []
+            GIVE None.
+        WHEN Cons((key, image), rest)
+            IF key IS EQUAL TO loc THEN
+                GIVE Some(image).
+            OTHERWISE
+                GIVE sitemapImageLookup(rest, loc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapImageXml TAKING image AS SitemapImage GIVING String.
+    LET entry BE "<image:image><image:loc>" JOINED WITH sitemapEscape(loc OF image) JOINED WITH
+        "</image:loc>".
+    CONSIDER title OF image
+        WHEN Some(title)
+            IF strLength(title) IS GREATER THAN 0 THEN
+                GIVE sitemapImageTitleCaption(entry JOINED WITH "<image:title>" JOINED WITH
+                    sitemapEscape(title) JOINED WITH "</image:title>", image).
+            OTHERWISE
+                GIVE sitemapImageTitleCaption(entry, image).
+            END IF.
+        WHEN None
+            GIVE sitemapImageTitleCaption(entry, image).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapImageTitleCaption TAKING entry AS String AND image AS SitemapImage GIVING
+    String.
+    LET withTitle BE entry.
+    CONSIDER caption OF image
+        WHEN Some(caption)
+            IF strLength(caption) IS GREATER THAN 0 THEN
+                GIVE withTitle JOINED WITH "<image:caption>" JOINED WITH sitemapEscape(caption)
+                    JOINED WITH "</image:caption></image:image>".
+            OTHERWISE
+                GIVE withTitle JOINED WITH "</image:image>".
+            END IF.
+        WHEN None
+            GIVE withTitle JOINED WITH "</image:image>".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapUrlEntriesLoop TAKING urls AS List<(String, Option<String>)> AND images
+    AS List<(String, SitemapImage)> AND siteUrl AS String AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER urls
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((loc, lastmod), rest)
+            LET absolute BE sitemapAbsolute(siteUrl, loc).
+            LET entry0 BE "<url><loc>" JOINED WITH sitemapEscape(absolute) JOINED WITH "</loc>".
+            LET entry1 BE sitemapUrlWithImage(entry0, loc, images).
+            LET entry2 BE sitemapUrlWithLastmod(entry1, lastmod).
+            LET entry3 BE entry2 JOINED WITH "<changefreq>weekly</changefreq></url>".
+            GIVE sitemapUrlEntriesLoop(rest, images, siteUrl, Cons(entry3, acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapUrlWithImage TAKING entry AS String AND loc AS String AND images AS
+    List<(String, SitemapImage)> GIVING String.
+    CONSIDER sitemapImageLookup(images, loc)
+        WHEN Some(image)
+            GIVE entry JOINED WITH sitemapImageXml(image).
+        WHEN None
+            GIVE entry.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapUrlWithLastmod TAKING entry AS String AND lastmod AS Option<String> GIVING
+    String.
+    CONSIDER lastmod
+        WHEN Some(lm)
+            IF strLength(lm) IS GREATER THAN 0 THEN
+                GIVE entry JOINED WITH "<lastmod>" JOINED WITH lm JOINED WITH "</lastmod>".
+            OTHERWISE
+                GIVE entry.
+            END IF.
+        WHEN None
+            GIVE entry.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapJoinLines TAKING lines AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND line AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN
+        line OTHERWISE acc JOINED WITH "\n" JOINED WITH line END IF, "", arrayNew(lines)).
+END FUNCTION.
+
+DEFINE FUNCTION sitemapUrlset TAKING urls AS List<(String, Option<String>)> AND images AS
+    List<(String, SitemapImage)> AND siteUrl AS String GIVING String.
+    LET imageNs BE IF length(images) IS GREATER THAN 0 THEN
+        " xmlns:image=\"http://www.google.com/schemas/sitemap-image/1.1\"" OTHERWISE "" END IF.
+    LET header BE "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"" JOINED WITH
+        imageNs JOINED WITH ">".
+    LET entries BE sitemapUrlEntriesLoop(urls, images, siteUrl, Nil).
+    GIVE sitemapJoinLines(Cons("<?xml version=\"1.0\" encoding=\"UTF-8\"?>", Cons(header,
+        append(entries, ["</urlset>"])))).
+END FUNCTION.
+
+DEFINE FUNCTION sitemapUrlsetDefault TAKING urls AS List<(String, Option<String>)> AND images AS
+    List<(String, SitemapImage)> GIVING String.
+    GIVE sitemapUrlset(urls, images, sitemapDefaultSiteUrl()).
+END FUNCTION.
+
+DEFINE FUNCTION sitemapUrlsetSimple TAKING urls AS List<(String, Option<String>)> GIVING String.
+    GIVE sitemapUrlset(urls, Nil, sitemapDefaultSiteUrl()).
+END FUNCTION.
+
+DEFINE FUNCTION sitemapQuestionPages TAKING count AS Int GIVING Int.
+    GIVE max(1, (count PLUS sitemapPageSize() MINUS 1) DIVIDED BY sitemapPageSize()).
+END FUNCTION.
+
+DEFINE FUNCTION sitemapQuestionEntries TAKING siteUrl AS String AND count AS Int AND acc AS
+    List<String> GIVING List<String>.
+    IF count IS LESS THAN 1 THEN
+        GIVE acc.
+    OTHERWISE
+        LET url BE siteUrl JOINED WITH "/sitemap-questions-" JOINED WITH intToStr(count) JOINED
+            WITH ".xml".
+        LET line BE "<sitemap><loc>" JOINED WITH sitemapEscape(url) JOINED WITH "</loc></sitemap>".
+        GIVE sitemapQuestionEntries(siteUrl, count MINUS 1, Cons(line, acc)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION sitemapIndexXml TAKING siteUrl AS String AND pagesCount AS Int GIVING String.
+    LET fixed BE ["<sitemap><loc>" JOINED WITH sitemapEscape(siteUrl JOINED WITH
+        "/sitemap-papers.xml") JOINED WITH "</loc></sitemap>", "<sitemap><loc>" JOINED WITH
+        sitemapEscape(siteUrl JOINED WITH "/sitemap-topics.xml") JOINED WITH "</loc></sitemap>",
+        "<sitemap><loc>" JOINED WITH sitemapEscape(siteUrl JOINED WITH "/sitemap-zawody.xml")
+        JOINED WITH "</loc></sitemap>"].
+    LET questionLines BE sitemapQuestionEntries(siteUrl, pagesCount, Nil).
+    LET body BE append(fixed, questionLines).
+    GIVE sitemapJoinLines(Cons("<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        Cons("<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">", append(body,
+        ["</sitemapindex>"])))).
+END FUNCTION.
+
+DEFINE FUNCTION sitemapIndexXmlDefault TAKING pagesCount AS Int GIVING String.
+    GIVE sitemapIndexXml(sitemapDefaultSiteUrl(), pagesCount).
+END FUNCTION.
