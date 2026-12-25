@@ -1,0 +1,706 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// markdown - safe minimal Markdown renderer with local images, links, and math.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. markdown.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION mdFindSub TAKING s AS String AND needle AS String AND i AS Int GIVING Int.
+    IF strLength(needle) IS EQUAL TO 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF i PLUS strLength(needle) IS GREATER THAN strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS strLength(needle)) IS EQUAL TO needle THEN
+        GIVE i.
+    OTHERWISE
+        GIVE mdFindSub(s, needle, i PLUS 1).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdFindCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    GIVE mdFindSub(s, ch, i).
+END FUNCTION.
+
+DEFINE FUNCTION mdStartsWithAt TAKING s AS String AND i AS Int AND prefix AS String GIVING Bool.
+    IF i IS LESS THAN 0 OR i PLUS strLength(prefix) IS GREATER THAN strLength(s) THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, i, i PLUS strLength(prefix)) IS EQUAL TO prefix.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdReplaceAllLoop TAKING s AS String AND needle AS String AND repl AS String AND
+    start AS Int AND acc AS String GIVING String.
+    LET idx BE mdFindSub(s, needle, start).
+    IF idx IS LESS THAN 0 THEN
+        GIVE acc JOINED WITH strSlice(s, start, strLength(s)).
+    OTHERWISE
+        GIVE mdReplaceAllLoop(s, needle, repl, idx PLUS strLength(needle), acc JOINED WITH
+            strSlice(s, start, idx) JOINED WITH repl).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdReplaceAll TAKING s AS String AND needle AS String AND repl AS String GIVING
+    String.
+    GIVE mdReplaceAllLoop(s, needle, repl, 0, "").
+END FUNCTION.
+
+DEFINE FUNCTION mdEscapeLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "&" THEN
+                GIVE mdEscapeLoop(rest, acc JOINED WITH "&amp;").
+            OTHERWISE
+            IF c IS EQUAL TO "<" THEN
+                GIVE mdEscapeLoop(rest, acc JOINED WITH "&lt;").
+            OTHERWISE
+            IF c IS EQUAL TO ">" THEN
+                GIVE mdEscapeLoop(rest, acc JOINED WITH "&gt;").
+            OTHERWISE
+            IF c IS EQUAL TO "\"" THEN
+                GIVE mdEscapeLoop(rest, acc JOINED WITH "&quot;").
+            OTHERWISE
+                GIVE mdEscapeLoop(rest, acc JOINED WITH c).
+            END IF.
+            END IF.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mdEscape TAKING s AS String GIVING String.
+    GIVE mdEscapeLoop(strChars(s), "").
+END FUNCTION.
+
+DEFINE FUNCTION mdUrlStopLoop TAKING s AS String AND i AS Int GIVING Bool.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF c IS EQUAL TO ")" OR c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE TRUE.
+        OTHERWISE
+            GIVE mdUrlStopLoop(s, i PLUS 1).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdUrlStop TAKING s AS String GIVING Bool.
+    GIVE mdUrlStopLoop(s, 0).
+END FUNCTION.
+
+DEFINE FUNCTION mdValidImageSrc TAKING src AS String GIVING Bool.
+    IF NOT strStartsWith(src, "/img/") OR strContains(src, "..") THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE mdImageChar(c), strChars(src)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdImageChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n
+        IS AT LEAST 97 AND n IS AT MOST 122) OR c IS EQUAL TO "." OR c IS EQUAL TO "_" OR c IS
+        EQUAL TO "-" OR c IS EQUAL TO "/".
+END FUNCTION.
+
+DEFINE FUNCTION mdImageTag TAKING alt AS String AND src AS String GIVING String.
+    IF NOT mdValidImageSrc(src) THEN
+        GIVE alt.
+    OTHERWISE
+        GIVE "<img src=\"" JOINED WITH src JOINED WITH "\" alt=\"" JOINED WITH alt JOINED WITH
+            "\" loading=\"lazy\" decoding=\"async\">".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdReplaceImagesLoop TAKING s AS String AND i AS Int AND acc AS String GIVING
+    String.
+    LET start BE mdFindSub(s, "![", i).
+    IF start IS LESS THAN 0 THEN
+        GIVE acc JOINED WITH strSlice(s, i, strLength(s)).
+    OTHERWISE
+        LET close BE mdFindCharFrom(s, "]", start PLUS 2).
+        IF close IS LESS THAN 0 THEN
+            GIVE acc JOINED WITH strSlice(s, i, strLength(s)).
+        OTHERWISE
+        IF close PLUS 1 IS AT LEAST strLength(s) OR strSlice(s, close PLUS 1, close PLUS 2) IS NOT
+            EQUAL TO "(" THEN
+            GIVE mdReplaceImagesLoop(s, close PLUS 1, acc JOINED WITH strSlice(s, i, close PLUS 1)).
+        OTHERWISE
+            LET end BE mdFindCharFrom(s, ")", close PLUS 2).
+            LET src BE IF end IS LESS THAN 0 THEN "" OTHERWISE strSlice(s, close PLUS 2, end) END
+                IF.
+            IF strLength(src) IS EQUAL TO 0 OR mdUrlStop(src) THEN
+                GIVE mdReplaceImagesLoop(s, close PLUS 1, acc JOINED WITH strSlice(s, i, close PLUS
+                    1)).
+            OTHERWISE
+                LET alt BE strSlice(s, start PLUS 2, close).
+                GIVE mdReplaceImagesLoop(s, end PLUS 1, acc JOINED WITH strSlice(s, i, start) JOINED
+                    WITH mdImageTag(alt, src)).
+            END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdReplaceImages TAKING s AS String GIVING String.
+    GIVE mdReplaceImagesLoop(s, 0, "").
+END FUNCTION.
+
+DEFINE FUNCTION mdSafeUrl TAKING url AS String GIVING Bool.
+    GIVE strStartsWith(url, "http://") OR strStartsWith(url, "https://") OR strStartsWith(url,
+        "mailto:") OR strStartsWith(url, "/") OR strStartsWith(url, "#").
+END FUNCTION.
+
+DEFINE FUNCTION mdLinkTag TAKING label AS String AND url AS String GIVING String.
+    IF NOT mdSafeUrl(url) THEN
+        GIVE label.
+    OTHERWISE
+        LET head BE "<a href=\"" JOINED WITH mdEscape(url) JOINED WITH
+            "\" rel=\"noopener\" target=\"_blank\">".
+        GIVE head JOINED WITH label JOINED WITH "</a>".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdReplaceLinksLoop TAKING s AS String AND i AS Int AND acc AS String GIVING String.
+    LET start BE mdFindCharFrom(s, "[", i).
+    IF start IS LESS THAN 0 THEN
+        GIVE acc JOINED WITH strSlice(s, i, strLength(s)).
+    OTHERWISE
+        LET close BE mdFindCharFrom(s, "]", start PLUS 1).
+        IF close IS LESS THAN 0 THEN
+            GIVE acc JOINED WITH strSlice(s, i, strLength(s)).
+        OTHERWISE
+        IF close PLUS 1 IS AT LEAST strLength(s) OR strSlice(s, close PLUS 1, close PLUS 2) IS NOT
+            EQUAL TO "(" THEN
+            GIVE mdReplaceLinksLoop(s, close PLUS 1, acc JOINED WITH strSlice(s, i, close PLUS 1)).
+        OTHERWISE
+            LET end BE mdFindCharFrom(s, ")", close PLUS 2).
+            LET url BE IF end IS LESS THAN 0 THEN "" OTHERWISE strSlice(s, close PLUS 2, end) END
+                IF.
+            LET label BE strSlice(s, start PLUS 1, close).
+            IF strLength(label) IS EQUAL TO 0 OR strLength(url) IS EQUAL TO 0 OR mdUrlStop(url) THEN
+                GIVE mdReplaceLinksLoop(s, close PLUS 1, acc JOINED WITH strSlice(s, i, close PLUS
+                    1)).
+            OTHERWISE
+                GIVE mdReplaceLinksLoop(s, end PLUS 1, acc JOINED WITH strSlice(s, i, start) JOINED
+                    WITH mdLinkTag(label, url)).
+            END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdReplaceLinks TAKING s AS String GIVING String.
+    GIVE mdReplaceLinksLoop(s, 0, "").
+END FUNCTION.
+
+DEFINE FUNCTION mdReplaceDelimited TAKING s AS String AND openDelim AS String AND closeDelim AS
+    String AND openTag AS String AND closeTag AS String GIVING String.
+    LET start BE mdFindSub(s, openDelim, 0).
+    IF start IS LESS THAN 0 THEN
+        GIVE s.
+    OTHERWISE
+        LET bodyStart BE start PLUS strLength(openDelim).
+        LET close BE mdFindSub(s, closeDelim, bodyStart).
+        IF close IS LESS THAN 0 THEN
+            GIVE s.
+        OTHERWISE
+            LET body BE strSlice(s, bodyStart, close).
+            GIVE strSlice(s, 0, start) JOINED WITH openTag JOINED WITH body JOINED WITH closeTag
+                JOINED WITH mdReplaceDelimited(strSlice(s, close PLUS strLength(closeDelim),
+                strLength(s)), openDelim, closeDelim, openTag, closeTag).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdInline TAKING s AS String GIVING String.
+    LET t0 BE mdEscape(s).
+    LET t1 BE mdReplaceImages(t0).
+    LET t2 BE mdReplaceLinks(t1).
+    LET t3 BE mdReplaceDelimited(t2, "`", "`", "<code>", "</code>").
+    LET t4 BE mdReplaceDelimited(t3, "**", "**", "<strong>", "</strong>").
+    LET t5 BE mdReplaceDelimited(t4, "__", "__", "<strong>", "</strong>").
+    LET t6 BE mdReplaceDelimited(t5, "*", "*", "<em>", "</em>").
+    GIVE mdReplaceDelimited(t6, "_", "_", "<em>", "</em>").
+END FUNCTION.
+
+DEFINE FUNCTION mdBalancedBraces TAKING tex AS String GIVING Bool.
+    GIVE mdBraceLoop(strChars(tex), 0).
+END FUNCTION.
+
+DEFINE FUNCTION mdBraceLoop TAKING cs AS List<String> AND depth AS Int GIVING Bool.
+    CONSIDER cs
+        WHEN []
+            GIVE depth IS EQUAL TO 0.
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "{" THEN
+                GIVE mdBraceLoop(rest, depth PLUS 1).
+            OTHERWISE
+            IF c IS EQUAL TO "}" THEN
+                IF depth IS EQUAL TO 0 THEN
+                    GIVE FALSE.
+                OTHERWISE
+                    GIVE mdBraceLoop(rest, depth MINUS 1).
+                END IF.
+            OTHERWISE
+                GIVE mdBraceLoop(rest, depth).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mdMathHtml TAKING tex AS String GIVING String.
+    IF mdBalancedBraces(tex) THEN
+        GIVE "<math><mrow>" JOINED WITH mdEscape(tex) JOINED WITH "</mrow></math>".
+    OTHERWISE
+        GIVE "<code class=\"math-raw\">" JOINED WITH mdEscape(tex) JOINED WITH "</code>".
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdHasNewlineBefore TAKING s AS String AND start AS Int AND end AS Int GIVING Bool.
+    LET nl BE mdFindSub(s, "\n", start).
+    GIVE nl IS AT LEAST 0 AND nl IS LESS THAN end.
+END FUNCTION.
+
+DEFINE FUNCTION mdTokenOpen TAKING n AS Int GIVING String.
+    GIVE charFromCode(1) JOINED WITH "M" JOINED WITH intToStr(n) JOINED WITH charFromCode(1).
+END FUNCTION.
+
+DEFINE FUNCTION mdProtectMathLoop TAKING s AS String AND i AS Int AND acc AS String AND reps AS
+    List<(String, String)> AND next AS Int GIVING (String, List<(String, String)>).
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE (acc, reps).
+    OTHERWISE
+        LET c BE strSlice(s, i, i PLUS 1).
+        IF mdStartsWithAt(s, i, "$$") THEN
+            LET close BE mdFindSub(s, "$$", i PLUS 2).
+            IF close IS GREATER THAN i PLUS 2 THEN
+                LET tex BE strSlice(s, i PLUS 2, close).
+                LET tok BE mdTokenOpen(next).
+                GIVE mdProtectMathLoop(s, close PLUS 2, acc JOINED WITH tok, Cons((tok,
+                    mdMathHtml(tex)), reps), next PLUS 1).
+            OTHERWISE
+                GIVE mdProtectMathLoop(s, i PLUS 1, acc JOINED WITH c, reps, next).
+            END IF.
+        OTHERWISE
+        IF mdStartsWithAt(s, i, "\\(") OR mdStartsWithAt(s, i, "\\[") THEN
+            LET disp BE strSlice(s, i PLUS 1, i PLUS 2) IS EQUAL TO "[".
+            LET closer BE IF disp THEN "\\]" OTHERWISE "\\)" END IF.
+            LET close BE mdFindSub(s, closer, i PLUS 2).
+            IF close IS GREATER THAN i PLUS 2 THEN
+                LET tex BE strSlice(s, i PLUS 2, close).
+                LET tok BE mdTokenOpen(next).
+                GIVE mdProtectMathLoop(s, close PLUS 2, acc JOINED WITH tok, Cons((tok,
+                    mdMathHtml(tex)), reps), next PLUS 1).
+            OTHERWISE
+                GIVE mdProtectMathLoop(s, i PLUS 1, acc JOINED WITH c, reps, next).
+            END IF.
+        OTHERWISE
+        IF c IS EQUAL TO "$" THEN
+            LET close BE mdFindSub(s, "$", i PLUS 1).
+            IF close IS GREATER THAN i PLUS 1 AND NOT mdHasNewlineBefore(s, i PLUS 1, close) THEN
+                LET tex BE strSlice(s, i PLUS 1, close).
+                LET tok BE mdTokenOpen(next).
+                GIVE mdProtectMathLoop(s, close PLUS 1, acc JOINED WITH tok, Cons((tok,
+                    mdMathHtml(tex)), reps), next PLUS 1).
+            OTHERWISE
+                GIVE mdProtectMathLoop(s, i PLUS 1, acc JOINED WITH c, reps, next).
+            END IF.
+        OTHERWISE
+            GIVE mdProtectMathLoop(s, i PLUS 1, acc JOINED WITH c, reps, next).
+        END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdProtectMath TAKING s AS String GIVING (String, List<(String, String)>).
+    GIVE mdProtectMathLoop(s, 0, "", Nil, 0).
+END FUNCTION.
+
+DEFINE FUNCTION mdProtectCodeLines TAKING lines AS List<String> AND inCode AS Bool AND lang AS
+    String AND body AS List<String> AND out AS List<String> AND blocks AS List<(String, String)>
+    AND next AS Int GIVING (List<String>, List<(String, String)>).
+    CONSIDER lines
+        WHEN []
+            GIVE (reverse(out), reverse(blocks)).
+        WHEN Cons(line, rest)
+            IF inCode THEN
+                IF strLength(line) IS AT LEAST 3 AND strSlice(line, 0, 3) IS EQUAL TO "```" THEN
+                    LET bodyText BE arrayFold(WITH acc AS String AND l AS String GIVE IF
+                        strLength(acc) IS EQUAL TO 0 THEN l OTHERWISE acc JOINED WITH "\n" JOINED
+                        WITH l END IF, "", arrayNew(reverse(body))).
+                    LET tok BE charFromCode(2) JOINED WITH "C" JOINED WITH intToStr(next) JOINED
+                        WITH charFromCode(2).
+                    LET cls BE IF strLength(lang) IS GREATER THAN 0 THEN " class=\"language-"
+                        JOINED WITH mdEscape(lang) JOINED WITH "\"" OTHERWISE "" END IF.
+                    LET html BE "<pre><code" JOINED WITH cls JOINED WITH ">" JOINED WITH mdEscape(
+                        bodyText) JOINED WITH "</code></pre>".
+                    GIVE mdProtectCodeLines(rest, FALSE, "", Nil, Cons(tok, out), Cons((tok, html),
+                        blocks), next PLUS 1).
+                OTHERWISE
+                    GIVE mdProtectCodeLines(rest, TRUE, lang, Cons(line, body), out, blocks, next).
+                END IF.
+            OTHERWISE
+                IF strLength(line) IS AT LEAST 3 AND strSlice(line, 0, 3) IS EQUAL TO "```" THEN
+                    LET lang BE strSlice(line, 3, strLength(line)).
+                    GIVE mdProtectCodeLines(rest, TRUE, lang, Nil, out, blocks, next).
+                OTHERWISE
+                    GIVE mdProtectCodeLines(rest, FALSE, "", Nil, Cons(line, out), blocks, next).
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mdLinesToText TAKING lines AS List<String> GIVING String.
+    GIVE arrayFold(WITH acc AS String AND l AS String GIVE IF strLength(acc) IS EQUAL TO 0 THEN l
+        OTHERWISE acc JOINED WITH "\n" JOINED WITH l END IF, "", arrayNew(lines)).
+END FUNCTION.
+
+DEFINE FUNCTION mdTrim TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c0 BE strSlice(s, 0, 1).
+        LET cl BE strSlice(s, n MINUS 1, n).
+        IF c0 IS EQUAL TO " " OR c0 IS EQUAL TO "\t" THEN
+            GIVE mdTrim(strSlice(s, 1, n)).
+        OTHERWISE
+        IF cl IS EQUAL TO " " OR cl IS EQUAL TO "\t" THEN
+            GIVE mdTrim(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdHeadingLevel TAKING line AS String GIVING Int.
+    LET i BE mdCountHashes(line, 0).
+    IF i IS AT LEAST 1 AND i IS AT MOST 6 AND mdStartsWithAt(line, i, " ") THEN
+        GIVE min(i PLUS 2, 6).
+    OTHERWISE
+        GIVE 0.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdCountHashes TAKING line AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(line) OR strSlice(line, i, i PLUS 1) IS NOT EQUAL TO "#" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE mdCountHashes(line, i PLUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdIsUlLine TAKING line AS String GIVING Bool.
+    LET t BE mdTrim(line).
+    IF strLength(t) IS AT LEAST 2 AND (strSlice(t, 0, 1) IS EQUAL TO "-" OR strSlice(t, 0, 1) IS
+        EQUAL TO "*" OR strSlice(t, 0, 1) IS EQUAL TO "+") AND strSlice(t, 1, 2) IS EQUAL TO " "
+        THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdUlBody TAKING line AS String GIVING String.
+    GIVE mdTrim(strSlice(mdTrim(line), 2, strLength(mdTrim(line)))).
+END FUNCTION.
+
+DEFINE FUNCTION mdIsTableSep TAKING line AS String GIVING Bool.
+    LET t BE mdTrim(line).
+    IF NOT strContains(t, "-") THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE c IS EQUAL TO "-" OR c IS EQUAL TO "|" OR c IS EQUAL TO ":"
+            OR c IS EQUAL TO " ", strChars(t)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdSplitCellsLoop TAKING s AS String AND start AS Int AND i AS Int AND acc AS
+    List<String> GIVING List<String>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE reverse(Cons(mdTrim(strSlice(s, start, strLength(s))), acc)).
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "|" THEN
+        GIVE mdSplitCellsLoop(s, i PLUS 1, i PLUS 1, Cons(mdTrim(strSlice(s, start, i)), acc)).
+    OTHERWISE
+        GIVE mdSplitCellsLoop(s, start, i PLUS 1, acc).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdSplitCells TAKING line AS String GIVING List<String>.
+    LET t BE mdTrim(line).
+    LET t2 BE IF strStartsWith(t, "|") THEN strSlice(t, 1, strLength(t)) OTHERWISE t END IF.
+    GIVE mdSplitCellsLoop(t2, 0, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION mdTableRowsLoop TAKING lines AS List<String> AND acc AS List<String> GIVING
+    (List<String>, List<String>).
+    CONSIDER lines
+        WHEN []
+            GIVE (reverse(acc), Nil).
+        WHEN Cons(l, rest)
+            IF strContains(l, "|") AND strLength(mdTrim(l)) IS GREATER THAN 0 THEN
+                GIVE mdTableRowsLoop(rest, Cons(l, acc)).
+            OTHERWISE
+                GIVE (reverse(acc), lines).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mdCellsHtml TAKING cells AS List<String> AND tag AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH "<" JOINED WITH tag
+        JOINED WITH ">" JOINED WITH mdInline(c) JOINED WITH "</" JOINED WITH tag JOINED WITH ">",
+        "", arrayNew(cells)).
+END FUNCTION.
+
+DEFINE FUNCTION mdTableRowHtml TAKING row AS String GIVING String.
+    GIVE "<tr>" JOINED WITH mdCellsHtml(mdSplitCells(row), "td") JOINED WITH "</tr>".
+END FUNCTION.
+
+DEFINE FUNCTION mdRenderTable TAKING rows AS List<String> GIVING String.
+    CONSIDER rows
+        WHEN Cons(h, Cons(sep, body))
+            LET head BE "<thead><tr>" JOINED WITH mdCellsHtml(mdSplitCells(h), "th") JOINED WITH
+                "</tr></thead>".
+            LET bodyHtml BE arrayFold(WITH acc AS String AND r AS String GIVE acc JOINED WITH
+                mdTableRowHtml(r), "", arrayNew(body)).
+            GIVE "<table>" JOINED WITH head JOINED WITH "<tbody>" JOINED WITH bodyHtml JOINED WITH
+                "</tbody></table>".
+        WHEN ANY
+            GIVE "".
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mdStartsWithBlock TAKING line AS String GIVING Bool.
+    LET t BE mdTrim(line).
+    IF strLength(t) IS EQUAL TO 0 THEN
+        GIVE TRUE.
+    OTHERWISE
+    IF mdHeadingLevel(line) IS GREATER THAN 0 OR mdIsUlLine(line) OR strStartsWith(t, ">") THEN
+        GIVE TRUE.
+    OTHERWISE
+    IF mdIsOlLine(t) OR t IS EQUAL TO "---" OR t IS EQUAL TO "***" OR t IS EQUAL TO "___" THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE strStartsWith(t, charFromCode(1)) OR strStartsWith(t, charFromCode(2)).
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdIsOlLine TAKING t AS String GIVING Bool.
+    IF strLength(t) IS AT LEAST 3 AND charCode(strSlice(t, 0, 1)) IS AT LEAST 48 AND charCode(
+        strSlice(t, 0, 1)) IS AT MOST 57 AND (strSlice(t, 1, 2) IS EQUAL TO "." OR strSlice(t, 1, 2)
+        IS EQUAL TO ")") AND strSlice(t, 2, 3) IS EQUAL TO " " THEN
+        GIVE TRUE.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdOlBody TAKING line AS String GIVING String.
+    LET t BE mdTrim(line).
+    GIVE mdTrim(strSlice(t, 3, strLength(t))).
+END FUNCTION.
+
+DEFINE FUNCTION mdCollectWhile TAKING lines AS List<String> AND predType AS String AND acc AS
+    List<String> GIVING (List<String>, List<String>).
+    CONSIDER lines
+        WHEN []
+            GIVE (reverse(acc), Nil).
+        WHEN Cons(l, rest)
+            LET ok BE IF predType IS EQUAL TO "ul" THEN mdIsUlLine(l) OTHERWISE IF predType IS EQUAL
+                TO "ol" THEN mdIsOlLine(mdTrim(l)) OTHERWISE strStartsWith(mdTrim(l), ">") END IF
+                END IF.
+            IF ok THEN
+                GIVE mdCollectWhile(rest, predType, Cons(l, acc)).
+            OTHERWISE
+                GIVE (reverse(acc), lines).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mdRenderList TAKING lines AS List<String> AND predType AS String GIVING String.
+    LET tag BE IF predType IS EQUAL TO "ul" THEN "ul" OTHERWISE "ol" END IF.
+    LET items BE map(WITH l AS String GIVE IF predType IS EQUAL TO "ul" THEN mdUlBody(l) OTHERWISE
+        mdOlBody(l) END IF, lines).
+    GIVE "<" JOINED WITH tag JOINED WITH ">" JOINED WITH arrayFold(WITH acc AS String AND i AS
+        String GIVE acc JOINED WITH "<li>" JOINED WITH mdInline(i) JOINED WITH "</li>", "",
+        arrayNew(items)) JOINED WITH "</" JOINED WITH tag JOINED WITH ">".
+END FUNCTION.
+
+DEFINE FUNCTION mdRenderQuote TAKING lines AS List<String> GIVING String.
+    LET parts BE map(WITH l AS String GIVE mdTrim(strSlice(mdTrim(l), 1, strLength(mdTrim(l)))),
+        lines).
+    LET body BE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS EQUAL TO 0
+        THEN mdInline(p) OTHERWISE acc JOINED WITH "<br>" JOINED WITH mdInline(p) END IF, "",
+        arrayNew(parts)).
+    GIVE "<blockquote>" JOINED WITH body JOINED WITH "</blockquote>".
+END FUNCTION.
+
+DEFINE FUNCTION mdSpecialBlock TAKING line AS String GIVING Option<String>.
+    LET t BE mdTrim(line).
+    IF t IS EQUAL TO "---" OR t IS EQUAL TO "***" OR t IS EQUAL TO "___" THEN
+        GIVE Some("<hr>").
+    OTHERWISE
+    IF strStartsWith(t, charFromCode(2)) THEN
+        GIVE Some(t).
+    OTHERWISE
+    IF strStartsWith(t, charFromCode(1)) THEN
+        GIVE Some("<div class=\"math-block\">" JOINED WITH t JOINED WITH "</div>").
+    OTHERWISE
+        GIVE None.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdRenderBlocksLoop TAKING lines AS List<String> AND out AS List<String> GIVING
+    List<String>.
+    CONSIDER lines
+        WHEN []
+            GIVE reverse(out).
+        WHEN Cons(line, rest)
+            IF strLength(mdTrim(line)) IS EQUAL TO 0 THEN
+                GIVE mdRenderBlocksLoop(rest, out).
+            OTHERWISE
+                CONSIDER mdSpecialBlock(line)
+                    WHEN Some(h)
+                        GIVE mdRenderBlocksLoop(rest, Cons(h, out)).
+                    WHEN None
+                        IF strContains(line, "|") AND rest IS NOT EQUAL TO Nil THEN
+                            CONSIDER rest
+                                WHEN Cons(nextLine, rest2)
+                                    IF mdIsTableSep(nextLine) THEN
+                                        CONSIDER mdTableRowsLoop(lines, Nil)
+                                            WHEN (rows, after)
+                                                GIVE mdRenderBlocksLoop(after, Cons(mdRenderTable(
+                                                    rows), out)).
+                                        END CONSIDER.
+                                    OTHERWISE
+                                        GIVE mdRenderLine(line, rest, out).
+                                    END IF.
+                                WHEN []
+                                    GIVE mdRenderLine(line, rest, out).
+                            END CONSIDER.
+                        OTHERWISE
+                            GIVE mdRenderLine(line, rest, out).
+                        END IF.
+                END CONSIDER.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mdRenderLine TAKING line AS String AND rest AS List<String> AND out AS List<String>
+    GIVING List<String>.
+    LET h BE mdHeadingLevel(line).
+    IF h IS GREATER THAN 0 THEN
+        LET text BE mdTrim(strSlice(line, h MINUS 2, strLength(line))).
+        GIVE mdRenderBlocksLoop(rest, Cons("<h" JOINED WITH intToStr(h) JOINED WITH ">" JOINED WITH
+            mdInline(text) JOINED WITH "</h" JOINED WITH intToStr(h) JOINED WITH ">", out)).
+    OTHERWISE
+    IF mdIsUlLine(line) THEN
+        CONSIDER mdCollectWhile(Cons(line, rest), "ul", Nil)
+            WHEN (items, after)
+                GIVE mdRenderBlocksLoop(after, Cons(mdRenderList(items, "ul"), out)).
+        END CONSIDER.
+    OTHERWISE
+    IF mdIsOlLine(mdTrim(line)) THEN
+        CONSIDER mdCollectWhile(Cons(line, rest), "ol", Nil)
+            WHEN (items, after)
+                GIVE mdRenderBlocksLoop(after, Cons(mdRenderList(items, "ol"), out)).
+        END CONSIDER.
+    OTHERWISE
+    IF strStartsWith(mdTrim(line), ">") THEN
+        CONSIDER mdCollectWhile(Cons(line, rest), "quote", Nil)
+            WHEN (items, after)
+                GIVE mdRenderBlocksLoop(after, Cons(mdRenderQuote(items), out)).
+        END CONSIDER.
+    OTHERWISE
+        CONSIDER mdCollectParagraph(Cons(line, rest), Nil)
+            WHEN (para, after)
+                LET body BE arrayFold(WITH acc AS String AND p AS String GIVE IF strLength(acc) IS
+                    EQUAL TO 0 THEN mdInline(p) OTHERWISE acc JOINED WITH "<br>" JOINED WITH
+                    mdInline(p) END IF, "", arrayNew(para)).
+                GIVE mdRenderBlocksLoop(after, Cons("<p>" JOINED WITH body JOINED WITH "</p>",
+                    out)).
+        END CONSIDER.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mdCollectParagraph TAKING lines AS List<String> AND acc AS List<String> GIVING
+    (List<String>, List<String>).
+    CONSIDER lines
+        WHEN []
+            GIVE (reverse(acc), Nil).
+        WHEN Cons(l, rest)
+            IF strLength(mdTrim(l)) IS EQUAL TO 0 OR mdStartsWithBlock(l) THEN
+                GIVE (reverse(acc), lines).
+            OTHERWISE
+                GIVE mdCollectParagraph(rest, Cons(mdTrim(l), acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mdApplyReplacements TAKING text AS String AND reps AS List<(String, String)> GIVING
+    String.
+    CONSIDER reps
+        WHEN []
+            GIVE text.
+        WHEN Cons((tok, html), rest)
+            GIVE mdApplyReplacements(mdReplaceAll(text, tok, html), rest).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION mdNormalizeNewlinesLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "\r" THEN
+                GIVE mdNormalizeNewlinesLoop(rest, acc JOINED WITH "\n").
+            OTHERWISE
+                GIVE mdNormalizeNewlinesLoop(rest, acc JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION markdownRender TAKING text AS String GIVING String.
+    IF strLength(text) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET norm BE mdNormalizeNewlinesLoop(strChars(text), "").
+        LET norm2 BE mdReplaceAll(norm, "\r\n", "\n").
+        CONSIDER mdProtectCodeLines(splitLines(norm2), FALSE, "", Nil, Nil, Nil, 0)
+            WHEN (codeLines, codeReps)
+                LET protected BE mdLinesToText(codeLines).
+                CONSIDER mdProtectMath(protected)
+                    WHEN (mathText, mathReps)
+                        LET blocks BE mdRenderBlocksLoop(splitLines(mathText), Nil).
+                        LET joined BE mdLinesToText(blocks).
+                        LET withMath BE mdApplyReplacements(joined, mathReps).
+                        GIVE mdApplyReplacements(withMath, codeReps).
+                END CONSIDER.
+        END CONSIDER.
+    END IF.
+END FUNCTION.

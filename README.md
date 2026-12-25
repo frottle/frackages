@@ -108,6 +108,7 @@ Container tooling:
 - `query_syntax` - SearXNG-style bang, quoted phrase, exclusion, lucky, and bang suggestion parsing
 - `rerank` - explainable local reranker with base/coverage/anchor/meta/phrase/length/quality/excerpt feature contributions
 - `similar` - TF-IDF cosine question similarity with unigram/bigram vectors, paper-copy filtering, and greedy diversity
+- `markdown` - safe minimal Markdown renderer with headings, emphasis, code fences, lists, tables, blockquotes, local images, safe links, and math blocks
 
 ## Install
 

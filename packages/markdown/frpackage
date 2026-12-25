@@ -1,0 +1,5 @@
+name: markdown
+license: AGPL-3.0-or-later
+entry: markdown.fr
+sources: markdown.fr
+description: safe minimal Markdown renderer with local images, links, code fences, tables, lists, and math blocks
