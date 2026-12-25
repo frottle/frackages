@@ -125,3 +125,4 @@ copied from them:
 - taxonomy: port of matura.lol/search_matugen hierarchical ltree taxonomy and slugify rules (AGPL-3.0-or-later)
 - sitemap: port of matura.lol/search_matugen sitemap XML urlset and index rules (AGPL-3.0-or-later)
 - dedup: port of matura.lol/search_matugen duplicate paper detection rules (AGPL-3.0-or-later)
+- front: port of matura.lol/search_matugen front-proxy rate-limit and cache-policy constants (AGPL-3.0-or-later)

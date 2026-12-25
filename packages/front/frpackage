@@ -1,0 +1,5 @@
+name: front
+license: AGPL-3.0-or-later
+entry: front.fr
+sources: front.fr
+description: front-proxy rate-limit, cache-policy, and response constants

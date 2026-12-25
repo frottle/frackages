@@ -124,6 +124,7 @@ Container tooling:
 - `taxonomy` - hierarchical ltree taxonomy path generation, subject topic mappings, and Polish slug labels
 - `sitemap` - static sitemap XML serialization with image entries, static pages, and sitemap indexes
 - `dedup` - duplicate paper detection from shared normalized question-text hashes with containment, variant, and vocational-bank guards
+- `front` - front-proxy rate-limit rules, no-cache prefixes, endpoints, and response constants
 
 ## Install
 

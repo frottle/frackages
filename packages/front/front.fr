@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// front - front-proxy rate-limit, cache-policy, and response constants.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. front.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION frontRateRules GIVING List<(String, Int, Int)>.
+    GIVE [("/api/topic-suggestion", 20, 60), ("/api/search", 90, 60), ("/mcp", 60, 60),
+        ("/source", 240, 60), ("/api", 400, 60)].
+END FUNCTION.
+
+DEFINE FUNCTION frontNoCachePrefixes GIVING List<String>.
+    GIVE ["/_mojo_gate", "/question/", "/mcp", "/source", "/pdf", "/api/topic-suggestion"].
+END FUNCTION.
+
+DEFINE FUNCTION frontAnalyticsEndpoint GIVING String.
+    GIVE "/_mojo_gate/analytics".
+END FUNCTION.
+
+DEFINE FUNCTION frontPurgeEndpoint GIVING String.
+    GIVE "/_mojo_gate/purge".
+END FUNCTION.
+
+DEFINE FUNCTION frontHealthPath GIVING String.
+    GIVE "/api/health".
+END FUNCTION.
+
+DEFINE FUNCTION frontServerHeader GIVING String.
+    GIVE "uvicorn".
+END FUNCTION.
+
+DEFINE FUNCTION frontRateLimitMsg GIVING String.
+    LET quote BE charFromCode(34).
+    LET lbrace BE charFromCode(123).
+    LET rbrace BE charFromCode(125).
+    LET zada BE charFromCode(380) JOINED WITH charFromCode(261) JOINED WITH "da" JOINED WITH
+        charFromCode(324).
+    GIVE lbrace JOINED WITH quote JOINED WITH "detail" JOINED WITH quote JOINED WITH ":" JOINED
+        WITH quote JOINED WITH "zbyt wiele " JOINED WITH zada JOINED WITH quote JOINED WITH ","
+        JOINED WITH quote JOINED WITH "retry_after" JOINED WITH quote JOINED WITH ":" JOINED
+        WITH lbrace JOINED WITH "retry" JOINED WITH rbrace JOINED WITH rbrace.
+END FUNCTION.
+
+DEFINE FUNCTION frontMatchRateRuleLoop TAKING path AS String AND rules AS
+    List<(String, Int, Int)> GIVING Option<(Int, Int)>.
+    CONSIDER rules
+        WHEN []
+            GIVE None.
+        WHEN Cons((prefix, limit, window), rest)
+            IF strStartsWith(path, prefix) THEN
+                GIVE Some((limit, window)).
+            OTHERWISE
+                GIVE frontMatchRateRuleLoop(path, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION frontMatchRateRule TAKING path AS String GIVING Option<(Int, Int)>.
+    GIVE frontMatchRateRuleLoop(path, frontRateRules()).
+END FUNCTION.
+
+DEFINE FUNCTION frontMatchRateRuleIn TAKING path AS String AND rules AS List<(String, Int, Int)>
+    GIVING Option<(Int, Int)>.
+    GIVE frontMatchRateRuleLoop(path, rules).
+END FUNCTION.
+
+DEFINE FUNCTION frontNoCachePathLoop TAKING path AS String AND prefixes AS List<String> GIVING
+    Bool.
+    CONSIDER prefixes
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(prefix, rest)
+            IF strStartsWith(path, prefix) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE frontNoCachePathLoop(path, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION frontNoCachePath TAKING path AS String GIVING Bool.
+    GIVE frontNoCachePathLoop(path, frontNoCachePrefixes()).
+END FUNCTION.
+
+DEFINE FUNCTION frontShouldCache TAKING path AS String GIVING Bool.
+    GIVE NOT frontNoCachePath(path).
+END FUNCTION.
