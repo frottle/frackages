@@ -85,6 +85,7 @@ Container tooling:
 - `shlex` - POSIX shell-style quoting, splitting, and joining of argument lists
 - `textwrap` - word wrap/fill, indentation, dedenting, and shortening helpers
 - `secrets` - random token bytes/hex/base64url generation, bounded randoms, choices, constant-time compare
+- `operator` - first-class operator functions for arithmetic, comparisons, booleans, strings, and lists
 
 ## Install
 

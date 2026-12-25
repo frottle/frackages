@@ -1,0 +1,5 @@
+name: operator
+license: AGPL-3.0-or-later
+entry: operator.fr
+sources: operator.fr
+description: first-class operator functions for arithmetic, comparison, booleans, strings, and lists

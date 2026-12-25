@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// operator - first-class operator functions written in Frottle.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. operator.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION opAddInt TAKING a AS Int AND b AS Int GIVING Int.
+    GIVE a PLUS b.
+END FUNCTION.
+
+DEFINE FUNCTION opSubInt TAKING a AS Int AND b AS Int GIVING Int.
+    GIVE a MINUS b.
+END FUNCTION.
+
+DEFINE FUNCTION opMulInt TAKING a AS Int AND b AS Int GIVING Int.
+    GIVE a TIMES b.
+END FUNCTION.
+
+DEFINE FUNCTION opDivInt TAKING a AS Int AND b AS Int GIVING Int.
+    IF b IS EQUAL TO 0 THEN
+        GIVE error("operator: division by zero").
+    OTHERWISE
+        GIVE a DIVIDED BY b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION opModInt TAKING a AS Int AND b AS Int GIVING Int.
+    IF b IS EQUAL TO 0 THEN
+        GIVE error("operator: modulo by zero").
+    OTHERWISE
+        GIVE a MODULO b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION opNegInt TAKING a AS Int GIVING Int.
+    GIVE 0 MINUS a.
+END FUNCTION.
+
+DEFINE FUNCTION opAbsInt TAKING a AS Int GIVING Int.
+    IF a IS LESS THAN 0 THEN
+        GIVE 0 MINUS a.
+    OTHERWISE
+        GIVE a.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION opMaxInt TAKING a AS Int AND b AS Int GIVING Int.
+    IF a IS GREATER THAN b THEN
+        GIVE a.
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION opMinInt TAKING a AS Int AND b AS Int GIVING Int.
+    IF a IS LESS THAN b THEN
+        GIVE a.
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION opAddFloat TAKING a AS Float AND b AS Float GIVING Float.
+    GIVE a PLUS b.
+END FUNCTION.
+
+DEFINE FUNCTION opSubFloat TAKING a AS Float AND b AS Float GIVING Float.
+    GIVE a MINUS b.
+END FUNCTION.
+
+DEFINE FUNCTION opMulFloat TAKING a AS Float AND b AS Float GIVING Float.
+    GIVE a TIMES b.
+END FUNCTION.
+
+DEFINE FUNCTION opDivFloat TAKING a AS Float AND b AS Float GIVING Float.
+    GIVE a DIVIDED BY b.
+END FUNCTION.
+
+DEFINE FUNCTION opNegFloat TAKING a AS Float GIVING Float.
+    GIVE 0.0 MINUS a.
+END FUNCTION.
+
+DEFINE FUNCTION opEq<T> TAKING a AS T AND b AS T GIVING Bool.
+    GIVE a IS EQUAL TO b.
+END FUNCTION.
+
+DEFINE FUNCTION opNe<T> TAKING a AS T AND b AS T GIVING Bool.
+    GIVE a IS NOT EQUAL TO b.
+END FUNCTION.
+
+DEFINE FUNCTION opLtInt TAKING a AS Int AND b AS Int GIVING Bool.
+    GIVE a IS LESS THAN b.
+END FUNCTION.
+
+DEFINE FUNCTION opLeInt TAKING a AS Int AND b AS Int GIVING Bool.
+    GIVE a IS AT MOST b.
+END FUNCTION.
+
+DEFINE FUNCTION opGtInt TAKING a AS Int AND b AS Int GIVING Bool.
+    GIVE a IS GREATER THAN b.
+END FUNCTION.
+
+DEFINE FUNCTION opGeInt TAKING a AS Int AND b AS Int GIVING Bool.
+    GIVE a IS AT LEAST b.
+END FUNCTION.
+
+DEFINE FUNCTION opStrCompareLoop TAKING a AS String AND b AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(a) THEN
+        IF i IS AT LEAST strLength(b) THEN
+            GIVE 0.
+        OTHERWISE
+            GIVE NEGATIVE 1.
+        END IF.
+    OTHERWISE
+    IF i IS AT LEAST strLength(b) THEN
+        GIVE 1.
+    OTHERWISE
+        LET ca BE charCode(strSlice(a, i, i PLUS 1)).
+        LET cb BE charCode(strSlice(b, i, i PLUS 1)).
+        IF ca IS LESS THAN cb THEN
+            GIVE NEGATIVE 1.
+        OTHERWISE
+        IF ca IS GREATER THAN cb THEN
+            GIVE 1.
+        OTHERWISE
+            GIVE opStrCompareLoop(a, b, i PLUS 1).
+        END IF.
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION opStrCompare TAKING a AS String AND b AS String GIVING Int.
+    GIVE opStrCompareLoop(a, b, 0).
+END FUNCTION.
+
+DEFINE FUNCTION opLtStr TAKING a AS String AND b AS String GIVING Bool.
+    GIVE opStrCompare(a, b) IS LESS THAN 0.
+END FUNCTION.
+
+DEFINE FUNCTION opLeStr TAKING a AS String AND b AS String GIVING Bool.
+    GIVE opStrCompare(a, b) IS AT MOST 0.
+END FUNCTION.
+
+DEFINE FUNCTION opGtStr TAKING a AS String AND b AS String GIVING Bool.
+    GIVE opStrCompare(a, b) IS GREATER THAN 0.
+END FUNCTION.
+
+DEFINE FUNCTION opGeStr TAKING a AS String AND b AS String GIVING Bool.
+    GIVE opStrCompare(a, b) IS AT LEAST 0.
+END FUNCTION.
+
+DEFINE FUNCTION opAnd TAKING a AS Bool AND b AS Bool GIVING Bool.
+    GIVE a AND b.
+END FUNCTION.
+
+DEFINE FUNCTION opOr TAKING a AS Bool AND b AS Bool GIVING Bool.
+    GIVE a OR b.
+END FUNCTION.
+
+DEFINE FUNCTION opNot TAKING a AS Bool GIVING Bool.
+    GIVE NOT a.
+END FUNCTION.
+
+DEFINE FUNCTION opConcatStr TAKING a AS String AND b AS String GIVING String.
+    GIVE a JOINED WITH b.
+END FUNCTION.
+
+DEFINE FUNCTION opContainsStr TAKING a AS String AND b AS String GIVING Bool.
+    GIVE strContains(a, b).
+END FUNCTION.
+
+DEFINE FUNCTION opStartsWith TAKING a AS String AND b AS String GIVING Bool.
+    GIVE strStartsWith(a, b).
+END FUNCTION.
+
+DEFINE FUNCTION opEndsWith TAKING a AS String AND b AS String GIVING Bool.
+    LET la BE strLength(a).
+    LET lb BE strLength(b).
+    IF lb IS GREATER THAN la THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(a, la MINUS lb, la) IS EQUAL TO b.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION opCons<T> TAKING x AS T AND xs AS List<T> GIVING List<T>.
+    GIVE Cons(x, xs).
+END FUNCTION.
+
+DEFINE FUNCTION opAppendList<T> TAKING xs AS List<T> AND ys AS List<T> GIVING List<T>.
+    GIVE append(xs, ys).
+END FUNCTION.

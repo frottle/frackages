@@ -56,3 +56,4 @@ tempfile
 shlex
 textwrap
 secrets
+operator

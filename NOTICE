@@ -83,3 +83,4 @@ copied from them:
 - shlex: inspired by Python shlex (PSF-2.0) and POSIX shell quoting rules
 - textwrap: inspired by Python textwrap (PSF-2.0) and word-wrapping conventions
 - secrets: inspired by Python secrets (PSF-2.0) and token-generation conventions
+- operator: inspired by Python operator (PSF-2.0) and functional operator wrappers
