@@ -1,0 +1,585 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// normalize - legacy Polish text repair, display cleanup, and search folding.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. normalize.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION normalizeIsControl TAKING n AS Int GIVING Bool.
+    GIVE (n IS AT LEAST 0 AND n IS AT MOST 8) OR n IS EQUAL TO 11 OR n IS EQUAL TO 12 OR (n IS
+        AT LEAST 14 AND n IS AT MOST 31) OR n IS EQUAL TO 127.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeTrimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, 0, 1).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE normalizeTrimLeft(strSlice(s, 1, strLength(s))).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeTrimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET c BE strSlice(s, n MINUS 1, n).
+        IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n"
+            THEN
+            GIVE normalizeTrimRight(strSlice(s, 0, n MINUS 1)).
+        OTHERWISE
+            GIVE s.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeTrim TAKING s AS String GIVING String.
+    GIVE normalizeTrimRight(normalizeTrimLeft(s)).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeLower TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String DO LET n BE charCode(c). GIVE IF n IS AT
+        LEAST 65 AND n IS AT MOST 90 THEN acc JOINED WITH charFromCode(n PLUS 32) OTHERWISE acc
+        JOINED WITH c END IF. END WITH, "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeTakeChars TAKING cs AS List<String> AND n AS Int GIVING String.
+    IF n IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        CONSIDER cs
+            WHEN []
+                GIVE "".
+            WHEN Cons(c, rest)
+                GIVE c JOINED WITH normalizeTakeChars(rest, n MINUS 1).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeSanitizeLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            LET n BE charCode(c).
+            IF normalizeIsControl(n) OR c IS EQUAL TO "\r" OR c IS EQUAL TO "\n" OR c IS EQUAL TO
+                "\t" THEN
+                GIVE normalizeSanitizeLoop(rest, acc JOINED WITH " ").
+            OTHERWISE
+                GIVE normalizeSanitizeLoop(rest, acc JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeSanitizeText TAKING s AS String AND limit AS Int GIVING String.
+    LET cleaned BE normalizeSanitizeLoop(strChars(s), "").
+    GIVE normalizeTrim(normalizeTakeChars(strChars(cleaned), limit)).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeAllowedTokenChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 97 AND n IS AT MOST 122) OR n
+        IS EQUAL TO 45 OR elem(n, [261, 263, 281, 322, 324, 243, 347, 378, 380]).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeSafeToken TAKING s AS String GIVING Option<String>.
+    LET t BE normalizeLower(normalizeSanitizeText(s, 40)).
+    IF strLength(t) IS LESS THAN 1 OR strLength(t) IS GREATER THAN 40 THEN
+        GIVE None.
+    OTHERWISE
+    IF all(WITH c AS String GIVE normalizeAllowedTokenChar(c), strChars(t)) THEN
+        GIVE Some(t).
+    OTHERWISE
+        GIVE None.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeCp1250 TAKING b AS Int GIVING String.
+    CONSIDER normalizeCp1250Lookup(b, [(128, 8364), (130, 8218), (132, 8222), (133, 8230), (134,
+        8224), (135, 8225), (137, 8240), (138, 352), (139, 8249), (140, 346), (141, 356), (142,
+        381), (143, 377), (145, 8216), (146, 8217), (147, 8220), (148, 8221), (149, 8226), (150,
+        8211), (151, 8212), (153, 8482), (154, 353), (155, 8250), (156, 347), (157, 357), (158,
+        382), (159, 378), (161, 711), (162, 728), (163, 321), (165, 260), (170, 350), (175, 379),
+        (178, 731), (179, 322), (185, 261), (186, 351), (188, 317), (189, 733), (190, 318), (191,
+        380), (192, 340), (195, 258), (197, 313), (198, 262), (200, 268), (202, 280), (204, 282),
+        (207, 270), (208, 272), (209, 323), (210, 327), (213, 336), (216, 344), (217, 366), (219,
+        368), (222, 354), (224, 341), (227, 259), (229, 314), (230, 263), (232, 269), (234, 281),
+        (236, 283), (239, 271), (240, 273), (241, 324), (242, 328), (245, 337), (248, 345), (249,
+        367), (251, 369), (254, 355), (255, 729)])
+        WHEN Some(cp)
+            GIVE charFromCode(cp).
+        WHEN None
+            GIVE charFromCode(b).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeCp1250Lookup TAKING b AS Int AND pairs AS List<(Int, Int)> GIVING
+    Option<Int>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO b THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE normalizeCp1250Lookup(b, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeStrongHint TAKING n AS Int GIVING Bool.
+    GIVE elem(n, [191, 234, 202, 175, 165, 230, 198, 241, 209, 156, 159, 132, 148, 140, 143, 339,
+        338]).
+END FUNCTION.
+
+DEFINE FUNCTION normalizePolishLetter TAKING n AS Int GIVING Bool.
+    GIVE elem(n, [261, 263, 281, 322, 324, 243, 347, 378, 380, 260, 262, 280, 321, 323, 211, 346,
+        377, 379]).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeCountHints TAKING cs AS List<String> AND strong AS Int AND weak AS Int AND
+    real AS Int GIVING (Int, Int, Int).
+    CONSIDER cs
+        WHEN []
+            GIVE (strong, weak, real).
+        WHEN Cons(c, rest)
+            LET n BE charCode(c).
+            LET s2 BE IF normalizeStrongHint(n) THEN strong PLUS 1 OTHERWISE strong END IF.
+            LET w2 BE IF n IS EQUAL TO 185 OR n IS EQUAL TO 179 THEN weak PLUS 1 OTHERWISE weak END
+                IF.
+            LET r2 BE IF normalizePolishLetter(n) THEN real PLUS 1 OTHERWISE real END IF.
+            GIVE normalizeCountHints(rest, s2, w2, r2).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeLooksLegacy TAKING s AS String GIVING Bool.
+    CONSIDER normalizeCountHints(strChars(s), 0, 0, 0)
+        WHEN (strong, weak, real)
+            GIVE strong IS GREATER THAN 0 OR (weak IS AT LEAST 2 AND real IS AT MOST 1).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeMapMojibake TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            LET n BE charCode(c).
+            IF n IS AT LEAST 128 AND n IS AT MOST 255 THEN
+                GIVE normalizeMapMojibake(rest, acc JOINED WITH normalizeCp1250(n)).
+            OTHERWISE
+                GIVE normalizeMapMojibake(rest, acc JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeIsDigitStr TAKING c AS String GIVING Bool.
+    IF c IS EQUAL TO "" THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET n BE charCode(c).
+        GIVE n IS AT LEAST 48 AND n IS AT MOST 57.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeIsLetterStr TAKING c AS String GIVING Bool.
+    IF c IS EQUAL TO "" THEN
+        GIVE FALSE.
+    OTHERWISE
+        LET n BE charCode(c).
+        GIVE (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n IS AT LEAST 97 AND n IS AT MOST 122).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeMapDigitsLoop TAKING cs AS List<String> AND prev AS String AND acc AS
+    String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            LET next BE CONSIDER rest WHEN Cons(n, r) GIVE n WHEN [] GIVE "" END CONSIDER.
+            IF c IS EQUAL TO "3" AND ((NOT normalizeIsDigitStr(prev) AND normalizeIsLetterStr(next))
+                OR (normalizeIsLetterStr(prev) AND NOT normalizeIsDigitStr(next))) THEN
+                GIVE normalizeMapDigitsLoop(rest, c, acc JOINED WITH charFromCode(322)).
+            OTHERWISE
+            IF c IS EQUAL TO "1" AND ((NOT normalizeIsDigitStr(prev) AND normalizeIsLetterStr(next))
+                OR (normalizeIsLetterStr(prev) AND NOT normalizeIsDigitStr(next))) THEN
+                GIVE normalizeMapDigitsLoop(rest, c, acc JOINED WITH charFromCode(261)).
+            OTHERWISE
+                GIVE normalizeMapDigitsLoop(rest, c, acc JOINED WITH c).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeFixMojibake TAKING s AS String GIVING String.
+    IF NOT normalizeLooksLegacy(s) THEN
+        GIVE s.
+    OTHERWISE
+        LET mapped BE normalizeMapMojibake(strChars(s), "").
+        GIVE normalizeMapDigitsLoop(strChars(mapped), "", "").
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeFoldLookup TAKING cp AS Int AND pairs AS List<(Int, String)> GIVING
+    Option<String>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO cp THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE normalizeFoldLookup(cp, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeFoldString TAKING cp AS Int GIVING String.
+    IF cp IS AT LEAST 768 AND cp IS AT MOST 879 THEN
+        GIVE "".
+    OTHERWISE
+        CONSIDER normalizeFoldLookup(cp, [(261, "a"), (260, "a"), (263, "c"), (262, "c"), (281,
+            "e"), (280, "e"), (322, "l"), (321, "l"), (324, "n"), (323, "n"), (243, "o"), (211,
+            "o"), (347, "s"), (346, "s"), (378, "z"), (377, "z"), (380, "z"), (379, "z"), (248,
+            "o"), (273, "d"), (223, "ss"), (230, "ae"), (198, "ae"), (339, "oe"), (338, "oe"),
+            (64257, "fi"), (64258, "fl"), (304, "I")])
+            WHEN Some(s)
+                GIVE s.
+            WHEN None
+                GIVE charFromCode(cp).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeFoldChars TAKING s AS String GIVING String.
+    GIVE arrayFold(WITH acc AS String AND c AS String GIVE acc JOINED WITH normalizeFoldString(
+        charCode(c)), "", arrayNew(strChars(s))).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeFoldDisplayLoop TAKING cs AS List<String> AND acc AS String GIVING
+    String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            LET folded BE normalizeFoldString(charCode(c)).
+            IF strLength(folded) IS EQUAL TO 0 THEN
+                GIVE normalizeFoldDisplayLoop(rest, acc JOINED WITH c).
+            OTHERWISE
+                GIVE normalizeFoldDisplayLoop(rest, acc JOINED WITH strSlice(folded, 0, 1)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeFoldDisplay TAKING s AS String GIVING String.
+    GIVE normalizeFoldDisplayLoop(strChars(s), "").
+END FUNCTION.
+
+DEFINE FUNCTION normalizeFindCharFrom TAKING s AS String AND ch AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO ch THEN
+        GIVE i.
+    OTHERWISE
+        GIVE normalizeFindCharFrom(s, ch, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeFindBangBracket TAKING s AS String AND i AS Int GIVING Int.
+    IF i PLUS 1 IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 2) IS EQUAL TO "![" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE normalizeFindBangBracket(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeStripImagesLoop TAKING s AS String AND i AS Int AND acc AS String GIVING
+    String.
+    LET start BE normalizeFindBangBracket(s, i).
+    IF start IS LESS THAN 0 THEN
+        GIVE acc JOINED WITH strSlice(s, i, strLength(s)).
+    OTHERWISE
+        LET close BE normalizeFindCharFrom(s, "]", start PLUS 2).
+        IF close IS LESS THAN 0 THEN
+            GIVE acc JOINED WITH strSlice(s, i, strLength(s)).
+        OTHERWISE
+            LET end0 BE close PLUS 1.
+            LET end BE IF end0 IS LESS THAN strLength(s) AND strSlice(s, end0, end0 PLUS 1) IS
+                EQUAL TO "(" THEN normalizeImageParenEnd(s, end0) OTHERWISE end0 END IF.
+            GIVE normalizeStripImagesLoop(s, end, acc JOINED WITH strSlice(s, i, start) JOINED
+                WITH " ").
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeImageParenEnd TAKING s AS String AND openIdx AS Int GIVING Int.
+    LET close BE normalizeFindCharFrom(s, ")", openIdx PLUS 1).
+    IF close IS LESS THAN 0 THEN
+        GIVE openIdx.
+    OTHERWISE
+        GIVE close PLUS 1.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeStripMarkdownImages TAKING s AS String GIVING String.
+    GIVE normalizeStripImagesLoop(s, 0, "").
+END FUNCTION.
+
+DEFINE FUNCTION normalizeArtifactSet GIVING String.
+    GIVE "._" JOINED WITH charFromCode(8226) JOINED WITH charFromCode(183) JOINED WITH
+        charFromCode(8230) JOINED WITH charFromCode(8943) JOINED WITH "-=+*~^'\"`|/\\".
+END FUNCTION.
+
+DEFINE FUNCTION normalizeDotSet GIVING String.
+    GIVE "._" JOINED WITH charFromCode(8226) JOINED WITH charFromCode(183) JOINED WITH
+        charFromCode(8230) JOINED WITH charFromCode(8943).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeArtifactChar TAKING c AS String GIVING Bool.
+    GIVE strContains(normalizeArtifactSet(), c) OR c IS EQUAL TO " " OR c IS EQUAL TO "\t".
+END FUNCTION.
+
+DEFINE FUNCTION normalizeLineIsArtifact TAKING line AS String GIVING Bool.
+    IF strLength(line) IS EQUAL TO 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE normalizeArtifactChar(c), strChars(line)).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeLineIsNoise TAKING line AS String GIVING Bool.
+    LET low BE normalizeLower(normalizeTrim(line)).
+    LET moreArkusze BE "wi" JOINED WITH charFromCode(281) JOINED WITH "cej arkuszy".
+    LET wypr BE "wypr" JOINED WITH charFromCode(261) JOINED WITH "cowanie".
+    GIVE strContains(low, "arkusze.pl") OR strStartsWith(low, "strona ") OR strStartsWith(low,
+        moreArkusze) OR low IS EQUAL TO wypr OR low IS EQUAL TO "brudnopis" OR strStartsWith(low,
+        "egzamin maturalny") OR strStartsWith(low, "miejsce dla egzaminatora").
+END FUNCTION.
+
+DEFINE FUNCTION normalizeFilterLines TAKING lines AS List<String> AND acc AS List<String> GIVING
+    List<String>.
+    CONSIDER lines
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons(l, rest)
+            IF normalizeLineIsArtifact(l) OR normalizeLineIsNoise(l) THEN
+                GIVE normalizeFilterLines(rest, acc).
+            OTHERWISE
+                GIVE normalizeFilterLines(rest, Cons(l, acc)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeCollapseDotsLoop TAKING cs AS List<String> AND run AS Int AND acc AS String
+    GIVING String.
+    CONSIDER cs
+        WHEN []
+            IF run IS AT LEAST 2 THEN
+                GIVE acc JOINED WITH " ".
+            OTHERWISE
+                GIVE acc JOINED WITH normalizeRepeatDot(run).
+            END IF.
+        WHEN Cons(c, rest)
+            IF strContains(normalizeDotSet(), c) THEN
+                GIVE normalizeCollapseDotsLoop(rest, run PLUS 1, acc).
+            OTHERWISE
+                LET acc2 BE IF run IS AT LEAST 2 THEN acc JOINED WITH " " OTHERWISE acc JOINED WITH
+                    normalizeRepeatDot(run) END IF.
+                GIVE normalizeCollapseDotsLoop(rest, 0, acc2 JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeRepeatDot TAKING n AS Int GIVING String.
+    IF n IS AT MOST 0 THEN
+        GIVE "".
+    OTHERWISE
+        GIVE "." JOINED WITH normalizeRepeatDot(n MINUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeCollapseDots TAKING line AS String GIVING String.
+    GIVE normalizeCollapseDotsLoop(strChars(line), 0, "").
+END FUNCTION.
+
+DEFINE FUNCTION normalizeTidySpacesLoop TAKING cs AS List<String> AND prevSpace AS Bool AND acc AS
+    String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR charCode(c) IS EQUAL TO 160 THEN
+                IF prevSpace THEN
+                    GIVE normalizeTidySpacesLoop(rest, TRUE, acc).
+                OTHERWISE
+                    GIVE normalizeTidySpacesLoop(rest, TRUE, acc JOINED WITH " ").
+                END IF.
+            OTHERWISE
+                GIVE normalizeTidySpacesLoop(rest, FALSE, acc JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeCollapseNewlinesLoop TAKING cs AS List<String> AND run AS Int AND acc AS
+    String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "\n" THEN
+                IF run IS LESS THAN 2 THEN
+                    GIVE normalizeCollapseNewlinesLoop(rest, run PLUS 1, acc JOINED WITH "\n").
+                OTHERWISE
+                    GIVE normalizeCollapseNewlinesLoop(rest, run, acc).
+                END IF.
+            OTHERWISE
+                GIVE normalizeCollapseNewlinesLoop(rest, 0, acc JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeTidyWhitespace TAKING s AS String GIVING String.
+    LET collapsed BE normalizeTidySpacesLoop(strChars(s), FALSE, "").
+    LET lines BE map(WITH l AS String GIVE normalizeTrim(l), splitLines(collapsed)).
+    LET joined BE arrayFold(WITH acc AS String AND l AS String GIVE IF strLength(acc) IS EQUAL TO 0
+        THEN l OTHERWISE acc JOINED WITH "\n" JOINED WITH l END IF, "", arrayNew(lines)).
+    GIVE normalizeTrim(normalizeCollapseNewlinesLoop(strChars(joined), 0, "")).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeReplaceDashesLoop TAKING cs AS List<String> AND acc AS String GIVING
+    String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF charCode(c) IS EQUAL TO 8211 OR charCode(c) IS EQUAL TO 8212 OR charCode(c) IS EQUAL
+                TO 8722 THEN
+                GIVE normalizeReplaceDashesLoop(rest, acc JOINED WITH "-").
+            OTHERWISE
+                GIVE normalizeReplaceDashesLoop(rest, acc JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeCleanCharsLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF normalizeIsControl(charCode(c)) THEN
+                GIVE normalizeCleanCharsLoop(rest, acc JOINED WITH " ").
+            OTHERWISE
+                GIVE normalizeCleanCharsLoop(rest, acc JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeNormalizeNewlines TAKING s AS String GIVING String.
+    GIVE normalizeNewlinesLoop(strChars(s), "", "").
+END FUNCTION.
+
+DEFINE FUNCTION normalizeNewlinesLoop TAKING cs AS List<String> AND prev AS String AND acc AS String
+    GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF prev IS EQUAL TO "\r" AND c IS EQUAL TO "\n" THEN
+                GIVE normalizeNewlinesLoop(rest, c, acc).
+            OTHERWISE
+            IF c IS EQUAL TO "\r" THEN
+                GIVE normalizeNewlinesLoop(rest, c, acc JOINED WITH "\n").
+            OTHERWISE
+                GIVE normalizeNewlinesLoop(rest, c, acc JOINED WITH c).
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeCleanDisplay TAKING s AS String GIVING String.
+    LET repaired BE normalizeFixMojibake(s).
+    LET dashes BE normalizeReplaceDashesLoop(strChars(repaired), "").
+    LET noCtrl BE normalizeCleanCharsLoop(strChars(dashes), "").
+    LET newlines BE normalizeNormalizeNewlines(noCtrl).
+    LET lines BE normalizeFilterLines(splitLines(newlines), Nil).
+    LET dotted BE map(WITH l AS String GIVE normalizeCollapseDots(l), lines).
+    LET joined BE arrayFold(WITH acc AS String AND l AS String GIVE IF strLength(acc) IS EQUAL TO 0
+        THEN l OTHERWISE acc JOINED WITH "\n" JOINED WITH l END IF, "", arrayNew(dotted)).
+    GIVE normalizeTidyWhitespace(joined).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeIsWordChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 97 AND n IS AT MOST 122) OR elem(
+        n, [261, 263, 281, 322, 324, 243, 347, 378, 380]).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeSearchFoldLoop TAKING cs AS List<String> AND prevSpace AS Bool AND acc AS
+    String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF normalizeIsWordChar(c) THEN
+                GIVE normalizeSearchFoldLoop(rest, FALSE, acc JOINED WITH c).
+            OTHERWISE
+                IF prevSpace THEN
+                    GIVE normalizeSearchFoldLoop(rest, TRUE, acc).
+                OTHERWISE
+                    GIVE normalizeSearchFoldLoop(rest, TRUE, acc JOINED WITH " ").
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeSearchText TAKING s AS String GIVING String.
+    LET repaired BE normalizeFixMojibake(s).
+    LET noImages BE normalizeStripMarkdownImages(repaired).
+    LET folded BE normalizeLower(normalizeFoldChars(noImages)).
+    GIVE normalizeTrim(normalizeSearchFoldLoop(strChars(folded), TRUE, "")).
+END FUNCTION.
+
+DEFINE FUNCTION normalizeSplitTokensLoop TAKING cs AS List<String> AND cur AS String AND acc AS
+    List<String> GIVING List<String>.
+    CONSIDER cs
+        WHEN []
+            IF strLength(cur) IS EQUAL TO 0 THEN
+                GIVE reverse(acc).
+            OTHERWISE
+                GIVE reverse(Cons(cur, acc)).
+            END IF.
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO " " THEN
+                IF strLength(cur) IS EQUAL TO 0 THEN
+                    GIVE normalizeSplitTokensLoop(rest, "", acc).
+                OTHERWISE
+                    GIVE normalizeSplitTokensLoop(rest, "", Cons(cur, acc)).
+                END IF.
+            OTHERWISE
+                GIVE normalizeSplitTokensLoop(rest, cur JOINED WITH c, acc).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION normalizeSearchTokens TAKING s AS String GIVING List<String>.
+    GIVE normalizeSplitTokensLoop(strChars(normalizeSearchText(s)), "", Nil).
+END FUNCTION.
