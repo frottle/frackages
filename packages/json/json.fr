@@ -503,3 +503,227 @@ DEFINE FUNCTION getField TAKING v AS JValue AND key AS String GIVING Option<JVal
             GIVE None.
     END CONSIDER.
 END FUNCTION.
+
+DEFINE FUNCTION jsonStartsWithAt TAKING s AS String AND i AS Int AND lit AS String GIVING Bool.
+    LET n BE strLength(s).
+    LET m BE strLength(lit).
+    IF i IS LESS THAN 0 OR i PLUS m IS GREATER THAN n THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE strSlice(s, i, i PLUS m) IS EQUAL TO lit.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonHex4Loop TAKING s AS String AND i AS Int AND k AS Int GIVING Bool.
+    IF k IS EQUAL TO 4 THEN
+        GIVE TRUE.
+    OTHERWISE
+        IF i PLUS k IS AT LEAST strLength(s) THEN
+            GIVE FALSE.
+        OTHERWISE
+            IF hexDigitValue(charAt(s, i PLUS k)) IS LESS THAN 0 THEN
+                GIVE FALSE.
+            OTHERWISE
+                GIVE jsonHex4Loop(s, i, k PLUS 1).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonValidateEscape TAKING s AS String AND i AS Int GIVING Option<Int>.
+    IF i PLUS 1 IS AT LEAST strLength(s) THEN
+        GIVE None.
+    OTHERWISE
+        LET e BE charAt(s, i PLUS 1).
+        IF e IS EQUAL TO "\"" OR e IS EQUAL TO "\\" OR e IS EQUAL TO "/" OR e IS EQUAL TO "b" OR
+            e IS EQUAL TO "f" OR e IS EQUAL TO "n" OR e IS EQUAL TO "r" OR e IS EQUAL TO "t" THEN
+            GIVE Some(i PLUS 2).
+        OTHERWISE
+        IF e IS EQUAL TO "u" THEN
+            IF jsonHex4Loop(s, i PLUS 2, 0) THEN
+                GIVE Some(i PLUS 6).
+            OTHERWISE
+                GIVE None.
+            END IF.
+        OTHERWISE
+            GIVE None.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonValidateString TAKING s AS String AND i AS Int GIVING Option<Int>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE None.
+    OTHERWISE
+        LET c BE charAt(s, i).
+        IF c IS EQUAL TO "\"" THEN
+            GIVE Some(i PLUS 1).
+        OTHERWISE
+        IF c IS EQUAL TO "\\" THEN
+            CONSIDER jsonValidateEscape(s, i)
+                WHEN Some(next)
+                    GIVE jsonValidateString(s, next).
+                WHEN None
+                    GIVE None.
+            END CONSIDER.
+        OTHERWISE
+            IF charCode(c) IS LESS THAN 32 THEN
+                GIVE None.
+            OTHERWISE
+                GIVE jsonValidateString(s, i PLUS 1).
+            END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonValidateNumber TAKING s AS String AND i AS Int GIVING Option<Int>.
+    LET end BE scanNumberEnd(s, i).
+    IF end IS EQUAL TO i THEN
+        GIVE None.
+    OTHERWISE
+        LET text BE strSlice(s, i, end).
+        IF isValidJsonNumber(text) THEN
+            GIVE Some(end).
+        OTHERWISE
+            GIVE None.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonValidateObjectEntry TAKING s AS String AND i AS Int GIVING Option<Int>.
+    IF charAt(s, i) IS NOT EQUAL TO "\"" THEN
+        GIVE None.
+    OTHERWISE
+        CONSIDER jsonValidateString(s, i PLUS 1)
+            WHEN Some(afterKey)
+                LET k BE skipWs(s, afterKey).
+                IF charAt(s, k) IS NOT EQUAL TO ":" THEN
+                    GIVE None.
+                OTHERWISE
+                    CONSIDER jsonValidateValue(s, k PLUS 1)
+                        WHEN Some(afterVal)
+                            LET t BE skipWs(s, afterVal).
+                            LET c BE charAt(s, t).
+                            IF c IS EQUAL TO "}" THEN
+                                GIVE Some(t PLUS 1).
+                            OTHERWISE
+                            IF c IS EQUAL TO "," THEN
+                                GIVE jsonValidateObjectEntry(s, skipWs(s, t PLUS 1)).
+                            OTHERWISE
+                                GIVE None.
+                            END IF.
+                            END IF.
+                        WHEN None
+                            GIVE None.
+                    END CONSIDER.
+                END IF.
+            WHEN None
+                GIVE None.
+        END CONSIDER.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonValidateObject TAKING s AS String AND i AS Int GIVING Option<Int>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE None.
+    OTHERWISE
+    IF charAt(s, i) IS EQUAL TO "}" THEN
+        GIVE Some(i PLUS 1).
+    OTHERWISE
+        GIVE jsonValidateObjectEntry(s, i).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonValidateArrayItem TAKING s AS String AND i AS Int GIVING Option<Int>.
+    CONSIDER jsonValidateValue(s, i)
+        WHEN Some(afterVal)
+            LET t BE skipWs(s, afterVal).
+            LET c BE charAt(s, t).
+            IF c IS EQUAL TO "]" THEN
+                GIVE Some(t PLUS 1).
+            OTHERWISE
+            IF c IS EQUAL TO "," THEN
+                GIVE jsonValidateArrayItem(s, skipWs(s, t PLUS 1)).
+            OTHERWISE
+                GIVE None.
+            END IF.
+            END IF.
+        WHEN None
+            GIVE None.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION jsonValidateArray TAKING s AS String AND i AS Int GIVING Option<Int>.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE None.
+    OTHERWISE
+    IF charAt(s, i) IS EQUAL TO "]" THEN
+        GIVE Some(i PLUS 1).
+    OTHERWISE
+        GIVE jsonValidateArrayItem(s, i).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonLiteralAt TAKING s AS String AND i AS Int AND lit AS String GIVING
+    Option<Int>.
+    IF jsonStartsWithAt(s, i, lit) THEN
+        GIVE Some(i PLUS strLength(lit)).
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION jsonValidateValue TAKING s AS String AND i AS Int GIVING Option<Int>.
+    LET j BE skipWs(s, i).
+    IF j IS AT LEAST strLength(s) THEN
+        GIVE None.
+    OTHERWISE
+        LET c BE charAt(s, j).
+        IF c IS EQUAL TO "\"" THEN
+            GIVE jsonValidateString(s, j PLUS 1).
+        OTHERWISE
+        IF c IS EQUAL TO "{" THEN
+            GIVE jsonValidateObject(s, skipWs(s, j PLUS 1)).
+        OTHERWISE
+        IF c IS EQUAL TO "[" THEN
+            GIVE jsonValidateArray(s, skipWs(s, j PLUS 1)).
+        OTHERWISE
+        IF c IS EQUAL TO "t" THEN
+            GIVE jsonLiteralAt(s, j, "true").
+        OTHERWISE
+        IF c IS EQUAL TO "f" THEN
+            GIVE jsonLiteralAt(s, j, "false").
+        OTHERWISE
+        IF c IS EQUAL TO "n" THEN
+            GIVE jsonLiteralAt(s, j, "null").
+        OTHERWISE
+            GIVE jsonValidateNumber(s, j).
+        END IF.
+        END IF.
+        END IF.
+        END IF.
+        END IF.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION isValidJson TAKING s AS String GIVING Bool.
+    CONSIDER jsonValidateValue(s, 0)
+        WHEN Some(next)
+            GIVE skipWs(s, next) IS EQUAL TO strLength(s).
+        WHEN None
+            GIVE FALSE.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION tryParseJson TAKING s AS String GIVING Option<JValue>.
+    IF isValidJson(s) THEN
+        GIVE Some(parseJson(s)).
+    OTHERWISE
+        GIVE None.
+    END IF.
+END FUNCTION.
