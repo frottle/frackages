@@ -112,3 +112,4 @@ copied from them:
 - markdown: port of matura.lol/search_matugen safe Markdown rendering subset (AGPL-3.0-or-later)
 - gen: port of matura.lol/search_matugen seeded arkusz assembly and answer-line helpers (AGPL-3.0-or-later)
 - source_policy: port of matura.lol/search_matugen public/full source visibility policy (AGPL-3.0-or-later)
+- highlight: port of matura.lol/search_matugen highlighted-fragment rules (AGPL-3.0-or-later)

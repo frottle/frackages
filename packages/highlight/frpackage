@@ -1,0 +1,6 @@
+name: highlight
+license: AGPL-3.0-or-later
+entry: highlight.fr
+sources: highlight.fr
+deps: normalize
+description: Elasticsearch-style highlighted fragments around prefix matches with HTML escaping and cropping

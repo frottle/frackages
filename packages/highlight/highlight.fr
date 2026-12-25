@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// highlight - Elasticsearch-style highlighted fragments around prefix matches.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. highlight.
+
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+
+IMPORT "normalize".
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION highlightIsWordChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE (n IS AT LEAST 48 AND n IS AT MOST 57) OR (n IS AT LEAST 65 AND n IS AT MOST 90) OR (n
+        IS AT LEAST 97 AND n IS AT MOST 122) OR (n IS AT LEAST 192 AND n IS AT MOST 591).
+END FUNCTION.
+
+DEFINE FUNCTION highlightWordEnd TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) OR NOT highlightIsWordChar(strSlice(s, i, i PLUS 1)) THEN
+        GIVE i.
+    OTHERWISE
+        GIVE highlightWordEnd(s, i PLUS 1).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION highlightWordNext TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF highlightIsWordChar(strSlice(s, i, i PLUS 1)) THEN
+        GIVE i.
+    OTHERWISE
+        GIVE highlightWordNext(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION highlightWordStart TAKING s AS String AND end AS Int GIVING Int.
+    IF end IS AT MOST 0 THEN
+        GIVE 0.
+    OTHERWISE
+    IF highlightIsWordChar(strSlice(s, end MINUS 1, end)) THEN
+        GIVE highlightWordStart(s, end MINUS 1).
+    OTHERWISE
+        GIVE end.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION highlightWordStop TAKING s AS String AND start AS Int GIVING Int.
+    IF start IS AT LEAST strLength(s) THEN
+        GIVE strLength(s).
+    OTHERWISE
+    IF strSlice(s, start, start PLUS 1) IS EQUAL TO " " THEN
+        GIVE start.
+    OTHERWISE
+        GIVE highlightWordStop(s, start PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION highlightTokenMatch TAKING folded AS String AND tokens AS List<String> GIVING Bool.
+    CONSIDER tokens
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(t, rest)
+            IF strLength(t) IS AT LEAST 2 AND strStartsWith(folded, t) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE highlightTokenMatch(folded, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION highlightSpansLoop TAKING s AS String AND tokens AS List<String> AND i AS Int AND
+    acc AS List<(Int, Int)> GIVING List<(Int, Int)>.
+    LET start BE highlightWordNext(s, i).
+    IF start IS AT LEAST strLength(s) THEN
+        GIVE reverse(acc).
+    OTHERWISE
+        LET end BE highlightWordEnd(s, start).
+        LET word BE strSlice(s, start, end).
+        LET folded BE normalizeSearchText(word).
+        IF highlightTokenMatch(folded, tokens) THEN
+            GIVE highlightSpansLoop(s, tokens, end, Cons((start, end), acc)).
+        OTHERWISE
+            GIVE highlightSpansLoop(s, tokens, end, acc).
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION highlightSpans TAKING s AS String AND tokens AS List<String> GIVING List<(Int,
+    Int)>.
+    GIVE highlightSpansLoop(s, tokens, 0, Nil).
+END FUNCTION.
+
+DEFINE FUNCTION highlightCollapseLoop TAKING cs AS List<String> AND prevSpace AS Bool AND acc AS
+    String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE normalizeTrim(acc).
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\n" OR c IS EQUAL TO "\r"
+                THEN
+                IF prevSpace THEN
+                    GIVE highlightCollapseLoop(rest, TRUE, acc).
+                OTHERWISE
+                    GIVE highlightCollapseLoop(rest, TRUE, acc JOINED WITH " ").
+                END IF.
+            OTHERWISE
+                GIVE highlightCollapseLoop(rest, FALSE, acc JOINED WITH c).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION highlightCollapse TAKING s AS String GIVING String.
+    GIVE highlightCollapseLoop(strChars(s), TRUE, "").
+END FUNCTION.
+
+DEFINE FUNCTION highlightGroupLoop TAKING spans AS List<(Int, Int)> AND size AS Int AND
+    maxFrags AS Int AND currentStart AS Int AND currentEnd AS Int AND hasCurrent AS Bool AND
+    groups AS List<(Int, Int)> GIVING List<(Int, Int)>.
+    CONSIDER spans
+        WHEN []
+            LET finalGroups BE IF hasCurrent AND length(groups) IS LESS THAN maxFrags THEN
+                Cons((currentStart, currentEnd), groups) OTHERWISE groups END IF.
+            GIVE reverse(finalGroups).
+        WHEN Cons((start, end), rest)
+            IF NOT hasCurrent THEN
+                GIVE highlightGroupLoop(rest, size, maxFrags, start, end, TRUE, groups).
+            OTHERWISE
+            IF end MINUS currentStart IS AT MOST size THEN
+                GIVE highlightGroupLoop(rest, size, maxFrags, currentStart, end, TRUE, groups).
+            OTHERWISE
+                LET groups2 BE Cons((currentStart, currentEnd), groups).
+                IF length(groups2) IS AT LEAST maxFrags THEN
+                    GIVE reverse(groups2).
+                OTHERWISE
+                    GIVE highlightGroupLoop(rest, size, maxFrags, start, end, TRUE, groups2).
+                END IF.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION highlightWindowLoop TAKING groups AS List<(Int, Int)> AND textLen AS Int AND
+    size AS Int AND acc AS List<(Int, Int)> GIVING List<(Int, Int)>.
+    CONSIDER groups
+        WHEN []
+            GIVE reverse(acc).
+        WHEN Cons((start, end), rest)
+            LET third BE size DIVIDED BY 3.
+            LET left0 BE max(0, start MINUS third).
+            LET right0 BE min(textLen, left0 PLUS size).
+            LET left BE IF end MINUS start IS LESS THAN size THEN max(0, right0 MINUS size)
+                OTHERWISE left0 END IF.
+            GIVE highlightWindowLoop(rest, textLen, size, Cons((left, right0), acc)).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION highlightEscapeLoop TAKING cs AS List<String> AND acc AS String GIVING String.
+    CONSIDER cs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(c, rest)
+            IF c IS EQUAL TO "&" THEN
+                GIVE highlightEscapeLoop(rest, acc JOINED WITH "&amp;").
+            OTHERWISE
+            IF c IS EQUAL TO "<" THEN
+                GIVE highlightEscapeLoop(rest, acc JOINED WITH "&lt;").
+            OTHERWISE
+            IF c IS EQUAL TO ">" THEN
+                GIVE highlightEscapeLoop(rest, acc JOINED WITH "&gt;").
+            OTHERWISE
+                GIVE highlightEscapeLoop(rest, acc JOINED WITH c).
+            END IF.
+            END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION highlightEscape TAKING s AS String GIVING String.
+    GIVE highlightEscapeLoop(strChars(s), "").
+END FUNCTION.
+
+DEFINE FUNCTION highlightRenderLoop TAKING s AS String AND spans AS List<(Int, Int)> AND pos AS Int
+    AND end AS Int AND pre AS String AND post AS String AND acc AS String GIVING String.
+    CONSIDER spans
+        WHEN []
+            GIVE acc JOINED WITH highlightEscape(strSlice(s, pos, end)).
+        WHEN Cons((ss, se), rest)
+            LET cs BE max(ss, pos).
+            LET ce BE min(se, end).
+            IF cs IS AT LEAST ce THEN
+                GIVE highlightRenderLoop(s, rest, pos, end, pre, post, acc).
+            OTHERWISE
+                LET before BE highlightEscape(strSlice(s, pos, cs)).
+                LET marked BE pre JOINED WITH highlightEscape(strSlice(s, cs, ce)) JOINED WITH post.
+                GIVE highlightRenderLoop(s, rest, ce, end, pre, post, acc JOINED WITH before JOINED
+                    WITH marked).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION highlightRender TAKING s AS String AND spans AS List<(Int, Int)> AND start AS Int
+    AND end AS Int AND pre AS String AND post AS String GIVING String.
+    LET body BE highlightRenderLoop(s, spans, start, end, pre, post, "").
+    LET left BE IF start IS GREATER THAN 0 THEN charFromCode(8230) OTHERWISE "" END IF.
+    LET right BE IF end IS LESS THAN strLength(s) THEN charFromCode(8230) OTHERWISE "" END IF.
+    GIVE left JOINED WITH body JOINED WITH right.
+END FUNCTION.
+
+DEFINE FUNCTION highlightSnapStart TAKING s AS String AND start AS Int GIVING Int.
+    IF start IS AT MOST 0 THEN
+        GIVE 0.
+    OTHERWISE
+        LET space BE highlightFindLastSpace(s, start MINUS 1).
+        IF space IS LESS THAN 0 THEN
+            GIVE 0.
+        OTHERWISE
+            GIVE space PLUS 1.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION highlightFindLastSpace TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS LESS THAN 0 THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO " " THEN
+        GIVE i.
+    OTHERWISE
+        GIVE highlightFindLastSpace(s, i MINUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION highlightSnapEnd TAKING s AS String AND end AS Int GIVING Int.
+    IF end IS AT LEAST strLength(s) THEN
+        GIVE strLength(s).
+    OTHERWISE
+        LET space BE highlightFindNextSpace(s, end).
+        IF space IS LESS THAN 0 THEN
+            GIVE strLength(s).
+        OTHERWISE
+            GIVE space.
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION highlightFindNextSpace TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO " " THEN
+        GIVE i.
+    OTHERWISE
+        GIVE highlightFindNextSpace(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION highlightFragmentsOpt TAKING text AS Option<String> AND tokens AS List<String> AND
+    pre AS String AND post AS String AND size AS Int AND maxFrags AS Int GIVING List<String>.
+    CONSIDER text
+        WHEN None
+            GIVE Nil.
+        WHEN Some(raw)
+            LET clean BE highlightCollapse(raw).
+            IF strLength(clean) IS EQUAL TO 0 OR length(tokens) IS EQUAL TO 0 THEN
+                GIVE Nil.
+            OTHERWISE
+                LET spans BE highlightSpans(clean, tokens).
+                IF length(spans) IS EQUAL TO 0 THEN
+                    GIVE Nil.
+                OTHERWISE
+                    LET groups BE highlightGroupLoop(spans, size, maxFrags, 0, 0, FALSE, Nil).
+                    LET windows BE highlightWindowLoop(groups, strLength(clean), size, Nil).
+                    GIVE map(WITH w AS (Int, Int) GIVE CONSIDER w WHEN (left, right) GIVE
+                        highlightRender(clean, spans, highlightSnapStart(clean, left),
+                        highlightSnapEnd(clean, right), pre, post) END CONSIDER, windows).
+                END IF.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION highlightFragments TAKING text AS String AND tokens AS List<String> GIVING
+    List<String>.
+    GIVE highlightFragmentsOpt(Some(text), tokens, "<em>", "</em>", 150, 1).
+END FUNCTION.
+
+DEFINE FUNCTION highlightFragmentsSize TAKING text AS String AND tokens AS List<String> AND size
+    AS Int GIVING List<String>.
+    GIVE highlightFragmentsOpt(Some(text), tokens, "<em>", "</em>", size, 1).
+END FUNCTION.
